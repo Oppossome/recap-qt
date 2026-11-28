@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"path/filepath"
 	"time"
 
@@ -48,23 +47,13 @@ func CaptureScreen(ctx context.Context, opts CaptureScreenOptions) (CaptureScree
 	if err := opts.Validate(); err != nil {
 		return CaptureScreenResult{}, err
 	}
-	capturer, err := capture.New(opts.Backend)
-	if err != nil {
-		return CaptureScreenResult{}, fmt.Errorf("open capture backend: %w", err)
-	}
-	defer func() { _ = capturer.Close() }()
-
-	shots, err := capturer.CaptureScreens(ctx)
-	if err != nil {
-		return CaptureScreenResult{}, fmt.Errorf("capture screens: %w", err)
-	}
-	img, union, err := capture.Compose(shots)
+	frozen, err := grab(ctx, opts.Backend, false)
 	if err != nil {
 		return CaptureScreenResult{}, err
 	}
-	slog.Debug("captured", "backend", capturer.Name(), "screens", len(shots), "bounds", union)
+	img := frozen.image
 
-	result := CaptureScreenResult{Backend: capturer.Name()}
+	result := CaptureScreenResult{Backend: frozen.backend}
 	if !opts.NoSave {
 		path, err := resolveOutputPath(opts.OutputPath, time.Now())
 		if err != nil {

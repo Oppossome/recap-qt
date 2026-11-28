@@ -2,15 +2,20 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"strings"
 	"testing"
 )
 
-func TestRunVersion(t *testing.T) {
+func TestVersion(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if err := run([]string{"version"}, &out, &errOut); err != nil {
+	cmd, err := parse([]string{"version"}, &out, &errOut)
+	if err != nil || cmd.gui {
+		t.Fatalf("parse: %v gui=%v", err, cmd.gui)
+	}
+	if err := cmd.run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if got := out.String(); got != "goshot dev\n" {
@@ -18,9 +23,9 @@ func TestRunVersion(t *testing.T) {
 	}
 }
 
-func TestRunUnknownCommandPrintsUsage(t *testing.T) {
+func TestUnknownCommandPrintsUsage(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if err := run([]string{"bogus"}, &out, &errOut); !errors.Is(err, flag.ErrHelp) {
+	if _, err := parse([]string{"bogus"}, &out, &errOut); !errors.Is(err, flag.ErrHelp) {
 		t.Fatalf("err = %v", err)
 	}
 	if !strings.Contains(errOut.String(), "usage: goshot") {
@@ -28,15 +33,25 @@ func TestRunUnknownCommandPrintsUsage(t *testing.T) {
 	}
 }
 
-func TestRunCaptureScreenRejectsBadFlags(t *testing.T) {
+func TestCaptureAreaIsGUI(t *testing.T) {
+	var out, errOut bytes.Buffer
+	cmd, err := parse([]string{"capture", "area", "-c", "-popup-timeout", "3s"}, &out, &errOut)
+	if err != nil || !cmd.gui {
+		t.Fatalf("parse: %v gui=%v", err, cmd.gui)
+	}
+}
+
+func TestRejectsBadFlags(t *testing.T) {
 	cases := [][]string{
 		{"capture", "screen", "--backend", "nope"},
 		{"capture", "screen", "--no-save"},
 		{"capture", "screen", "extra"},
+		{"capture", "area", "-popup-timeout", "0s"},
+		{"capture", "area", "--backend", "nope"},
 	}
 	for _, args := range cases {
 		var out, errOut bytes.Buffer
-		if err := run(args, &out, &errOut); err == nil {
+		if _, err := parse(args, &out, &errOut); err == nil {
 			t.Errorf("%v: expected error", args)
 		}
 	}
