@@ -1,0 +1,5 @@
+/goshot
+/goshot.exe
+/dist/
+*.test
+*.out
