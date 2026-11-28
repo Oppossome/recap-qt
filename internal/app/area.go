@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/draw"
 	"log/slog"
 	"time"
 
@@ -23,23 +22,23 @@ var ErrCancelled = overlay.ErrCancelled
 // CaptureAreaOptions configures an interactive capture.
 type CaptureAreaOptions struct {
 	Backend capture.Backend
-	// NoSave skips saving the capture automatically; it can still be saved
-	// from the Quick Access popup.
-	NoSave    bool
-	Clipboard bool
+	// NoSave skips saving when committing with Enter; the capture can still
+	// be saved from the Quick Access popup.
+	NoSave bool
 	// PopupTimeout is how long the Quick Access popup stays open.
 	PopupTimeout time.Duration
 }
 
 // CaptureAreaResult reports what the capture produced.
 type CaptureAreaResult struct {
-	Path string // empty unless saved automatically
+	Path string // empty unless saved
 	Rect image.Rectangle
 }
 
-// CaptureArea freezes the screen, lets the user select an area or window,
-// then saves/copies it and shows the Quick Access popup. It must run inside
-// ui.Run because it opens windows.
+// CaptureArea freezes the screen and lets the user select an area or window
+// and annotate it in place. Committing with Enter saves, copies and shows
+// the Quick Access popup; Ctrl+C only copies and Ctrl+S only saves. It must
+// run inside ui.Run because it opens windows.
 func CaptureArea(ctx context.Context, opts CaptureAreaOptions) (CaptureAreaResult, error) {
 	frozen, err := grab(ctx, opts.Backend, true)
 	if err != nil {
@@ -59,33 +58,32 @@ func CaptureArea(ctx context.Context, opts CaptureAreaOptions) (CaptureAreaResul
 		}
 	}()
 
-	rect, err := overlay.Select(ctx, overlay.Input{Image: frozen.image, Windows: frozen.windowRects()})
+	capt, err := overlay.Capture(ctx, overlay.Input{Image: frozen.image, Windows: frozen.windowRects()})
 	if err != nil {
 		return CaptureAreaResult{}, err
 	}
-	crop := cropRGBA(frozen.image, rect)
+	result := CaptureAreaResult{Rect: capt.Rect}
 
-	result := CaptureAreaResult{Rect: rect}
-	if !opts.NoSave {
-		path, err := saveDefault(crop)
+	save := capt.Action == overlay.SaveOnly || (capt.Action == overlay.Commit && !opts.NoSave)
+	if save {
+		path, err := saveDefault(capt.Image)
 		if err != nil {
 			return result, err
 		}
 		result.Path = path
 	}
-	if opts.Clipboard {
-		if err := clipboard.WriteImage(ctx, crop); err != nil {
+	if capt.Action == overlay.Commit || capt.Action == overlay.CopyOnly {
+		if err := clipboard.WriteImage(ctx, capt.Image); err != nil {
 			return result, fmt.Errorf("copy to clipboard: %w", err)
 		}
 	}
-
+	if capt.Action != overlay.Commit {
+		return result, nil
+	}
 	err = quickaccess.Show(ctx,
-		quickaccess.Item{Image: crop, SavedPath: result.Path},
+		quickaccess.Item{Image: capt.Image, SavedPath: result.Path},
 		quickaccess.Options{Timeout: opts.PopupTimeout},
-		quickaccess.Actions{
-			Copy: func(ctx context.Context, img image.Image) error { return clipboard.WriteImage(ctx, img) },
-			Save: saveDefault,
-		})
+		quickaccess.Actions{Copy: clipboard.WriteImage, Save: saveDefault})
 	return result, err
 }
 
@@ -135,13 +133,6 @@ func grab(ctx context.Context, backend capture.Backend, listWindows bool) (froze
 	}
 	slog.Debug("captured", "backend", capturer.Name(), "screens", len(shots), "bounds", union, "windows", len(windows))
 	return frozenScreen{image: img, origin: union.Min, windows: windows, backend: capturer.Name()}, nil
-}
-
-func cropRGBA(src *image.RGBA, r image.Rectangle) *image.RGBA {
-	r = r.Intersect(src.Rect)
-	out := image.NewRGBA(image.Rect(0, 0, r.Dx(), r.Dy()))
-	draw.Draw(out, out.Rect, src, r.Min, draw.Src)
-	return out
 }
 
 // saveDefault writes img to the default screenshot folder.

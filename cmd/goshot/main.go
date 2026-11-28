@@ -22,7 +22,7 @@ var version = "dev"
 const usage = `usage: goshot [-v] <command> [flags]
 
 commands:
-  capture area     select an area or window, then show the Quick Access popup
+  capture area     select an area or window, annotate it, Enter to commit
   capture screen   capture all screens to a file and/or the clipboard
   version          print the version
 `
@@ -146,8 +146,7 @@ func parseCaptureScreen(args []string, stdout, stderr io.Writer) (command, error
 func parseCaptureArea(args []string, stdout, stderr io.Writer) (command, error) {
 	fs := flag.NewFlagSet("capture area", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	copyFlag := fs.Bool("c", false, "copy the selection to the clipboard immediately")
-	noSave := fs.Bool("no-save", false, "do not save automatically (use Save in the popup)")
+	noSave := fs.Bool("no-save", false, "do not save when committing with Enter (Save is still in the popup)")
 	timeout := fs.Duration("popup-timeout", 10*time.Second, "how long the Quick Access popup stays open")
 	backendName := backendFlag(fs)
 	backend, err := parseFlags(fs, args, backendName)
@@ -157,7 +156,7 @@ func parseCaptureArea(args []string, stdout, stderr io.Writer) (command, error) 
 	if *timeout <= 0 {
 		return command{}, errors.New("-popup-timeout must be positive")
 	}
-	opts := app.CaptureAreaOptions{Backend: backend, NoSave: *noSave, Clipboard: *copyFlag, PopupTimeout: *timeout}
+	opts := app.CaptureAreaOptions{Backend: backend, NoSave: *noSave, PopupTimeout: *timeout}
 	return command{gui: true, run: func(ctx context.Context) error {
 		res, err := app.CaptureArea(ctx, opts)
 		if err != nil {

@@ -35,7 +35,7 @@ func TestUnknownCommandPrintsUsage(t *testing.T) {
 
 func TestCaptureAreaIsGUI(t *testing.T) {
 	var out, errOut bytes.Buffer
-	cmd, err := parse([]string{"capture", "area", "-c", "-popup-timeout", "3s"}, &out, &errOut)
+	cmd, err := parse([]string{"capture", "area", "--no-save", "-popup-timeout", "3s"}, &out, &errOut)
 	if err != nil || !cmd.gui {
 		t.Fatalf("parse: %v gui=%v", err, cmd.gui)
 	}
@@ -48,6 +48,8 @@ func TestRejectsBadFlags(t *testing.T) {
 		{"capture", "screen", "extra"},
 		{"capture", "area", "-popup-timeout", "0s"},
 		{"capture", "area", "--backend", "nope"},
+		{"capture", "area", "-c"}, // Enter always copies now
+		{"edit", "in.png"},        // the separate editor was removed
 	}
 	for _, args := range cases {
 		var out, errOut bytes.Buffer

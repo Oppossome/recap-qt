@@ -338,6 +338,7 @@ func (p *popup) handleInput(gtx layout.Context, full image.Rectangle) bool {
 	for {
 		ev, ok := gtx.Event(
 			pointer.Filter{Target: p, Kinds: pointer.Enter | pointer.Leave | pointer.Move | pointer.Press},
+			key.FocusFilter{Target: p}, // required for p to keep keyboard focus
 			key.Filter{Focus: p, Name: key.NameEscape},
 			key.Filter{Focus: p, Name: "C", Required: key.ModShortcut},
 			key.Filter{Focus: p, Name: "S", Required: key.ModShortcut},

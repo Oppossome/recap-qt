@@ -36,11 +36,34 @@ type Input struct {
 	Windows []image.Rectangle
 }
 
-// Select shows the fullscreen overlay and blocks until the user selects an
-// area (returned in image pixels) or cancels.
-func Select(ctx context.Context, in Input) (image.Rectangle, error) {
+// Action is how the user finished an annotated capture.
+type Action int
+
+// Capture actions.
+const (
+	// Commit saves, copies and shows the Quick Access popup (Enter / ✓).
+	Commit Action = iota
+	// CopyOnly copies to the clipboard (Ctrl+C).
+	CopyOnly
+	// SaveOnly saves to a file (Ctrl+S).
+	SaveOnly
+)
+
+// Result is a finished capture.
+type Result struct {
+	// Image is the selected area with annotations rendered.
+	Image *image.RGBA
+	// Rect is the selection in image pixels.
+	Rect   image.Rectangle
+	Action Action
+}
+
+// Capture shows the fullscreen overlay: the user selects an area or window,
+// annotates it in place and commits. It blocks until then or until the user
+// cancels (ErrCancelled).
+func Capture(ctx context.Context, in Input) (Result, error) {
 	if in.Image == nil || in.Image.Rect.Empty() {
-		return image.Rectangle{}, errors.New("overlay: empty image")
+		return Result{}, errors.New("overlay: empty image")
 	}
 	w := new(app.Window)
 	w.Option(app.Title(WindowTitle), app.Fullscreen.Option(), app.Decorated(false))
@@ -48,19 +71,21 @@ func Select(ctx context.Context, in Input) (image.Rectangle, error) {
 	defer stop()
 
 	o := newOverlayUI(in)
-	var ops op.Ops
 	var (
+		ops     op.Ops
 		closing bool
-		result  image.Rectangle
 		resErr  = ErrCancelled
 	)
 	for {
 		switch e := w.Event().(type) {
 		case app.DestroyEvent:
 			if e.Err != nil {
-				return image.Rectangle{}, fmt.Errorf("overlay window: %w", e.Err)
+				return Result{}, fmt.Errorf("overlay window: %w", e.Err)
 			}
-			return result, resErr
+			if resErr != nil {
+				return Result{}, resErr
+			}
+			return o.result, nil
 		case app.FrameEvent:
 			gtx := app.NewContext(&ops, e)
 			outcome := o.layout(gtx)
@@ -71,9 +96,8 @@ func Select(ctx context.Context, in Input) (image.Rectangle, error) {
 			switch {
 			case ctx.Err() != nil:
 				resErr = ctx.Err()
-			case outcome == outcomeSelected:
-				result, _ = o.model.Done()
-				resErr = nil
+			case outcome == outcomeFinished:
+				resErr = o.resultErr
 			case outcome == outcomeCancelled:
 			default:
 				continue
@@ -88,7 +112,7 @@ type outcome int
 
 const (
 	outcomePending outcome = iota
-	outcomeSelected
+	outcomeFinished
 	outcomeCancelled
 )
 
@@ -100,6 +124,10 @@ type overlayUI struct {
 	loupeImg  paint.ImageOp
 	th        *material.Theme
 	focused   bool
+
+	annotation annotationState
+	result     Result
+	resultErr  error
 }
 
 func newOverlayUI(in Input) *overlayUI {
@@ -136,8 +164,17 @@ func (o *overlayUI) layout(gtx layout.Context) outcome {
 	full := image.Rectangle{Max: size}
 	v := view{sx: float32(size.X) / float32(o.imgSize.X), sy: float32(size.Y) / float32(o.imgSize.Y)}
 
-	if res := o.handleInput(gtx, full, v); res != outcomePending {
-		return res
+	if o.annotation.active {
+		return o.layoutAnnotating(gtx, v)
+	}
+	switch o.handleInput(gtx, full, v) {
+	case outcomeCancelled:
+		return outcomeCancelled
+	case outcomeFinished: // a selection was made: annotate it next frame
+		sel, _ := o.model.Done()
+		o.startAnnotating(sel)
+		gtx.Execute(op.InvalidateCmd{})
+		return outcomePending
 	}
 
 	// Frozen screenshot.
@@ -181,6 +218,7 @@ func (o *overlayUI) handleInput(gtx layout.Context, full image.Rectangle, v view
 	for {
 		ev, ok := gtx.Event(
 			pointer.Filter{Target: o, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Move | pointer.Cancel},
+			key.FocusFilter{Target: o}, // required for o to keep keyboard focus
 			key.Filter{Focus: o, Name: key.NameEscape},
 			key.Filter{Focus: o, Name: key.NameReturn},
 			key.Filter{Focus: o, Name: key.NameEnter},
@@ -203,7 +241,7 @@ func (o *overlayUI) handleInput(gtx layout.Context, full image.Rectangle, v view
 				o.model.Drag(p)
 			case pointer.Release:
 				if o.model.Release(p) {
-					return outcomeSelected
+					return outcomeFinished
 				}
 			case pointer.Move:
 				o.model.Move(p)
@@ -217,7 +255,7 @@ func (o *overlayUI) handleInput(gtx layout.Context, full image.Rectangle, v view
 				return outcomeCancelled
 			case key.NameReturn, key.NameEnter:
 				o.model.Confirm()
-				return outcomeSelected
+				return outcomeFinished
 			}
 		}
 	}
