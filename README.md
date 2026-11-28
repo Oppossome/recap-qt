@@ -2,7 +2,7 @@
 
 An open-source screenshot and screen-recording tool for **Linux** (Wayland and X11) and **Windows**, inspired by CleanShot X.
 
-> Status: early development. Full-screen capture, interactive area/window capture with in-place annotation, and the Quick Access popup work.
+> Status: early development. Capture with in-place annotation, the Quick Access popup, and the background daemon (tray, hotkeys, settings, autostart) work.
 
 ## Planned features
 - Area, window and full-screen capture with a frozen-screen selection overlay, magnifier and window snapping
@@ -14,15 +14,46 @@ An open-source screenshot and screen-recording tool for **Linux** (Wayland and X
 ## Usage
 
 ```sh
+goshot                                # start the background daemon: tray icon + hotkeys
 goshot capture area                   # select, annotate in place, Enter = save + copy + popup
 goshot capture area --no-save         # Enter copies without saving; the popup still offers Save
-goshot capture screen                 # save to ~/Pictures/Screenshots/goshot_<time>.png
+goshot capture screen                 # save all screens to the screenshot folder
 goshot capture screen -o shot.jpg -c  # save to a file and copy to the clipboard
 goshot capture screen -c --no-save    # clipboard only
-goshot capture screen --backend portal
-goshot -v ...                         # debug logging
+goshot settings                       # open the settings window
+goshot quit                           # stop the daemon
+goshot -v -config my.toml ...         # debug logging, alternative config file
 ```
 
+### The daemon
+
+Run `goshot` (or `goshot daemon`) once, or turn on **Start goshot when I log in** in Settings. Only one daemon runs per user. A second `goshot` reports that one is already running.
+
+- **Tray menu:** Capture Area, Capture Screen, Open Screenshots Folder, Settings…, Quit.
+- **Hotkeys:** **Print** captures an area and **Shift+Print** captures the full screen. You can change both in Settings.
+  - X11 and Windows register them directly.
+  - On Wayland they use the desktop's GlobalShortcuts portal, and the desktop may ask you to confirm. If the portal isn't available, goshot shows a notification. Instead, bind `goshot capture area` in your desktop's keyboard shortcut settings; it hands the capture to the running daemon.
+- **Forwarding:** `goshot capture area` uses the daemon when one is running (`--local` forces an in-process capture).
+
+### Settings
+
+Settings are stored in `~/.config/goshot/config.toml` (`%AppData%\goshot\config.toml` on Windows). Edit them in the Settings window or by hand. Changes apply to the next capture, and hotkeys apply as soon as you save. Unknown keys and invalid values are reported, not ignored.
+
+```toml
+save_dir = "~/Pictures/Screenshots"   # empty = default
+format = "png"                        # png or jpeg
+popup_timeout = "10s"
+backend = "auto"
+
+[after_capture]   # what Enter does
+save = true
+copy = true
+show_popup = true
+
+[hotkeys]         # empty string disables a hotkey
+capture_area = "Print"
+capture_screen = "Shift+Print"
+```
 ### Capture backends
 
 | Backend  | Platform              | Notes |

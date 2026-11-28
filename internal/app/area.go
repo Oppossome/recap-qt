@@ -6,11 +6,10 @@ import (
 	"fmt"
 	"image"
 	"log/slog"
-	"time"
 
 	"github.com/Oppossome/goshot/internal/capture"
 	"github.com/Oppossome/goshot/internal/clipboard"
-	"github.com/Oppossome/goshot/internal/output"
+	"github.com/Oppossome/goshot/internal/config"
 	"github.com/Oppossome/goshot/internal/overlay"
 	"github.com/Oppossome/goshot/internal/quickaccess"
 	"github.com/Oppossome/goshot/internal/winutil"
@@ -21,12 +20,10 @@ var ErrCancelled = overlay.ErrCancelled
 
 // CaptureAreaOptions configures an interactive capture.
 type CaptureAreaOptions struct {
-	Backend capture.Backend
-	// NoSave skips saving when committing with Enter; the capture can still
-	// be saved from the Quick Access popup.
+	Config config.Config
+	// NoSave skips saving when committing with Enter, overriding the
+	// config; the capture can still be saved from the Quick Access popup.
 	NoSave bool
-	// PopupTimeout is how long the Quick Access popup stays open.
-	PopupTimeout time.Duration
 }
 
 // CaptureAreaResult reports what the capture produced.
@@ -40,51 +37,93 @@ type CaptureAreaResult struct {
 // the Quick Access popup; Ctrl+C only copies and Ctrl+S only saves. It must
 // run inside ui.Run because it opens windows.
 func CaptureArea(ctx context.Context, opts CaptureAreaOptions) (CaptureAreaResult, error) {
-	frozen, err := grab(ctx, opts.Backend, true)
+	frozen, err := grab(ctx, opts.Config.Backend, true)
 	if err != nil {
 		return CaptureAreaResult{}, err
 	}
+	stop := startPopupPlacement()
+	defer stop()
 
-	stopPlacement, err := winutil.StartPlacement()
+	capt, err := overlay.Capture(ctx, overlay.Input{Image: frozen.image, Windows: frozen.windowRects()})
+	if err != nil {
+		return CaptureAreaResult{}, err
+	}
+	path, err := finishCapture(ctx, opts, capt.Image, capt.Action)
+	return CaptureAreaResult{Path: path, Rect: capt.Rect}, err
+}
+
+// CaptureFullScreen captures every screen without the selection overlay and
+// handles it like a committed area capture (save, copy, popup per the
+// config). The daemon uses it for the full-screen hotkey and tray item.
+func CaptureFullScreen(ctx context.Context, opts CaptureAreaOptions) (CaptureAreaResult, error) {
+	frozen, err := grab(ctx, opts.Config.Backend, false)
+	if err != nil {
+		return CaptureAreaResult{}, err
+	}
+	stop := startPopupPlacement()
+	defer stop()
+	path, err := finishCapture(ctx, opts, frozen.image, overlay.Commit)
+	return CaptureAreaResult{Path: path, Rect: frozen.image.Rect}, err
+}
+
+// startPopupPlacement prepares Quick Access popup positioning and returns
+// its cleanup.
+func startPopupPlacement() func() {
+	stop, err := winutil.StartPlacement()
 	switch {
 	case errors.Is(err, winutil.ErrCompositorPlaced):
 		slog.Info("this compositor decides where the Quick Access popup appears")
 	case err != nil:
 		slog.Warn("Quick Access popup positioning unavailable; the compositor will place it", "err", err)
 	}
-	defer func() {
-		if err := stopPlacement(); err != nil {
+	return func() {
+		if err := stop(); err != nil {
 			slog.Warn("could not clean up popup positioning", "err", err)
 		}
-	}()
-
-	capt, err := overlay.Capture(ctx, overlay.Input{Image: frozen.image, Windows: frozen.windowRects()})
-	if err != nil {
-		return CaptureAreaResult{}, err
 	}
-	result := CaptureAreaResult{Rect: capt.Rect}
+}
 
-	save := capt.Action == overlay.SaveOnly || (capt.Action == overlay.Commit && !opts.NoSave)
+// finishCapture saves, copies and shows the popup for img as action and
+// the config dictate. It returns the saved path, if any.
+func finishCapture(ctx context.Context, opts CaptureAreaOptions, img *image.RGBA, action overlay.Action) (string, error) {
+	cfg := opts.Config
+	save, copyImg, popup := commitPlan(action, cfg.AfterCapture, opts.NoSave)
+	saveImage := saver(cfg)
+	var path string
 	if save {
-		path, err := saveDefault(capt.Image)
+		p, err := saveImage(img)
 		if err != nil {
-			return result, err
+			return "", err
 		}
-		result.Path = path
+		path = p
 	}
-	if capt.Action == overlay.Commit || capt.Action == overlay.CopyOnly {
-		if err := clipboard.WriteImage(ctx, capt.Image); err != nil {
-			return result, fmt.Errorf("copy to clipboard: %w", err)
+	if copyImg {
+		if err := clipboard.WriteImage(ctx, img); err != nil {
+			return path, fmt.Errorf("copy to clipboard: %w", err)
 		}
 	}
-	if capt.Action != overlay.Commit {
-		return result, nil
+	if !popup {
+		return path, nil
 	}
-	err = quickaccess.Show(ctx,
-		quickaccess.Item{Image: capt.Image, SavedPath: result.Path},
-		quickaccess.Options{Timeout: opts.PopupTimeout},
-		quickaccess.Actions{Copy: clipboard.WriteImage, Save: saveDefault})
-	return result, err
+	err := quickaccess.Show(ctx,
+		quickaccess.Item{Image: img, SavedPath: path},
+		quickaccess.Options{Timeout: cfg.PopupTimeout.Duration},
+		quickaccess.Actions{Copy: clipboard.WriteImage, Save: saveImage})
+	return path, err
+}
+
+// commitPlan decides what to do with a finished capture. Ctrl+C and Ctrl+S
+// do exactly one thing; Enter follows the after-capture settings, with
+// noSave (the --no-save flag) overriding saving.
+func commitPlan(action overlay.Action, after config.AfterCapture, noSave bool) (save, copyImg, popup bool) {
+	switch action {
+	case overlay.CopyOnly:
+		return false, true, false
+	case overlay.SaveOnly:
+		return true, false, false
+	default:
+		return after.Save && !noSave, after.Copy, after.ShowPopup
+	}
 }
 
 // frozenScreen is a composed capture of every screen plus snappable windows.
@@ -133,16 +172,4 @@ func grab(ctx context.Context, backend capture.Backend, listWindows bool) (froze
 	}
 	slog.Debug("captured", "backend", capturer.Name(), "screens", len(shots), "bounds", union, "windows", len(windows))
 	return frozenScreen{image: img, origin: union.Min, windows: windows, backend: capturer.Name()}, nil
-}
-
-// saveDefault writes img to the default screenshot folder.
-func saveDefault(img image.Image) (string, error) {
-	path, err := resolveOutputPath("", time.Now())
-	if err != nil {
-		return "", err
-	}
-	if err := output.Save(path, img); err != nil {
-		return "", err
-	}
-	return path, nil
 }

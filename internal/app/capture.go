@@ -5,19 +5,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
 	"path/filepath"
 	"time"
 
-	"github.com/Oppossome/goshot/internal/capture"
 	"github.com/Oppossome/goshot/internal/clipboard"
+	"github.com/Oppossome/goshot/internal/config"
 	"github.com/Oppossome/goshot/internal/output"
 )
 
 // CaptureScreenOptions configures a non-interactive full-desktop capture.
 type CaptureScreenOptions struct {
-	Backend capture.Backend
-	// OutputPath is the file to write. Empty means the default screenshot
-	// folder with a timestamped name.
+	Config config.Config
+	// OutputPath is the file to write. Empty means the configured folder
+	// with a timestamped name.
 	OutputPath string
 	// NoSave skips writing a file (only valid together with Clipboard).
 	NoSave    bool
@@ -47,7 +48,7 @@ func CaptureScreen(ctx context.Context, opts CaptureScreenOptions) (CaptureScree
 	if err := opts.Validate(); err != nil {
 		return CaptureScreenResult{}, err
 	}
-	frozen, err := grab(ctx, opts.Backend, false)
+	frozen, err := grab(ctx, opts.Config.Backend, false)
 	if err != nil {
 		return CaptureScreenResult{}, err
 	}
@@ -55,12 +56,17 @@ func CaptureScreen(ctx context.Context, opts CaptureScreenOptions) (CaptureScree
 
 	result := CaptureScreenResult{Backend: frozen.backend}
 	if !opts.NoSave {
-		path, err := resolveOutputPath(opts.OutputPath, time.Now())
-		if err != nil {
-			return CaptureScreenResult{}, err
+		path := opts.OutputPath
+		if path != "" {
+			if path, err = filepath.Abs(path); err != nil {
+				return result, fmt.Errorf("resolve output path: %w", err)
+			}
+			err = output.Save(path, img)
+		} else {
+			path, err = saver(opts.Config)(img)
 		}
-		if err := output.Save(path, img); err != nil {
-			return CaptureScreenResult{}, err
+		if err != nil {
+			return result, err
 		}
 		result.Path = path
 	}
@@ -72,13 +78,26 @@ func CaptureScreen(ctx context.Context, opts CaptureScreenOptions) (CaptureScree
 	return result, nil
 }
 
-func resolveOutputPath(requested string, now time.Time) (string, error) {
-	if requested != "" {
-		return filepath.Abs(requested)
-	}
-	dir, err := output.DefaultDir()
+// capturePath is where a capture taken at now is saved under cfg.
+func capturePath(cfg config.Config, now time.Time) (string, error) {
+	dir, err := cfg.ResolvedSaveDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, output.Filename(now, output.FormatPNG)), nil
+	return filepath.Join(dir, output.Filename(now, cfg.Format)), nil
+}
+
+// saver returns a function that saves images to the configured folder in
+// the configured format, as used by the Quick Access popup's Save.
+func saver(cfg config.Config) func(image.Image) (string, error) {
+	return func(img image.Image) (string, error) {
+		path, err := capturePath(cfg, time.Now())
+		if err != nil {
+			return "", err
+		}
+		if err := output.Save(path, img); err != nil {
+			return "", err
+		}
+		return path, nil
+	}
 }

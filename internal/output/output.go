@@ -91,3 +91,15 @@ func encode(f *os.File, img image.Image, format Format) error {
 	}
 	return png.Encode(f, img)
 }
+
+// ParseFormat validates a format name ("png", "jpeg"/"jpg").
+func ParseFormat(s string) (Format, error) {
+	switch strings.ToLower(s) {
+	case "png":
+		return FormatPNG, nil
+	case "jpeg", "jpg":
+		return FormatJPEG, nil
+	default:
+		return "", fmt.Errorf("unsupported image format %q (use png or jpeg)", s)
+	}
+}

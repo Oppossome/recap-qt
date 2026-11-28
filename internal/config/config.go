@@ -1,0 +1,204 @@
+// Package config loads, validates and saves goshot's settings, stored as
+// TOML in the user's config directory.
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/BurntSushi/toml"
+
+	"github.com/Oppossome/goshot/internal/capture"
+	"github.com/Oppossome/goshot/internal/hotkey"
+	"github.com/Oppossome/goshot/internal/output"
+)
+
+// Config is goshot's user configuration.
+type Config struct {
+	// SaveDir is where captures are saved; empty means ~/Pictures/Screenshots.
+	// A leading "~/" is expanded.
+	SaveDir string `toml:"save_dir"`
+	// Format is the image format for saved captures.
+	Format output.Format `toml:"format"`
+	// PopupTimeout is how long the Quick Access popup stays open.
+	PopupTimeout Duration `toml:"popup_timeout"`
+	// Backend selects the capture backend.
+	Backend capture.Backend `toml:"backend"`
+	// AfterCapture is what committing a capture with Enter does.
+	AfterCapture AfterCapture `toml:"after_capture"`
+	// Hotkeys are the global shortcuts (empty disables one).
+	Hotkeys Hotkeys `toml:"hotkeys"`
+}
+
+// AfterCapture configures what committing a capture does.
+type AfterCapture struct {
+	Save      bool `toml:"save"`
+	Copy      bool `toml:"copy"`
+	ShowPopup bool `toml:"show_popup"`
+}
+
+// Hotkeys are the global shortcuts, written like "Ctrl+Shift+4".
+type Hotkeys struct {
+	CaptureArea   string `toml:"capture_area"`
+	CaptureScreen string `toml:"capture_screen"`
+}
+
+// Duration is a time.Duration written as text ("10s") in TOML.
+type Duration struct{ time.Duration }
+
+// MarshalText implements encoding.TextMarshaler.
+func (d Duration) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (d *Duration) UnmarshalText(b []byte) error {
+	v, err := time.ParseDuration(string(b))
+	if err != nil {
+		return fmt.Errorf("invalid duration %q: %w", b, err)
+	}
+	d.Duration = v
+	return nil
+}
+
+// Default returns the built-in configuration.
+func Default() Config {
+	return Config{
+		Format:       output.FormatPNG,
+		PopupTimeout: Duration{10 * time.Second},
+		Backend:      capture.BackendAuto,
+		AfterCapture: AfterCapture{Save: true, Copy: true, ShowPopup: true},
+		Hotkeys:      Hotkeys{CaptureArea: "Print", CaptureScreen: "Shift+Print"},
+	}
+}
+
+// Validate checks every field and returns all problems at once.
+func (c Config) Validate() error {
+	var errs []error
+	if _, err := output.ParseFormat(string(c.Format)); err != nil {
+		errs = append(errs, fmt.Errorf("format: %w", err))
+	}
+	if d := c.PopupTimeout.Duration; d < time.Second || d > 10*time.Minute {
+		errs = append(errs, fmt.Errorf("popup_timeout: %v is outside 1s to 10m", d))
+	}
+	if _, err := capture.ParseBackend(string(c.Backend)); err != nil {
+		errs = append(errs, fmt.Errorf("backend: %w", err))
+	}
+	if a := c.AfterCapture; !a.Save && !a.Copy && !a.ShowPopup {
+		errs = append(errs, errors.New("after_capture: enable at least one of save, copy or show_popup, or captures are discarded"))
+	}
+	if c.SaveDir != "" {
+		if dir, err := expandHome(c.SaveDir); err != nil {
+			errs = append(errs, fmt.Errorf("save_dir: %w", err))
+		} else if !filepath.IsAbs(dir) {
+			errs = append(errs, fmt.Errorf("save_dir: %q must be an absolute path or start with ~/", c.SaveDir))
+		}
+	}
+	errs = append(errs, c.Hotkeys.validate()...)
+	return errors.Join(errs...)
+}
+
+func (h Hotkeys) validate() []error {
+	var errs []error
+	seen := map[string]string{}
+	for name, s := range map[string]string{"capture_area": h.CaptureArea, "capture_screen": h.CaptureScreen} {
+		hk, err := hotkey.Parse(s)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("hotkeys.%s: %w", name, err))
+			continue
+		}
+		if hk.IsZero() {
+			continue
+		}
+		if other, dup := seen[hk.String()]; dup {
+			errs = append(errs, fmt.Errorf("hotkeys: %s is used by both %s and %s", hk, other, name))
+		}
+		seen[hk.String()] = name
+	}
+	return errs
+}
+
+// ResolvedSaveDir returns the absolute folder captures are saved to.
+func (c Config) ResolvedSaveDir() (string, error) {
+	if c.SaveDir == "" {
+		return output.DefaultDir()
+	}
+	return expandHome(c.SaveDir)
+}
+
+func expandHome(p string) (string, error) {
+	if p != "~" && !strings.HasPrefix(p, "~/") {
+		return p, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("find home directory: %w", err)
+	}
+	return filepath.Join(home, strings.TrimPrefix(p, "~")), nil
+}
+
+// DefaultPath is the config file location: <user config dir>/goshot/config.toml.
+func DefaultPath() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("find config directory: %w", err)
+	}
+	return filepath.Join(dir, "goshot", "config.toml"), nil
+}
+
+// Load reads the config at path. A missing file yields the defaults; keys
+// absent from the file keep their default values. Unknown keys are an error
+// so typos are not silently ignored.
+func Load(path string) (Config, error) {
+	cfg := Default()
+	md, err := toml.DecodeFile(path, &cfg)
+	if errors.Is(err, os.ErrNotExist) {
+		return Default(), nil
+	}
+	if err != nil {
+		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+	}
+	if undecoded := md.Undecoded(); len(undecoded) > 0 {
+		keys := make([]string, len(undecoded))
+		for i, k := range undecoded {
+			keys[i] = k.String()
+		}
+		return Config{}, fmt.Errorf("config %s: unknown keys: %s", path, strings.Join(keys, ", "))
+	}
+	if err := cfg.Validate(); err != nil {
+		return Config{}, fmt.Errorf("config %s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+// Save validates cfg and writes it to path atomically.
+func Save(path string, cfg Config) error {
+	if err := cfg.Validate(); err != nil {
+		return fmt.Errorf("invalid config: %w", err)
+	}
+	var buf bytes.Buffer
+	buf.WriteString("# goshot configuration. Edit here or in goshot's Settings window.\n\n")
+	if err := toml.NewEncoder(&buf).Encode(cfg); err != nil {
+		return fmt.Errorf("encode config: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("create config directory: %w", err)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.toml")
+	if err != nil {
+		return fmt.Errorf("write config: %w", err)
+	}
+	_, werr := tmp.Write(buf.Bytes())
+	if err := errors.Join(werr, tmp.Close()); err != nil {
+		_ = os.Remove(tmp.Name())
+		return fmt.Errorf("write config: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		_ = os.Remove(tmp.Name())
+		return fmt.Errorf("replace config: %w", err)
+	}
+	return nil
+}

@@ -57,3 +57,14 @@ func TestDefaultDirUsesXDGPictures(t *testing.T) {
 		t.Fatalf("got %q, %v", got, err)
 	}
 }
+
+func TestParseFormat(t *testing.T) {
+	for in, want := range map[string]Format{"png": FormatPNG, "JPG": FormatJPEG, "jpeg": FormatJPEG} {
+		if got, err := ParseFormat(in); err != nil || got != want {
+			t.Errorf("%s: %v %v", in, got, err)
+		}
+	}
+	if _, err := ParseFormat("webp"); err == nil {
+		t.Error("webp: expected error")
+	}
+}

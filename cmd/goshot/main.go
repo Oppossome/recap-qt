@@ -10,21 +10,28 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"time"
 
 	"github.com/Oppossome/goshot/internal/app"
 	"github.com/Oppossome/goshot/internal/capture"
+	"github.com/Oppossome/goshot/internal/config"
+	"github.com/Oppossome/goshot/internal/ipc"
 	"github.com/Oppossome/goshot/internal/ui"
 )
 
 var version = "dev"
 
-const usage = `usage: goshot [-v] <command> [flags]
+const usage = `usage: goshot [-v] [-config file] [command] [flags]
 
 commands:
+  daemon           run in the background with the tray icon and hotkeys
+                   (the default when no command is given)
   capture area     select an area or window, annotate it, Enter to commit
   capture screen   capture all screens to a file and/or the clipboard
+  settings         open the settings window
+  quit             stop the running daemon
   version          print the version
+
+capture area uses the running daemon when there is one.
 `
 
 // command is a parsed invocation ready to run.
@@ -69,6 +76,7 @@ func parse(args []string, stdout, stderr io.Writer) (command, error) {
 	global.SetOutput(stderr)
 	global.Usage = func() { _, _ = fmt.Fprint(stderr, usage) }
 	verbose := global.Bool("v", false, "verbose logging")
+	cfgFlag := global.String("config", "", "config file (default: <user config dir>/goshot/config.toml)")
 	if err := global.Parse(args); err != nil {
 		return command{}, err
 	}
@@ -77,13 +85,44 @@ func parse(args []string, stdout, stderr io.Writer) (command, error) {
 		level = slog.LevelDebug
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level})))
+	cfgPath := func() (string, error) {
+		if *cfgFlag != "" {
+			return *cfgFlag, nil
+		}
+		return config.DefaultPath()
+	}
 
 	rest := global.Args()
 	switch {
+	case len(rest) == 0 || (len(rest) == 1 && rest[0] == "daemon"):
+		return command{gui: true, run: func(ctx context.Context) error {
+			path, err := cfgPath()
+			if err != nil {
+				return err
+			}
+			return app.RunDaemon(ctx, path)
+		}}, nil
 	case len(rest) >= 2 && rest[0] == "capture" && rest[1] == "screen":
-		return parseCaptureScreen(rest[2:], stdout, stderr)
+		return parseCaptureScreen(rest[2:], stdout, stderr, cfgPath)
 	case len(rest) >= 2 && rest[0] == "capture" && rest[1] == "area":
-		return parseCaptureArea(rest[2:], stdout, stderr)
+		return parseCaptureArea(rest[2:], stdout, stderr, cfgPath)
+	case len(rest) == 1 && rest[0] == "settings":
+		return command{gui: true, run: func(ctx context.Context) error {
+			if ok, err := app.OpenSettingsViaDaemon(ctx); ok {
+				return err
+			}
+			path, err := cfgPath()
+			if err != nil {
+				return err
+			}
+			cfg, err := config.Load(path)
+			if err != nil {
+				return err
+			}
+			return app.ShowSettings(ctx, path, cfg, nil)
+		}}, nil
+	case len(rest) == 1 && rest[0] == "quit":
+		return command{run: app.QuitDaemon}, nil
 	case len(rest) == 1 && rest[0] == "version":
 		return command{run: func(context.Context) error {
 			_, err := fmt.Fprintln(stdout, "goshot", version)
@@ -95,16 +134,36 @@ func parse(args []string, stdout, stderr io.Writer) (command, error) {
 	}
 }
 
-func backendFlag(fs *flag.FlagSet) *string {
-	return fs.String("backend", string(capture.BackendAuto), "capture backend: auto, kwin, portal, x11, gdi")
+// loadConfig reads the config and applies a --backend override.
+func loadConfig(cfgPath func() (string, error), backend capture.Backend) (config.Config, error) {
+	path, err := cfgPath()
+	if err != nil {
+		return config.Config{}, err
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		return config.Config{}, err
+	}
+	if backend != "" {
+		cfg.Backend = backend
+	}
+	return cfg, nil
 }
 
+func backendFlag(fs *flag.FlagSet) *string {
+	return fs.String("backend", "", "capture backend: auto, kwin, portal, x11, gdi (default: from config)")
+}
+
+// parseFlags parses fs and validates the optional --backend override.
 func parseFlags(fs *flag.FlagSet, args []string, backendName *string) (capture.Backend, error) {
 	if err := fs.Parse(args); err != nil {
 		return "", err
 	}
 	if fs.NArg() > 0 {
 		return "", fmt.Errorf("unexpected arguments: %v", fs.Args())
+	}
+	if *backendName == "" {
+		return "", nil
 	}
 	return capture.ParseBackend(*backendName)
 }
@@ -119,10 +178,10 @@ func printPath(w io.Writer, path string) error {
 	return nil
 }
 
-func parseCaptureScreen(args []string, stdout, stderr io.Writer) (command, error) {
+func parseCaptureScreen(args []string, stdout, stderr io.Writer, cfgPath func() (string, error)) (command, error) {
 	fs := flag.NewFlagSet("capture screen", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	outPath := fs.String("o", "", "output file (.png or .jpg); default: ~/Pictures/Screenshots/goshot_<time>.png")
+	outPath := fs.String("o", "", "output file (.png or .jpg); default: the configured screenshot folder")
 	copyFlag := fs.Bool("c", false, "also copy the image to the clipboard")
 	noSave := fs.Bool("no-save", false, "do not write a file (requires -c)")
 	backendName := backendFlag(fs)
@@ -130,11 +189,16 @@ func parseCaptureScreen(args []string, stdout, stderr io.Writer) (command, error
 	if err != nil {
 		return command{}, err
 	}
-	opts := app.CaptureScreenOptions{Backend: backend, OutputPath: *outPath, NoSave: *noSave, Clipboard: *copyFlag}
+	opts := app.CaptureScreenOptions{OutputPath: *outPath, NoSave: *noSave, Clipboard: *copyFlag}
 	if err := opts.Validate(); err != nil {
 		return command{}, err
 	}
 	return command{run: func(ctx context.Context) error {
+		cfg, err := loadConfig(cfgPath, backend)
+		if err != nil {
+			return err
+		}
+		opts.Config = cfg
 		res, err := app.CaptureScreen(ctx, opts)
 		if err != nil {
 			return err
@@ -143,22 +207,32 @@ func parseCaptureScreen(args []string, stdout, stderr io.Writer) (command, error
 	}}, nil
 }
 
-func parseCaptureArea(args []string, stdout, stderr io.Writer) (command, error) {
+func parseCaptureArea(args []string, stdout, stderr io.Writer, cfgPath func() (string, error)) (command, error) {
 	fs := flag.NewFlagSet("capture area", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	noSave := fs.Bool("no-save", false, "do not save when committing with Enter (Save is still in the popup)")
-	timeout := fs.Duration("popup-timeout", 10*time.Second, "how long the Quick Access popup stays open")
+	local := fs.Bool("local", false, "capture in this process even if the daemon is running")
 	backendName := backendFlag(fs)
 	backend, err := parseFlags(fs, args, backendName)
 	if err != nil {
 		return command{}, err
 	}
-	if *timeout <= 0 {
-		return command{}, errors.New("-popup-timeout must be positive")
-	}
-	opts := app.CaptureAreaOptions{Backend: backend, NoSave: *noSave, PopupTimeout: *timeout}
 	return command{gui: true, run: func(ctx context.Context) error {
-		res, err := app.CaptureArea(ctx, opts)
+		if !*local {
+			path, ok, err := app.ForwardCapture(ctx, ipc.CmdCaptureArea, *noSave, string(backend))
+			if ok {
+				if err != nil {
+					return err
+				}
+				return printPath(stdout, path)
+			}
+			slog.Debug("no daemon running; capturing in this process")
+		}
+		cfg, err := loadConfig(cfgPath, backend)
+		if err != nil {
+			return err
+		}
+		res, err := app.CaptureArea(ctx, app.CaptureAreaOptions{Config: cfg, NoSave: *noSave})
 		if err != nil {
 			return err
 		}
