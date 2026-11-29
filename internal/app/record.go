@@ -102,7 +102,13 @@ func recordRegion(ctx context.Context, req recordRequest) (string, error) {
 		}
 	}()
 
-	mp4, err := recordhud.Run(ctx, ctrl, recordhud.Options{Countdown: cfg.Recording.Countdown.Duration, Stop: req.stop})
+	mp4, err := recordhud.Run(ctx, ctrl, recordhud.Options{
+		Countdown:     cfg.Recording.Countdown.Duration,
+		Stop:          req.stop,
+		Area:          global,
+		Screen:        screen,
+		PixelsPerUnit: record.PixelsPerUnit(backend),
+	})
 	if errors.Is(err, recordhud.ErrCancelled) {
 		return "", ErrCancelled
 	}

@@ -86,3 +86,28 @@ func TestCenter(t *testing.T) {
 		t.Errorf("got %v", got)
 	}
 }
+
+func TestRecordingPartTitle(t *testing.T) {
+	cases := []struct {
+		part   RecordingPart
+		origin image.Point
+		title  string
+	}{
+		{RecordingBar, image.Pt(640, 900), "goshot recording bar at 640,900"},
+		{RecordingFrame(3), image.Pt(-1922, -2), "goshot recording frame 3 at -1922,-2"},
+	}
+	for _, c := range cases {
+		if got := RecordingPartTitle(c.part, c.origin); got != c.title {
+			t.Errorf("RecordingPartTitle(%q, %v) = %q, want %q", c.part, c.origin, got, c.title)
+		}
+		part, origin, ok := ParseRecordingPartTitle(c.title)
+		if !ok || part != c.part || origin != c.origin {
+			t.Errorf("ParseRecordingPartTitle(%q) = %q, %v, %v", c.title, part, origin, ok)
+		}
+	}
+	for _, bad := range []string{RecordingTitle, "goshot recording frame 4 at 1,2", "goshot recording bar", "goshot pin 0 opacity 100"} {
+		if _, _, ok := ParseRecordingPartTitle(bad); ok {
+			t.Errorf("ParseRecordingPartTitle(%q) matched", bad)
+		}
+	}
+}

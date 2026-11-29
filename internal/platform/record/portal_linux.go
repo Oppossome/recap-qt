@@ -1,15 +1,20 @@
 package record
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"image"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 
@@ -23,11 +28,14 @@ const screenCastIface = "org.freedesktop.portal.ScreenCast"
 // session is kept for the whole recording, so resuming after a pause does
 // not ask for permission again.
 type portalBackend struct {
-	conn     *dbus.Conn
-	session  dbus.ObjectPath
-	node     uint32
-	crop     cropBox
-	settings Settings
+	conn    *dbus.Conn
+	session dbus.ObjectPath
+	node    uint32
+	crop    cropBox
+	// pxPerUnit is frame pixels per compositor unit: the probed frame
+	// size over the size the portal reports.
+	pxPerUnit float64
+	settings  Settings
 }
 
 func openPortal(ctx context.Context, s Settings, screen image.Rectangle) (Backend, error) {
@@ -82,14 +90,130 @@ func (b *portalBackend) setup(ctx context.Context, screen image.Rectangle) error
 	if err != nil {
 		return fmt.Errorf("start screencast: %w", err)
 	}
-	node, size, err := parseStreams(res["streams"])
+	node, reported, err := parseStreams(res["streams"])
 	if err != nil {
 		return err
 	}
 	b.node = node
+	// The portal reports the stream size in compositor (logical) pixels,
+	// but KWin sends frames in physical pixels; with fractional scaling a
+	// crop computed from the reported size cuts the wrong area at an odd
+	// size, which x264 rejects. Crop against the frames themselves.
+	size, err := b.probeFrameSize(ctx)
+	if err != nil {
+		return err
+	}
 	b.crop = cropFor(b.settings.Region, screen, size)
-	slog.Debug("screencast started", "node", node, "stream", size, "crop", b.crop)
+	b.pxPerUnit = float64(size.X) / float64(reported.X)
+	slog.Debug("screencast started", "node", node, "reported", reported, "frames", size, "crop", b.crop)
 	return nil
+}
+
+// probeTimeout bounds waiting for the first frame of the stream.
+const probeTimeout = 10 * time.Second
+
+// probeFrameSize reads one frame from the stream and returns its size.
+func (b *portalBackend) probeFrameSize(ctx context.Context) (image.Point, error) {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	remote, err := b.openRemote(ctx)
+	if err != nil {
+		return image.Point{}, err
+	}
+	defer func() { _ = remote.Close() }()
+
+	// gst-launch prints the negotiated caps and keeps running; it is
+	// killed once they are read, since pipewiresrc can hang shutting down.
+	cmd := exec.CommandContext(ctx, "gst-launch-1.0", "-v",
+		"pipewiresrc", "fd=3", "path="+strconv.FormatUint(uint64(b.node), 10), "keepalive-time=1000",
+		// System-memory frames, as videoconvert takes in the recording; with
+		// ANY caps pipewiresrc tries DMA-BUF, which can fail to negotiate.
+		"!", "capsfilter", "caps=video/x-raw", "!", "fakesink")
+	cmd.ExtraFiles = []*os.File{remote}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return image.Point{}, fmt.Errorf("read screen recording frame size: %w", err)
+	}
+	cmd.Stderr = cmd.Stdout
+	if err := cmd.Start(); err != nil {
+		return image.Point{}, fmt.Errorf("read screen recording frame size: start gst-launch: %w", err)
+	}
+	size, detail, found := scanCapsSize(out)
+	_ = cmd.Process.Kill() // done either way; Wait reaps it
+	waitErr := cmd.Wait()
+	switch {
+	case found:
+		return size, nil
+	case ctx.Err() != nil:
+		return image.Point{}, fmt.Errorf("read screen recording frame size: no frame within %v: %s", probeTimeout, detail)
+	default:
+		return image.Point{}, fmt.Errorf("read screen recording frame size: gst-launch stopped without a frame size: %s: %w", detail, waitErr)
+	}
+}
+
+// scanCapsSize reads gst-launch -v output until a caps line carries a
+// fixed frame size. detail explains a failure: the first ERROR line, or
+// else the last non-empty line.
+func scanCapsSize(r io.Reader) (size image.Point, detail string, ok bool) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	var firstErr, last string
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if s, found := parseCapsSize(line); found {
+			return s, "", true
+		}
+		if firstErr == "" && strings.HasPrefix(line, "ERROR") {
+			firstErr = line
+		}
+		if line != "" {
+			last = line
+		}
+	}
+	switch {
+	case firstErr != "":
+		return image.Point{}, firstErr, false
+	case sc.Err() != nil:
+		return image.Point{}, "read gst-launch output: " + sc.Err().Error(), false
+	default:
+		return image.Point{}, last, false
+	}
+}
+
+// Fixed sizes in a gst-launch -v caps line; ranges such as
+// width=(int)[ 1, 16384 ] do not match. Other fields may sit between them.
+var (
+	capsWidthPattern  = regexp.MustCompile(`\bwidth=\(int\)(\d+)`)
+	capsHeightPattern = regexp.MustCompile(`\bheight=\(int\)(\d+)`)
+)
+
+// parseCapsSize returns the fixed frame size in a gst-launch -v caps line.
+func parseCapsSize(line string) (image.Point, bool) {
+	if !strings.Contains(line, "caps =") {
+		return image.Point{}, false
+	}
+	mw := capsWidthPattern.FindStringSubmatch(line)
+	mh := capsHeightPattern.FindStringSubmatch(line)
+	if mw == nil || mh == nil {
+		return image.Point{}, false
+	}
+	w, errW := strconv.Atoi(mw[1])
+	h, errH := strconv.Atoi(mh[1])
+	if errW != nil || errH != nil || w <= 0 || h <= 0 {
+		return image.Point{}, false
+	}
+	return image.Pt(w, h), true
+}
+
+// openRemote opens a PipeWire connection to the screencast; the caller
+// passes it to a child process and closes its own copy.
+func (b *portalBackend) openRemote(ctx context.Context) (*os.File, error) {
+	var fd dbus.UnixFD
+	if err := portal.Object(b.conn).CallWithContext(ctx, screenCastIface+".OpenPipeWireRemote", 0,
+		b.session, map[string]dbus.Variant{}).Store(&fd); err != nil {
+		return nil, fmt.Errorf("open PipeWire stream: %w", err)
+	}
+	return os.NewFile(uintptr(fd), "pipewire"), nil
 }
 
 // parseStreams reads the first stream's PipeWire node and size from the
@@ -182,12 +306,10 @@ func gstArgs(node uint32, c cropBox, fps int, audio Audio, path string) []string
 }
 
 func (b *portalBackend) StartSegment(ctx context.Context, path string) (Segment, error) {
-	var fd dbus.UnixFD
-	if err := portal.Object(b.conn).CallWithContext(ctx, screenCastIface+".OpenPipeWireRemote", 0,
-		b.session, map[string]dbus.Variant{}).Store(&fd); err != nil {
-		return nil, fmt.Errorf("open PipeWire stream: %w", err)
+	remote, err := b.openRemote(ctx)
+	if err != nil {
+		return nil, err
 	}
-	remote := os.NewFile(uintptr(fd), "pipewire")
 	defer func() { _ = remote.Close() }() // the child keeps its own copy
 
 	cmd := exec.CommandContext(ctx, "gst-launch-1.0", gstArgs(b.node, b.crop, b.settings.FPS, b.settings.Audio, path)...)
@@ -210,3 +332,5 @@ func (b *portalBackend) Close() error {
 	}
 	return nil
 }
+
+func (b *portalBackend) pixelsPerUnit() float64 { return b.pxPerUnit }

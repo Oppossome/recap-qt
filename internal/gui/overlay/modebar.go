@@ -3,7 +3,6 @@ package overlay
 import (
 	"fmt"
 	"image"
-	"image/color"
 
 	"gioui.org/io/event"
 	"gioui.org/io/key"
@@ -11,7 +10,6 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -59,11 +57,6 @@ const (
 var (
 	systemAudioIcon = mustIcon(icons.AVVolumeUp)
 	micIcon         = mustIcon(icons.AVMic)
-
-	chipHover   = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x14}
-	chipOn      = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x2c}
-	chipBorder  = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1c}
-	chipDisable = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x40}
 )
 
 func mustIcon(data []byte) *widget.Icon {
@@ -158,7 +151,7 @@ func (b *modeBar) update(gtx layout.Context) {
 // layout draws the bar centred at the top of the window. Its background
 // takes pointer input so clicks on it never start a selection.
 func (b *modeBar) layout(gtx layout.Context, th *material.Theme) {
-	pad := gtx.Dp(6)
+	pad := gtx.Dp(ui.ToolbarPadDp)
 	children := make([]layout.FlexChild, 0, modeCount+3)
 	for i, info := range modeInfo {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -167,7 +160,7 @@ func (b *modeBar) layout(gtx layout.Context, th *material.Theme) {
 	}
 	if b.mode == ModeRecord {
 		children = append(children,
-			layout.Rigid(barSeparator),
+			layout.Rigid(ui.Separator),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return chip(gtx, th, &b.system, systemAudioIcon, "System audio", b.audio.System, b.systemAvailable, false)
 			}),
@@ -190,20 +183,10 @@ func (b *modeBar) layout(gtx layout.Context, th *material.Theme) {
 	st := op.Offset(pos).Push(gtx.Ops)
 	r := image.Rectangle{Max: size}
 	b.rect = r.Add(pos)
-	radius := gtx.Dp(10)
-	ui.FillRRect(gtx.Ops, r, radius, ui.Panel)
-	paint.FillShape(gtx.Ops, chipBorder, clip.Stroke{Path: clip.UniformRRect(r, radius).Path(gtx.Ops), Width: float32(max(1, gtx.Dp(1)))}.Op())
-	swallowPointer(gtx, b, clip.UniformRRect(r, radius))
+	ui.ToolbarPanel(gtx, r)
+	ui.SwallowPointer(gtx, b, clip.UniformRRect(r, gtx.Dp(ui.ToolbarRadiusDp)))
 	call.Add(gtx.Ops)
 	st.Pop()
-}
-
-func barSeparator(gtx layout.Context) layout.Dimensions {
-	w, h := max(1, gtx.Dp(1)), gtx.Dp(22)
-	return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		ui.FillRect(gtx.Ops, image.Rect(0, 0, w, h), chipBorder)
-		return layout.Dimensions{Size: image.Pt(w, h)}
-	})
 }
 
 // chip is an icon-and-label button. Modes (accent) show the selected one;
@@ -212,7 +195,7 @@ func chip(gtx layout.Context, th *material.Theme, btn *widget.Clickable, ic *wid
 	fg := ui.Text
 	if !enabled {
 		gtx = gtx.Disabled()
-		fg = chipDisable
+		fg = ui.DisabledFg
 	}
 	return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -237,13 +220,14 @@ func chip(gtx layout.Context, th *material.Theme, btn *widget.Clickable, ic *wid
 			call := macro.Stop()
 
 			r := image.Rectangle{Max: dims.Size}
+			radius := gtx.Dp(ui.ButtonRadiusDp)
 			switch {
 			case on && accent:
-				ui.FillRRect(gtx.Ops, r, gtx.Dp(6), ui.Accent)
+				ui.FillRRect(gtx.Ops, r, radius, ui.Accent)
 			case on:
-				ui.FillRRect(gtx.Ops, r, gtx.Dp(6), chipOn)
+				ui.FillRRect(gtx.Ops, r, radius, ui.ButtonActive)
 			case enabled && btn.Hovered():
-				ui.FillRRect(gtx.Ops, r, gtx.Dp(6), chipHover)
+				ui.FillRRect(gtx.Ops, r, radius, ui.ButtonHover)
 			}
 			if enabled {
 				pointer.CursorPointer.Add(gtx.Ops)
@@ -252,18 +236,4 @@ func chip(gtx layout.Context, th *material.Theme, btn *widget.Clickable, ic *wid
 			return dims
 		})
 	})
-}
-
-// swallowPointer makes area take pointer input for tag, so it does not
-// reach handlers underneath, and discards the events.
-func swallowPointer(gtx layout.Context, tag event.Tag, area clip.RRect) {
-	st := area.Push(gtx.Ops)
-	pointer.CursorDefault.Add(gtx.Ops)
-	event.Op(gtx.Ops, tag)
-	st.Pop()
-	for {
-		if _, ok := gtx.Event(pointer.Filter{Target: tag, Kinds: pointer.Press | pointer.Drag | pointer.Release}); !ok {
-			return
-		}
-	}
 }

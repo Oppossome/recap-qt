@@ -72,6 +72,10 @@ func PlacePin(ev app.ViewEvent, position Position) error {
 	return place(ev, position, wsExToolWindow|wsExTopmost)
 }
 
+// CanPlaceAt reports whether windows can be put at exact positions; on
+// Windows they always can.
+func CanPlaceAt() bool { return true }
+
 // place positions a window, adding exStyle to its extended style.
 func place(ev app.ViewEvent, position Position, exStyle uintptr) error {
 	e, ok := ev.(app.Win32ViewEvent)

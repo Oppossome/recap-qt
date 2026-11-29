@@ -201,6 +201,14 @@ func MoveBy(ev app.ViewEvent, d image.Point) error {
 	return nil
 }
 
+// CanPlaceAt reports whether windows can be put at exact positions in this
+// session: on X11 directly, on KDE Wayland through the KWin script (titles
+// such as RecordingPartTitle). Other Wayland compositors place windows
+// themselves.
+func CanPlaceAt() bool {
+	return detectPlacement(os.Getenv) != placementCompositor
+}
+
 // CanSetOpacity reports whether SetOpacity can work for this window: on
 // X11 and on KDE Wayland (through the KWin script).
 func CanSetOpacity(ev app.ViewEvent) bool {

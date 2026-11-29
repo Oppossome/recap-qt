@@ -328,25 +328,11 @@ func (p *ColorPicker) Layout(gtx layout.Context, th *material.Theme) layout.Dime
 
 	panel := image.Rectangle{Max: size}
 	radius := gtx.Dp(10)
-	ui.FillRRect(gtx.Ops, panel, radius, toolbarBg)
-	paint.FillShape(gtx.Ops, toolbarBorder, clip.Stroke{Path: clip.UniformRRect(panel, radius).Path(gtx.Ops), Width: float32(max(1, gtx.Dp(1)))}.Op())
-	swallow(gtx, p, clip.UniformRRect(panel, radius))
+	ui.FillRRect(gtx.Ops, panel, radius, ui.ToolbarBg)
+	ui.StrokeRRect(gtx, panel, radius, ui.ToolbarBorder)
+	ui.SwallowPointer(gtx, p, clip.UniformRRect(panel, radius))
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: size}
-}
-
-// swallow registers tag over area so pointer presses there do not reach the
-// canvas underneath, and drains its events.
-func swallow(gtx layout.Context, tag event.Tag, area clip.RRect) {
-	st := area.Push(gtx.Ops)
-	pointer.CursorDefault.Add(gtx.Ops)
-	event.Op(gtx.Ops, tag)
-	st.Pop()
-	for {
-		if _, ok := gtx.Event(pointer.Filter{Target: tag, Kinds: pointer.Press | pointer.Drag | pointer.Release}); !ok {
-			return
-		}
-	}
 }
 
 func (p *ColorPicker) layoutSV(gtx layout.Context, r image.Rectangle) {
@@ -400,7 +386,7 @@ func (p *ColorPicker) layoutHexRow(gtx layout.Context, th *material.Theme, r ima
 	// Hex field.
 	fieldW := gtx.Dp(110)
 	field := image.Rect(sw.Max.X+gtx.Dp(8), r.Min.Y, sw.Max.X+gtx.Dp(8)+fieldW, r.Max.Y)
-	border := buttonActive
+	border := ui.ButtonActive
 	switch {
 	case p.hexBad:
 		border = Palette[0]

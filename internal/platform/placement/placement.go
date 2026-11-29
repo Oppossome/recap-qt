@@ -76,6 +76,40 @@ func TopCenter(margin int) Position {
 // script recognises it.
 const RecordingTitle = "goshot recording"
 
+// RecordingPart is one of the recording windows placed around the recorded
+// area: the bar, or one edge of the frame.
+type RecordingPart string
+
+// RecordingBar is the recording bar when it sits beside the recorded area.
+const RecordingBar RecordingPart = "bar"
+
+// RecordingFrame is edge side (0–3) of the frame around the recorded area.
+func RecordingFrame(side int) RecordingPart {
+	return RecordingPart(fmt.Sprintf("frame %d", side))
+}
+
+// RecordingPartTitle is the window title of a recording window at origin
+// (compositor coordinates): "goshot recording <part> at <x>,<y>". The KWin
+// script moves the window there.
+func RecordingPartTitle(part RecordingPart, origin image.Point) string {
+	return fmt.Sprintf("%s %s at %d,%d", RecordingTitle, part, origin.X, origin.Y)
+}
+
+// recordingPartPattern matches RecordingPartTitle; kwin/placement.js uses
+// the same one.
+var recordingPartPattern = regexp.MustCompile(`^goshot recording (bar|frame [0-3]) at (-?\d+),(-?\d+)$`)
+
+// ParseRecordingPartTitle reverses RecordingPartTitle. ok is false for
+// other titles.
+func ParseRecordingPartTitle(title string) (part RecordingPart, origin image.Point, ok bool) {
+	m := recordingPartPattern.FindStringSubmatch(title)
+	if m == nil {
+		return "", image.Point{}, false
+	}
+	num := func(s string) int { v, _ := strconv.Atoi(s); return v } //nolint:errcheck // digits matched above
+	return RecordingPart(m[1]), image.Pt(num(m[2]), num(m[3])), true
+}
+
 // ErrUnsupported means this desktop offers no way to do what was asked
 // (e.g. window opacity on Wayland compositors other than KWin).
 var ErrUnsupported = errors.New("not supported on this desktop")

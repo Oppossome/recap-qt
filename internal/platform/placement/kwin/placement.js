@@ -4,6 +4,8 @@
 //   - "goshot quick access <slot>" popups at the bottom-left of the active
 //     screen, stacked upward by slot;
 //   - the "goshot recording" bar at the top centre of the active screen;
+//   - "goshot recording <bar|frame N> at <x>,<y>" windows (the bar beside
+//     the recorded area and the frame around it) at x,y;
 //   - "goshot pin <slot> [at <x>,<y>] opacity <percent>" pins at x,y (where
 //     the capture was taken; without a position KWin places it). A pin is
 //     placed once, so the user can move it; later title changes only
@@ -11,6 +13,7 @@
 
 const POPUP_PREFIX = "goshot quick access";
 const RECORDING_TITLE = "goshot recording";
+const RECORDING_PART_PATTERN = /^goshot recording (bar|frame [0-3]) at (-?\d+),(-?\d+)$/;
 const PIN_PATTERN = /^goshot pin (\d+)(?: at (-?\d+),(-?\d+))? opacity (\d+)$/;
 const MARGIN = 16;
 const GAP = 12;
@@ -54,6 +57,18 @@ function place(win) {
     const pinMatch = PIN_PATTERN.exec(title);
     if (pinMatch) {
         placePin(win, pinMatch);
+        return;
+    }
+    const partMatch = RECORDING_PART_PATTERN.exec(title);
+    if (partMatch) {
+        pin(win);
+        const g = win.clientGeometry;
+        win.frameGeometry = {
+            x: parseInt(partMatch[2], 10),
+            y: parseInt(partMatch[3], 10),
+            width: g.width,
+            height: g.height,
+        };
         return;
     }
     const isPopup = title.indexOf(POPUP_PREFIX) === 0;

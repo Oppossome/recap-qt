@@ -59,14 +59,8 @@ func mustIcon(data []byte) *widget.Icon {
 	return ic
 }
 
-var (
-	toolbarBg     = color.NRGBA{R: 0x24, G: 0x26, B: 0x2b, A: 0xff}
-	toolbarBorder = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1c}
-	buttonHover   = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x14}
-	buttonActive  = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x2c}
-	separatorFg   = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x20}
-	disabledFg    = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x40}
-)
+// disabledOverlay greys out a disabled colour control.
+var disabledOverlay = color.NRGBA{R: 0x24, G: 0x26, B: 0x2b, A: 0xb0}
 
 // Action is a request from the toolbar or keyboard to finish the capture.
 type Action int
@@ -282,10 +276,10 @@ func (t *Toolbar) Layout(gtx layout.Context, ctrl *Controller) layout.Dimensions
 
 	r := image.Rectangle{Max: size}
 	radius := gtx.Dp(10)
-	ui.FillRRect(gtx.Ops, r, radius, toolbarBg)
-	paint.FillShape(gtx.Ops, toolbarBorder, clip.Stroke{Path: clip.UniformRRect(r, radius).Path(gtx.Ops), Width: float32(max(1, gtx.Dp(1)))}.Op())
+	ui.FillRRect(gtx.Ops, r, radius, ui.ToolbarBg)
+	ui.StrokeRRect(gtx, r, radius, ui.ToolbarBorder)
 	// The panel background swallows clicks so they do not draw shapes.
-	swallow(gtx, t, clip.UniformRRect(r, radius))
+	ui.SwallowPointer(gtx, t, clip.UniformRRect(r, radius))
 	call.Add(gtx.Ops)
 	t.size = size
 	return layout.Dimensions{Size: size}
@@ -325,13 +319,7 @@ func hrow(gtx layout.Context, origin image.Point, items []rowItem) image.Point {
 }
 
 func sepItem() rowItem {
-	return rowItem{w: func(gtx layout.Context) layout.Dimensions {
-		w, h := max(1, gtx.Dp(1)), gtx.Dp(24)
-		return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			ui.FillRect(gtx.Ops, image.Rect(0, 0, w, h), separatorFg)
-			return layout.Dimensions{Size: image.Pt(w, h)}
-		})
-	}}
+	return rowItem{w: ui.Separator}
 }
 
 func (t *Toolbar) toolGroup(ctrl *Controller) []rowItem {
@@ -424,7 +412,7 @@ func (t *Toolbar) colorButtons(gtx layout.Context, ctrl *Controller) layout.Dime
 				cl.Pop()
 			}
 			if !enabled {
-				ui.FillRRect(gtx.Ops, r, radius, color.NRGBA{R: 0x24, G: 0x26, B: 0x2b, A: 0xb0})
+				ui.FillRRect(gtx.Ops, r, radius, disabledOverlay)
 			} else {
 				pointer.CursorPointer.Add(gtx.Ops)
 			}
@@ -452,7 +440,7 @@ func (t *Toolbar) noFillButton(gtx layout.Context) layout.Dimensions {
 			r := image.Rect(gtx.Dp(3), gtx.Dp(3), size-gtx.Dp(3), size-gtx.Dp(3))
 			drawNoFill(gtx, r, enabled && t.noFillSwatch.Hovered())
 			if !enabled {
-				ui.FillRect(gtx.Ops, r.Inset(-1), color.NRGBA{R: 0x24, G: 0x26, B: 0x2b, A: 0xb0})
+				ui.FillRect(gtx.Ops, r.Inset(-1), disabledOverlay)
 			} else {
 				pointer.CursorPointer.Add(gtx.Ops)
 			}
@@ -470,7 +458,7 @@ func (t *Toolbar) sizeControl(gtx layout.Context, ctrl *Controller) layout.Dimen
 			return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				pointer.CursorPointer.Add(gtx.Ops)
 				if btn.Hovered() {
-					ui.FillRRect(gtx.Ops, image.Rectangle{Max: image.Pt(size, size)}, gtx.Dp(5), buttonHover)
+					ui.FillRRect(gtx.Ops, image.Rectangle{Max: image.Pt(size, size)}, gtx.Dp(5), ui.ButtonHover)
 				}
 				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					s := gtx.Dp(16)
@@ -488,9 +476,9 @@ func (t *Toolbar) sizeControl(gtx layout.Context, ctrl *Controller) layout.Dimen
 			gtx.Constraints = layout.Exact(image.Pt(w, h))
 			return t.sizeBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				pointer.CursorPointer.Add(gtx.Ops)
-				bg := buttonHover
+				bg := ui.ButtonHover
 				if t.open == popoverSizes || t.sizeBtn.Hovered() {
-					bg = buttonActive
+					bg = ui.ButtonActive
 				}
 				ui.FillRRect(gtx.Ops, image.Rectangle{Max: image.Pt(w, h)}, gtx.Dp(6), bg)
 				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -566,7 +554,7 @@ func (t *Toolbar) layoutSizeList(gtx layout.Context, ctrl *Controller) layout.Di
 			case s == cur:
 				ui.FillRRect(gtx.Ops, r, gtx.Dp(5), ui.Accent)
 			case t.sizeItems[i].Hovered():
-				ui.FillRRect(gtx.Ops, r, gtx.Dp(5), buttonHover)
+				ui.FillRRect(gtx.Ops, r, gtx.Dp(5), ui.ButtonHover)
 			}
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				l := material.Label(t.th, unit.Sp(13), strconv.FormatFloat(s, 'f', -1, 64))
@@ -582,40 +570,15 @@ func (t *Toolbar) layoutSizeList(gtx layout.Context, ctrl *Controller) layout.Di
 	size := image.Pt(itemW+2*pad, len(FontSizes)*itemH+2*pad)
 	panel := image.Rectangle{Max: size}
 	radius := gtx.Dp(8)
-	ui.FillRRect(gtx.Ops, panel, radius, toolbarBg)
-	paint.FillShape(gtx.Ops, toolbarBorder, clip.Stroke{Path: clip.UniformRRect(panel, radius).Path(gtx.Ops), Width: float32(max(1, gtx.Dp(1)))}.Op())
-	swallow(gtx, &t.sizeTag, clip.UniformRRect(panel, radius))
+	ui.FillRRect(gtx.Ops, panel, radius, ui.ToolbarBg)
+	ui.StrokeRRect(gtx, panel, radius, ui.ToolbarBorder)
+	ui.SwallowPointer(gtx, &t.sizeTag, clip.UniformRRect(panel, radius))
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: size}
 }
 
 func iconButton(gtx layout.Context, btn *widget.Clickable, icon *widget.Icon, active, enabled bool) layout.Dimensions {
-	size := gtx.Dp(34)
-	fg := ui.Text
-	if !enabled {
-		gtx = gtx.Disabled()
-		fg = disabledFg
-	}
-	return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints = layout.Exact(image.Pt(size, size))
-		return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			r := image.Rectangle{Max: image.Pt(size, size)}
-			switch {
-			case active:
-				ui.FillRRect(gtx.Ops, r, gtx.Dp(6), ui.Accent)
-			case enabled && btn.Hovered():
-				ui.FillRRect(gtx.Ops, r, gtx.Dp(6), buttonHover)
-			}
-			if enabled {
-				pointer.CursorPointer.Add(gtx.Ops)
-			}
-			iconSize := gtx.Dp(20)
-			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints = layout.Exact(image.Pt(iconSize, iconSize))
-				return icon.Layout(gtx, fg)
-			})
-		})
-	})
+	return ui.IconButton(gtx, btn, icon, ui.IconButtonStyle{Active: active, Enabled: enabled})
 }
 
 func swatch(gtx layout.Context, btn *widget.Clickable, c color.NRGBA) layout.Dimensions {
@@ -629,7 +592,7 @@ func swatch(gtx layout.Context, btn *widget.Clickable, c color.NRGBA) layout.Dim
 				inset = gtx.Dp(2)
 			}
 			inner := image.Rect(inset, inset, size-inset, size-inset)
-			paint.FillShape(gtx.Ops, toolbarBg, clip.Ellipse(inner).Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, ui.ToolbarBg, clip.Ellipse(inner).Op(gtx.Ops))
 			inner = inner.Inset(gtx.Dp(2))
 			paint.FillShape(gtx.Ops, c, clip.Ellipse(inner).Op(gtx.Ops))
 			return layout.Dimensions{Size: image.Pt(size, size)}
@@ -646,9 +609,9 @@ func widthButton(gtx layout.Context, btn *widget.Clickable, i int, active bool) 
 			r := image.Rectangle{Max: image.Pt(size, size)}
 			switch {
 			case active:
-				ui.FillRRect(gtx.Ops, r, gtx.Dp(6), buttonActive)
+				ui.FillRRect(gtx.Ops, r, gtx.Dp(6), ui.ButtonActive)
 			case btn.Hovered():
-				ui.FillRRect(gtx.Ops, r, gtx.Dp(6), buttonHover)
+				ui.FillRRect(gtx.Ops, r, gtx.Dp(6), ui.ButtonHover)
 			}
 			d := gtx.Dp(unit.Dp(4 + 4*i))
 			off := (size - d) / 2

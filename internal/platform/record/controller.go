@@ -257,3 +257,14 @@ func EvenRect(r image.Rectangle) (image.Rectangle, bool) {
 	r.Max.Y -= r.Dy() % 2
 	return r, r.Dx() >= 2 && r.Dy() >= 2
 }
+
+// PixelsPerUnit is how many captured-screen pixels make one compositor
+// (logical) unit for backend b, or 0 when the backend does not know. Under
+// fractional scaling on Wayland this is the real scale (e.g. 1.7), which
+// toolkits that only see the integer buffer scale get wrong.
+func PixelsPerUnit(b Backend) float64 {
+	if s, ok := b.(interface{ pixelsPerUnit() float64 }); ok {
+		return s.pixelsPerUnit()
+	}
+	return 0
+}

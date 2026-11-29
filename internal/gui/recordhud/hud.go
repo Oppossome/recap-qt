@@ -21,7 +21,6 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
-	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -41,6 +40,16 @@ type Options struct {
 	Countdown time.Duration
 	// Stop delivers external stop requests (hotkey, tray, CLI).
 	Stop <-chan struct{}
+	// Area is the recorded area and Screen the whole desktop, in global
+	// pixels. When Area is set and the desktop lets goshot position windows,
+	// a frame is drawn around Area and the bar sits beside it. Both stay
+	// outside Area so they are not recorded.
+	Area, Screen image.Rectangle
+	// PixelsPerUnit is how many pixels of Area make one compositor unit,
+	// when known (record.PixelsPerUnit). Gio's PxPerDp is used otherwise;
+	// on Wayland it rounds fractional scales up to whole numbers, which
+	// would put the frame inside Area.
+	PixelsPerUnit float64
 }
 
 // Run shows the bar, drives ctrl through the recording and blocks until it
@@ -58,10 +67,16 @@ func Run(ctx context.Context, ctrl *record.Controller, opts Options) (string, er
 	stop := context.AfterFunc(ctx, w.Invalidate)
 	defer stop()
 
+	frameCtx, closeFrame := context.WithCancel(ctx)
 	h := &hud{
 		ctx: ctx, ctrl: ctrl, th: ui.NewTheme(), invalidate: w.Invalidate,
 		countdownEnd: time.Now().Add(opts.Countdown), counting: opts.Countdown > 0,
+		frame: new(frame),
 	}
+	defer func() {
+		closeFrame()
+		h.frame.wait()
+	}()
 	if opts.Stop != nil {
 		go func() {
 			select {
@@ -101,10 +116,7 @@ func Run(ctx context.Context, ctrl *record.Controller, opts Options) (string, er
 		case app.FrameEvent:
 			if view != nil && view.Valid() && !placed {
 				placed = true
-				if err := placement.Place(view, placement.TopCenter(int(12*e.Metric.PxPerDp))); err != nil &&
-					!errors.Is(err, placement.ErrCompositorPlaced) {
-					slog.Warn("could not position the recording bar", "err", err)
-				}
+				h.placeWindows(frameCtx, w, view, e.Metric.PxPerDp, opts)
 			}
 			gtx := app.NewContext(&ops, e)
 			done := h.layout(gtx)
@@ -120,9 +132,53 @@ func Run(ctx context.Context, ctrl *record.Controller, opts Options) (string, er
 	}
 }
 
+// placeWindows puts the bar beside the recorded area and opens the frame
+// around it, or puts the bar at the top centre when there is no area, no
+// room outside it, or no way to position windows exactly.
+func (h *hud) placeWindows(frameCtx context.Context, w *app.Window, view app.ViewEvent, scale float32, opts Options) {
+	if !opts.Area.Empty() && placement.CanPlaceAt() {
+		// Layout is in compositor units, which are also the windows' dp:
+		// Gio sizes Wayland windows in compositor units (times GNOME's text
+		// scaling, normally 1), and on X11 and Windows unit is PxPerDp.
+		unit := scale
+		if opts.PixelsPerUnit > 0 {
+			unit = float32(opts.PixelsPerUnit)
+		}
+		a := arrange(toDp(opts.Area, unit), toDp(opts.Screen, unit),
+			image.Pt(barWidthDp, barHeightDp))
+		h.frame.setColour(h.frameColour(h.ctrl.State()))
+		h.frame.open(frameCtx, a.frame, unit)
+		if a.barBeside {
+			w.Option(app.Title(placement.RecordingPartTitle(placement.RecordingBar, a.bar)))
+			placeAt(view, toPx(a.bar, unit), "recording bar")
+			return
+		}
+	}
+	err := placement.Place(view, placement.TopCenter(int(12*scale)))
+	if err != nil && !errors.Is(err, placement.ErrCompositorPlaced) {
+		slog.Warn("could not position the recording bar", "err", err)
+	}
+}
+
+// frameColour shows the recorder state on the frame.
+func (h *hud) frameColour(state record.State) color.NRGBA {
+	switch {
+	case h.counting:
+		return frameIdle
+	case state == record.StateRecording:
+		return recordRed
+	case state == record.StatePaused:
+		return framePaused
+	default:
+		return frameIdle
+	}
+}
+
+// The bar is a single toolbar row: one button plus padding tall, like the
+// capture toolbar.
 const (
-	barWidthDp  = 360
-	barHeightDp = 52
+	barWidthDp  = 320
+	barHeightDp = ui.ButtonDp + 2*ui.ToolbarPadDp
 )
 
 var (
@@ -133,8 +189,9 @@ var (
 	icCancel  = mustIcon(icons.NavigationClose)
 
 	recordRed = color.NRGBA{R: 0xff, G: 0x3b, B: 0x30, A: 0xff}
-	hoverBg   = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x18}
-	barBg     = color.NRGBA{R: 0x1c, G: 0x1d, B: 0x21, A: 0xff}
+
+	framePaused = color.NRGBA{R: 0xff, G: 0xb3, B: 0x00, A: 0xff}
+	frameIdle   = color.NRGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff} // countdown, saving
 )
 
 func mustIcon(data []byte) *widget.Icon {
@@ -150,6 +207,7 @@ type hud struct {
 	ctrl       *record.Controller
 	th         *material.Theme
 	invalidate func()
+	frame      *frame
 
 	countdownEnd time.Time
 	counting     bool
@@ -264,7 +322,11 @@ func (h *hud) layout(gtx layout.Context) bool {
 	}
 
 	full := image.Rectangle{Max: gtx.Constraints.Max}
-	paint.FillShape(gtx.Ops, barBg, clip.Rect(full).Op())
+	// Gio windows are opaque, so the window itself is the toolbar panel:
+	// the same fill and outline as the capture toolbar, with square corners.
+	ui.FillRect(gtx.Ops, full, ui.ToolbarBg)
+	ui.StrokeRect(gtx.Ops, full, max(1, gtx.Dp(1)), ui.ToolbarBorder)
+	h.frame.setColour(h.frameColour(h.ctrl.State()))
 
 	if h.counting {
 		return h.layoutCountdown(gtx, full, stopReq)
@@ -329,10 +391,19 @@ func (h *hud) layoutCountdown(gtx layout.Context, full image.Rectangle, stopReq 
 		pointer.CursorPointer.Add(gtx.Ops)
 		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			secs := int(left.Seconds()) + 1
-			l := material.Label(h.th, unit.Sp(14), fmt.Sprintf("Recording in %d…  ·  click to start  ·  Esc cancels", secs))
-			l.Color = ui.Text
-			l.Alignment = text.Middle
-			return l.Layout(gtx)
+			label := func(s string, c color.NRGBA) layout.FlexChild {
+				return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := material.Label(h.th, unit.Sp(13), s)
+					l.Color = c
+					l.MaxLines = 1
+					return l.Layout(gtx)
+				})
+			}
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				label(fmt.Sprintf("Recording in %d…", secs), ui.Text),
+				layout.Rigid(ui.Separator),
+				label("Click to start · Esc cancels", ui.TextMuted),
+			)
 		})
 	})
 	return false
@@ -356,65 +427,53 @@ func (h *hud) layoutControls(gtx layout.Context, state record.State, busy bool) 
 	}
 	enabled := (recording || paused) && !busy
 
-	layout.Inset{Left: unit.Dp(14), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	button := func(btn *widget.Clickable, ic *widget.Icon, style ui.IconButtonStyle) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return ui.IconButton(gtx, btn, ic, style)
+		})
+	}
+	// Same row as the capture toolbar: padding, buttons in groups split by
+	// separators, and the primary action (Stop, like Commit) filled and last.
+	pad := unit.Dp(ui.ToolbarPadDp)
+	layout.UniformInset(pad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				d := gtx.Dp(12)
-				c := recordRed
-				if !recording || (gtx.Now.UnixMilli()/500)%2 == 1 {
-					c.A = 0x60 // blink while recording, dim otherwise
-				}
-				paint.FillShape(gtx.Ops, c, clip.Ellipse{Max: image.Pt(d, d)}.Op(gtx.Ops))
-				return layout.Dimensions{Size: image.Pt(d, d)}
-			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				l := material.Label(h.th, unit.Sp(15), status)
-				l.Color = ui.Text
-				l.Font.Weight = 600
-				return layout.Inset{Left: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					// The flexed slot is as tall as the bar. W keeps that
-					// minimum height, so give the label none: it is then only
-					// as tall as its text and W centres it vertically.
-					return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.Y = 0
-						return l.Layout(gtx)
-					})
-				})
+				return h.layoutStatus(gtx, status, recording)
 			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return iconButton(gtx, &h.pauseBtn, pauseIcon, ui.Text, enabled)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return iconButton(gtx, &h.restartBtn, icRestart, ui.Text, enabled)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return iconButton(gtx, &h.stopBtn, icStop, recordRed, enabled)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return iconButton(gtx, &h.cancelBtn, icCancel, ui.TextMuted, !finalizing)
-			}),
+			layout.Rigid(ui.Separator),
+			button(&h.pauseBtn, pauseIcon, ui.IconButtonStyle{Enabled: enabled}),
+			button(&h.restartBtn, icRestart, ui.IconButtonStyle{Enabled: enabled}),
+			layout.Rigid(ui.Separator),
+			button(&h.cancelBtn, icCancel, ui.IconButtonStyle{Enabled: !finalizing}),
+			button(&h.stopBtn, icStop, ui.IconButtonStyle{Active: enabled, Enabled: enabled, Fill: recordRed}),
 		)
 	})
 }
 
-func iconButton(gtx layout.Context, btn *widget.Clickable, ic *widget.Icon, fg color.NRGBA, enabled bool) layout.Dimensions {
-	size := gtx.Dp(36)
-	if !enabled {
-		gtx = gtx.Disabled()
-		fg.A = 0x50
-	}
-	gtx.Constraints = layout.Exact(image.Pt(size, size))
-	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		if enabled {
-			pointer.CursorPointer.Add(gtx.Ops)
-			if btn.Hovered() {
-				ui.FillRRect(gtx.Ops, image.Rectangle{Max: image.Pt(size, size)}, gtx.Dp(8), hoverBg)
-			}
-		}
-		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			s := gtx.Dp(22)
-			gtx.Constraints = layout.Exact(image.Pt(s, s))
-			return ic.Layout(gtx, fg)
+// layoutStatus draws the recording dot and the timer, left aligned and
+// vertically centred like a mode bar chip.
+func (h *hud) layoutStatus(gtx layout.Context, status string, recording bool) layout.Dimensions {
+	gtx.Constraints.Min.Y = 0
+	return layout.Inset{Left: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					d := gtx.Dp(10)
+					c := recordRed
+					if !recording || (gtx.Now.UnixMilli()/500)%2 == 1 {
+						c.A = 0x60 // blink while recording, dim otherwise
+					}
+					paint.FillShape(gtx.Ops, c, clip.Ellipse{Max: image.Pt(d, d)}.Op(gtx.Ops))
+					return layout.Dimensions{Size: image.Pt(d, d)}
+				}),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := material.Label(h.th, unit.Sp(13), status)
+					l.Color = ui.Text
+					l.MaxLines = 1
+					return l.Layout(gtx)
+				}),
+			)
 		})
 	})
 }

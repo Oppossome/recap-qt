@@ -92,10 +92,8 @@ const (
 )
 
 var (
-	popupBgColor   = color.NRGBA{R: 0x24, G: 0x26, B: 0x2b, A: 0xff} // matches the capture toolbar
 	imageEdgeColor = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x22}
 	chipColor      = color.NRGBA{R: 0x12, G: 0x13, B: 0x16, A: 0xd8}
-	pillBorder     = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1c}
 	menuHover      = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x18}
 	closeHover     = color.NRGBA{R: 0xe5, G: 0x48, B: 0x4d, A: 0xe0}
 	separatorColor = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1c}
@@ -403,7 +401,7 @@ func (p *popup) layout(gtx layout.Context) bool {
 	}
 	p.scheduleRedraw(gtx, now)
 
-	paint.FillShape(gtx.Ops, popupBgColor, clip.Rect(full).Op())
+	paint.FillShape(gtx.Ops, ui.ToolbarBg, clip.Rect(full).Op())
 	p.layoutBackdrop(gtx, full)
 	p.layoutImage(gtx, full)
 	p.layoutTimerBar(gtx, full, now)
@@ -638,7 +636,7 @@ func (p *popup) layoutControlPill(gtx layout.Context, full image.Rectangle) imag
 	pill := image.Rect(full.Max.X-margin-w, margin, full.Max.X-margin, margin+h)
 	radius := h / 2
 	ui.FillRRect(gtx.Ops, pill, radius, ui.Panel)
-	strokeRRect(gtx, pill, radius, pillBorder)
+	ui.StrokeRRect(gtx, pill, radius, ui.ToolbarBorder)
 
 	menuAt := pill.Min.Add(image.Pt(pad, pad))
 	closeAt := menuAt.Add(image.Pt(size+gap, 0))
@@ -702,7 +700,7 @@ func (p *popup) layoutMenu(gtx layout.Context, pill image.Rectangle) {
 	radius := gtx.Dp(8)
 	drawShadow(gtx, menu, radius)
 	ui.FillRRect(gtx.Ops, menu, radius, ui.Panel)
-	strokeRRect(gtx, menu, radius, pillBorder)
+	ui.StrokeRRect(gtx, menu, radius, ui.ToolbarBorder)
 
 	y := menu.Min.Y + pad
 	for i, it := range items {
@@ -725,11 +723,6 @@ func drawShadow(gtx layout.Context, r image.Rectangle, radius int) {
 		s := r.Inset(-spread).Add(image.Pt(0, gtx.Dp(unit.Dp(i))))
 		ui.FillRRect(gtx.Ops, s, radius+spread, shadowColor)
 	}
-}
-
-func strokeRRect(gtx layout.Context, r image.Rectangle, radius int, c color.NRGBA) {
-	stroke := clip.Stroke{Path: clip.UniformRRect(r, radius).Path(gtx.Ops), Width: float32(max(1, gtx.Dp(1)))}
-	paint.FillShape(gtx.Ops, c, stroke.Op())
 }
 
 // iconButton draws a square icon button that shows hoverBg while hovered
