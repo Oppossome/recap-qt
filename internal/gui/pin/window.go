@@ -7,23 +7,13 @@ import (
 	"image"
 	"image/color"
 	"log/slog"
+	"math"
 	"path/filepath"
 	"sync"
-	"time"
 
-	"gioui.org/app"
-	"gioui.org/f32"
-	"gioui.org/io/event"
-	"gioui.org/io/key"
-	"gioui.org/io/pointer"
-	"gioui.org/io/system"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
-	"gioui.org/widget"
-	"gioui.org/widget/material"
+	"github.com/diamondburned/gotk4/pkg/cairo"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/Oppossome/goshot/internal/gui/ui"
 	"github.com/Oppossome/goshot/internal/platform/placement"
@@ -51,18 +41,14 @@ type Options struct {
 }
 
 const (
-	borderDp        = 1
-	menuItemDp      = 26
-	menuWidthDp     = 170
-	doubleClickTime = 400 * time.Millisecond
-	toastDuration   = 2500 * time.Millisecond
+	borderDp = 1
+	// dragThreshold is how far the pointer moves before a press becomes a
+	// window move, so double-clicks still register.
+	dragThreshold = 4
 )
 
 var (
 	borderColor = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x2a}
-	menuBorder  = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x2a}
-	menuHover   = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x18}
-	toastBg     = color.NRGBA{A: 0xc0}
 	windowBg    = color.NRGBA{R: 0x18, G: 0x19, B: 0x1c, A: 0xff}
 )
 
@@ -71,155 +57,174 @@ func Show(ctx context.Context, img *image.RGBA, opts Options) error {
 	if img == nil || img.Rect.Empty() {
 		return errors.New("pin: no image")
 	}
-	w := new(app.Window)
-	p := newPinUI(ctx, img, opts, w.Invalidate)
-	initial := p.windowSize(1)
-	w.Option(
-		// Until the first frame reveals the scale, the title has no
-		// position, so the KWin script only styles the window.
-		app.Title(placement.PinTitle(placement.Pin{Slot: opts.Slot, Opacity: 100})),
-		app.Size(unit.Dp(initial.X), unit.Dp(initial.Y)),
-		app.MinSize(unit.Dp(initial.X), unit.Dp(initial.Y)),
-		app.MaxSize(unit.Dp(initial.X), unit.Dp(initial.Y)),
-		app.Decorated(false),
-		app.TopMost(true),
-	)
-	stop := context.AfterFunc(ctx, w.Invalidate)
-	defer stop()
+	p := ui.Call(func() *pinUI { return newPinUI(ctx, img, opts) })
+	p.win.Wait(ctx)
+	p.tasks.Wait()
+	return nil
+}
 
-	var (
-		ops     op.Ops
-		view    app.ViewEvent
-		placed  bool
-		closing bool
-		size    image.Point // last requested window size in px
-		opacity = 100
-		title   string
-	)
-	for {
-		switch e := w.Event().(type) {
-		case app.DestroyEvent:
-			p.wait()
-			if e.Err != nil {
-				return fmt.Errorf("pin window: %w", e.Err)
-			}
-			return nil
-		case app.ViewEvent:
-			view = e
-		case app.FrameEvent:
-			scale := e.Metric.PxPerDp
-			if view != nil && view.Valid() && !placed {
-				placed = true
-				p.place(view, scale)
-				p.opacityOK = placement.CanSetOpacity(view)
-			}
-			if want := p.windowSize(scale); want != size {
-				size = want
-				dp := image.Pt(int(float32(want.X)/scale+0.5), int(float32(want.Y)/scale+0.5))
-				w.Option(app.Size(unit.Dp(dp.X), unit.Dp(dp.Y)), app.MinSize(unit.Dp(dp.X), unit.Dp(dp.Y)), app.MaxSize(unit.Dp(dp.X), unit.Dp(dp.Y)))
-			}
-			if t := p.title(scale); t != title {
-				title = t
-				w.Option(app.Title(t))
-			}
-			if view != nil && view.Valid() && p.state.opacity != opacity {
-				opacity = p.state.opacity
-				p.applyOpacity(view)
-			}
-			gtx := app.NewContext(&ops, e)
-			done := p.layout(gtx, view)
-			e.Frame(gtx.Ops)
-			if (done || ctx.Err() != nil) && !closing {
-				closing = true
-				w.Perform(system.ActionClose)
+// pinUI is only touched on the GTK main thread; background actions report
+// back through ui.Post.
+type pinUI struct {
+	ctx  context.Context
+	img  *image.RGBA
+	opts Options
+	controls
+
+	win       *ui.Window
+	canvas    *gtk.DrawingArea
+	surface   *cairo.Surface
+	zoomBadge *gtk.Label
+	toast     *ui.Toast
+	menu      *gtk.Popover
+	opacity   int // opacity last applied to the window
+
+	tasks sync.WaitGroup
+	busy  bool
+}
+
+func newPinUI(ctx context.Context, img *image.RGBA, opts Options) *pinUI {
+	p := &pinUI{ctx: ctx, img: img, opts: opts, controls: newControls(), opacity: 100}
+	p.surface = ui.Surface(img)
+	p.win = ui.NewWindow(ui.WindowOptions{
+		// Until the window is mapped the scale is unknown, so the title has
+		// no position and the KWin script only styles the window.
+		Title:       placement.PinTitle(placement.Pin{Slot: opts.Slot, Opacity: 100}),
+		Undecorated: true,
+		Fixed:       true,
+	})
+	p.win.AddCSSClass("pin")
+
+	p.canvas = gtk.NewDrawingArea()
+	p.canvas.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) { p.draw(cr, w, h) })
+	p.canvas.SetFocusable(true)
+
+	p.zoomBadge = chip(gtk.AlignEnd, gtk.AlignStart)
+	p.toast = ui.NewToast(p.win, false)
+	placeChip(&p.toast.Widget, gtk.AlignStart, gtk.AlignEnd)
+
+	overlay := gtk.NewOverlay()
+	overlay.SetChild(p.canvas)
+	overlay.AddOverlay(p.zoomBadge)
+	overlay.AddOverlay(p.toast)
+	p.win.SetChild(overlay)
+
+	p.menu = gtk.NewPopover()
+	p.menu.SetParent(p.canvas)
+	p.menu.SetHasArrow(false)
+
+	p.connectInput()
+	p.win.ConnectMap(p.onMap)
+	p.win.OnClose(func() { p.menu.Unparent() })
+	p.sync()
+	p.win.Present()
+	return p
+}
+
+// chip is a small label on a dark rounded background over the image.
+func chip(h, v gtk.Align) *gtk.Label {
+	l := gtk.NewLabel("")
+	l.AddCSSClass("chip")
+	l.SetVisible(false)
+	l.SetCanTarget(false)
+	placeChip(&l.Widget, h, v)
+	return l
+}
+
+// placeChip puts a chip in a corner of the pin, 4px from the edges.
+func placeChip(w *gtk.Widget, h, v gtk.Align) {
+	w.SetHAlign(h)
+	w.SetVAlign(v)
+	ui.SetMargins(w, 4)
+}
+
+func (p *pinUI) connectInput() {
+	ui.OnKey(&p.win.Widget, false, func(k ui.Key) bool {
+		p.apply(p.key(k, p.menu.Visible()))
+		return true
+	})
+
+	scroll := gtk.NewEventControllerScroll(gtk.EventControllerScrollVertical | gtk.EventControllerScrollDiscrete)
+	scroll.ConnectScroll(func(_, dy float64) bool {
+		p.scroll(dy, scroll.CurrentEventState()&gdk.ControlMask != 0)
+		p.sync()
+		return true
+	})
+	p.canvas.AddController(scroll)
+
+	click := gtk.NewGestureClick()
+	click.SetButton(0) // all buttons
+	click.ConnectPressed(func(n int, x, y float64) {
+		switch click.CurrentButton() {
+		case gdk.BUTTON_SECONDARY:
+			p.openMenu(x, y)
+		case gdk.BUTTON_PRIMARY:
+			if n == 2 {
+				p.win.Close()
 			}
 		}
+	})
+	p.canvas.AddController(click)
+
+	drag := gtk.NewGestureDrag()
+	drag.SetButton(gdk.BUTTON_PRIMARY)
+	drag.ConnectDragUpdate(func(dx, dy float64) {
+		if math.Hypot(dx, dy) < dragThreshold {
+			return
+		}
+		x, y, _ := drag.StartPoint()
+		device, at := drag.Device(), drag.CurrentEventTime()
+		drag.Reset()
+		p.beginMove(device, x, y, at)
+	})
+	p.canvas.AddController(drag)
+}
+
+// beginMove hands the window to the compositor to move with the pointer.
+func (p *pinUI) beginMove(device gdk.Devicer, x, y float64, at uint32) {
+	toplevel, ok := p.win.Surface().(gdk.Topleveller)
+	if !ok {
+		return
 	}
+	// Surface coordinates: the canvas fills the window, so widget
+	// coordinates are the same.
+	toplevel.BeginMove(device, gdk.BUTTON_PRIMARY, x, y, at)
 }
 
-type pinUI struct {
-	ctx     context.Context
-	img     *image.RGBA
-	imgOp   paint.ImageOp
-	opts    Options
-	th      *material.Theme
-	state   model
-	focused bool
-
-	// opacityOK is false once the desktop reported it cannot change
-	// window opacity; the opacity controls are then disabled.
-	opacityOK bool
-
-	menuOpen bool
-	menuAt   image.Point
-	menu     struct {
-		copy, save, text, opacity, reset, close widget.Clickable
+// apply carries out the window side of an input action.
+func (p *pinUI) apply(a action) {
+	switch a {
+	case actClose:
+		p.win.Close()
+	case actCloseMenu:
+		p.menu.Popdown()
+	case actCopy:
+		p.copy()
+	case actSave:
+		p.save()
+	case actNone:
 	}
-
-	pressPos  f32.Point
-	pressed   bool
-	lastClick time.Time
-
-	invalidate  func()
-	tasks       sync.WaitGroup
-	mu          sync.Mutex
-	busy        bool
-	status      string
-	statusUntil time.Time
+	p.sync()
 }
 
-func newPinUI(ctx context.Context, img *image.RGBA, opts Options, invalidate func()) *pinUI {
-	return &pinUI{
-		ctx:        ctx,
-		img:        img,
-		imgOp:      paint.NewImageOp(img),
-		opts:       opts,
-		th:         ui.NewTheme(),
-		state:      newModel(),
-		opacityOK:  true,
-		invalidate: invalidate,
+// scale is the surface's device-pixel scale once it is mapped.
+func (p *pinUI) scale() float64 {
+	if s := p.win.Surface(); s != nil {
+		return gdk.BaseSurface(s).Scale()
 	}
+	return 1
 }
 
-func (p *pinUI) wait() { p.tasks.Wait() }
-
-// windowSize is the window size in pixels: the zoomed image plus its
-// border, grown while the menu is open so the menu fits.
-func (p *pinUI) windowSize(scale float32) image.Point {
-	border := max(1, int(borderDp*scale+0.5))
-	size := p.state.imageSize(p.img.Rect.Size()).Add(image.Pt(2*border, 2*border))
-	if p.menuOpen {
-		m := p.menuSize(scale)
-		size.X = max(size.X, m.X+2*border)
-		size.Y = max(size.Y, m.Y+2*border)
-	}
-	return size
-}
-
-func (p *pinUI) menuSize(scale float32) image.Point {
-	dp := func(v int) int { return int(float32(v)*scale + 0.5) }
-	return image.Pt(dp(menuWidthDp), len(p.menuEntries())*dp(menuItemDp)+2*dp(4))
-}
-
-// title encodes the pin's position (in compositor coordinates) and opacity
-// for the KWin script.
-func (p *pinUI) title(scale float32) string {
-	pin := placement.Pin{Slot: p.opts.Slot, Opacity: p.state.opacity}
-	if o := p.opts.Origin; o != nil {
-		pin.HasOrigin = true
-		// The border sits outside the image, which covers the original pixels.
-		pin.Origin = image.Pt(int(float32(o.X)/scale)-borderDp, int(float32(o.Y)/scale)-borderDp)
-	}
-	return placement.PinTitle(pin)
-}
-
-func (p *pinUI) place(view app.ViewEvent, scale float32) {
+func (p *pinUI) onMap() {
+	h := ui.NativeHandle(p.win.Window)
+	p.opacityOK = placement.CanSetOpacity(h)
+	scale := p.scale()
 	border := max(1, int(borderDp*scale+0.5))
 	position := placement.Center()
 	if o := p.opts.Origin; o != nil {
 		position = placement.At(o.Sub(image.Pt(border, border)))
 	}
-	err := placement.PlacePin(view, position)
+	err := placement.PlacePin(h, position)
 	switch {
 	case err == nil:
 	case errors.Is(err, placement.ErrCompositorPlaced):
@@ -227,189 +232,79 @@ func (p *pinUI) place(view app.ViewEvent, scale float32) {
 	default:
 		slog.Warn("could not position pin", "err", err)
 	}
+	p.sync()
+	p.canvas.GrabFocus()
 }
 
-func (p *pinUI) applyOpacity(view app.ViewEvent) {
-	err := placement.SetOpacity(view, float64(p.state.opacity)/100)
+// sync brings the window in line with the controls: size, title, opacity
+// and the zoom badge.
+func (p *pinUI) sync() {
+	size := p.state.imageSize(p.img.Rect.Size())
+	p.canvas.SetContentWidth(size.X + 2*borderDp)
+	p.canvas.SetContentHeight(size.Y + 2*borderDp)
+	p.win.SetTitle(p.title(p.scale()))
+	if p.state.opacity != p.opacity && p.win.Mapped() {
+		p.opacity = p.state.opacity
+		p.applyOpacity()
+	}
+	p.zoomBadge.SetText(fmt.Sprintf("%d%%", p.state.zoom))
+	p.zoomBadge.SetVisible(p.state.zoom != 100)
+	p.canvas.QueueDraw()
+}
+
+// title encodes the pin's position (in compositor coordinates) and opacity
+// for the KWin script.
+func (p *pinUI) title(scale float64) string {
+	pin := placement.Pin{Slot: p.opts.Slot, Opacity: p.state.opacity}
+	if o := p.opts.Origin; o != nil {
+		pin.HasOrigin = true
+		// The border sits outside the image, which covers the original pixels.
+		pin.Origin = image.Pt(int(float64(o.X)/scale)-borderDp, int(float64(o.Y)/scale)-borderDp)
+	}
+	return placement.PinTitle(pin)
+}
+
+func (p *pinUI) applyOpacity() {
+	err := placement.SetOpacity(ui.NativeHandle(p.win.Window), float64(p.state.opacity)/100)
 	switch {
 	case err == nil, errors.Is(err, placement.ErrCompositorPlaced):
 	case errors.Is(err, placement.ErrUnsupported):
 		p.opacityOK = false
 		p.state.setOpacity(100)
-		p.toast("Opacity is not supported on this desktop")
+		p.opacity = 100
+		p.toast.Show("Opacity is not supported on this desktop")
 	default:
 		slog.Warn("could not change pin opacity", "err", err)
-		p.toast("Error: " + err.Error())
+		p.toast.Show("Error: " + err.Error())
 	}
 }
 
-// layout draws the pin and reports whether it should close.
-func (p *pinUI) layout(gtx layout.Context, view app.ViewEvent) bool {
-	full := image.Rectangle{Max: gtx.Constraints.Max}
-	if p.updateMenu(gtx) {
-		return true
-	}
-	if p.handleInput(gtx, full, view) {
-		return true
-	}
-
-	paint.FillShape(gtx.Ops, windowBg, clip.Rect(full).Op())
-	border := max(1, gtx.Dp(borderDp))
-	imgRect := image.Rectangle{Min: image.Pt(border, border)}
-	imgRect.Max = imgRect.Min.Add(p.state.imageSize(p.img.Rect.Size()))
-	scale := float32(imgRect.Dx()) / float32(p.img.Rect.Dx())
-	cl := clip.Rect(imgRect).Push(gtx.Ops)
-	aff := f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(scale, scale)).Offset(f32.Pt(float32(border), float32(border)))
-	st := op.Affine(aff).Push(gtx.Ops)
-	p.imgOp.Filter = paint.FilterLinear
-	if p.state.zoom > 100 {
-		p.imgOp.Filter = paint.FilterNearest // keep pixels crisp when enlarged
-	}
-	p.imgOp.Add(gtx.Ops)
-	paint.PaintOp{}.Add(gtx.Ops)
-	st.Pop()
-	cl.Pop()
-	ui.StrokeRect(gtx.Ops, imgRect.Inset(-border), border, borderColor)
-
-	p.layoutZoomBadge(gtx, imgRect)
-	p.layoutToast(gtx, full)
-	p.layoutMenu(gtx, full)
-	return false
+// draw paints the zoomed image inside a 1px border.
+func (p *pinUI) draw(cr *cairo.Context, w, h int) {
+	drawPin(cr, image.Pt(w, h), p.surface, p.state)
 }
 
-func (p *pinUI) handleInput(gtx layout.Context, full image.Rectangle, view app.ViewEvent) bool {
-	area := clip.Rect(full).Push(gtx.Ops)
-	if !p.menuOpen {
-		// Dragging moves the window (Wayland and Windows; X11 uses MoveBy).
-		system.ActionInputOp(system.ActionMove).Add(gtx.Ops)
+// drawPin paints a pin of the given size: background, the image scaled to
+// the model's zoom (nearest-neighbour when enlarged) and the border.
+func drawPin(cr *cairo.Context, size image.Point, img *cairo.Surface, state model) {
+	ui.FillRect(cr, image.Rectangle{Max: size}, windowBg)
+	imgSize := state.imageSize(image.Pt(img.Width(), img.Height()))
+	imgRect := image.Rectangle{Min: image.Pt(borderDp, borderDp)}
+	imgRect.Max = imgRect.Min.Add(imgSize)
+	filter := cairo.FilterGood
+	if state.zoom > 100 {
+		filter = cairo.FilterNearest // keep pixels crisp when enlarged
 	}
-	event.Op(gtx.Ops, p)
-	area.Pop()
-	if !p.focused {
-		gtx.Execute(key.FocusCmd{Tag: p})
-		p.focused = true
-	}
-	for {
-		ev, ok := gtx.Event(
-			pointer.Filter{
-				Target:  p,
-				Kinds:   pointer.Press | pointer.Drag | pointer.Release | pointer.Scroll,
-				ScrollY: pointer.ScrollRange{Min: -1 << 20, Max: 1 << 20},
-			},
-			key.FocusFilter{Target: p},
-			key.Filter{Focus: p, Name: key.NameEscape},
-			key.Filter{Focus: p, Name: "+", Optional: key.ModShift},
-			key.Filter{Focus: p, Name: "=", Optional: key.ModShift},
-			key.Filter{Focus: p, Name: "-"},
-			key.Filter{Focus: p, Name: "C", Required: key.ModShortcut},
-			key.Filter{Focus: p, Name: "S", Required: key.ModShortcut},
-			key.Filter{Focus: p, Name: "0"}, key.Filter{Focus: p, Name: "1"}, key.Filter{Focus: p, Name: "2"},
-			key.Filter{Focus: p, Name: "3"}, key.Filter{Focus: p, Name: "4"}, key.Filter{Focus: p, Name: "5"},
-			key.Filter{Focus: p, Name: "6"}, key.Filter{Focus: p, Name: "7"}, key.Filter{Focus: p, Name: "8"},
-			key.Filter{Focus: p, Name: "9"},
-		)
-		if !ok {
-			return false
-		}
-		switch e := ev.(type) {
-		case pointer.Event:
-			if p.handlePointer(gtx, e, view) {
-				return true
-			}
-		case key.Event:
-			if e.State == key.Press && p.handleKey(e) {
-				return true
-			}
-		}
-	}
+	ui.PaintSurfaceIn(cr, img, imgRect, 0, filter)
+	ui.StrokeRect(cr, imgRect.Inset(-borderDp), borderDp, borderColor)
 }
 
-func (p *pinUI) handlePointer(gtx layout.Context, e pointer.Event, view app.ViewEvent) bool {
-	switch e.Kind {
-	case pointer.Scroll:
-		steps := 1
-		if e.Scroll.Y > 0 {
-			steps = -1 // scrolling down shrinks / fades
-		}
-		if e.Modifiers.Contain(key.ModCtrl) {
-			if p.opacityOK {
-				p.state.opacityBy(steps)
-			}
-		} else {
-			p.state.zoomBy(steps)
-		}
-	case pointer.Press:
-		if e.Buttons.Contain(pointer.ButtonSecondary) {
-			p.menuOpen = true
-			p.menuAt = e.Position.Round()
-			return false
-		}
-		if !e.Buttons.Contain(pointer.ButtonPrimary) {
-			return false
-		}
-		if p.menuOpen {
-			p.menuOpen = false // a click outside the menu closes it
-			return false
-		}
-		if gtx.Now.Sub(p.lastClick) < doubleClickTime {
-			return true
-		}
-		p.lastClick = gtx.Now
-		p.pressPos, p.pressed = e.Position, true
-	case pointer.Drag:
-		if !p.pressed {
-			return false
-		}
-		d := e.Position.Sub(p.pressPos).Round()
-		if d == (image.Point{}) || view == nil {
-			return false
-		}
-		if err := placement.MoveBy(view, d); err != nil && !errors.Is(err, placement.ErrCompositorPlaced) {
-			slog.Debug("move pin", "err", err)
-		}
-	case pointer.Release:
-		p.pressed = false
-	}
-	return false
-}
-
-// handleKey applies a key press and reports whether the pin should close.
-func (p *pinUI) handleKey(e key.Event) bool {
-	switch e.Name {
-	case key.NameEscape:
-		if p.menuOpen {
-			p.menuOpen = false
-			return false
-		}
-		return true
-	case "+", "=":
-		p.state.zoomBy(1)
-	case "-":
-		p.state.zoomBy(-1)
-	case "0":
-		p.state.resetZoom()
-		p.state.setOpacity(100)
-	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
-		if p.opacityOK {
-			p.state.setOpacity(int(e.Name[0]-'0') * 10)
-		}
-	case "C":
-		p.copy()
-	case "S":
-		p.save()
-	}
-	return false
-}
-
-// run executes an action off the UI goroutine and shows its outcome.
+// run executes an action off the main thread and shows its outcome.
 func (p *pinUI) run(fn func() (string, error)) {
-	p.mu.Lock()
 	if p.busy {
-		p.mu.Unlock()
 		return
 	}
 	p.busy = true
-	p.mu.Unlock()
 	p.tasks.Add(1)
 	go func() {
 		defer p.tasks.Done()
@@ -418,18 +313,11 @@ func (p *pinUI) run(fn func() (string, error)) {
 			slog.Error("pin action failed", "err", err)
 			msg = "Error: " + err.Error()
 		}
-		p.mu.Lock()
-		p.busy = false
-		p.mu.Unlock()
-		p.toast(msg)
+		ui.Post(func() {
+			p.busy = false
+			p.toast.Show(msg)
+		})
 	}()
-}
-
-func (p *pinUI) toast(msg string) {
-	p.mu.Lock()
-	p.status, p.statusUntil = msg, time.Now().Add(toastDuration)
-	p.mu.Unlock()
-	p.invalidate()
 }
 
 func (p *pinUI) copy() {
@@ -459,162 +347,65 @@ func (p *pinUI) copyText() {
 }
 
 type menuEntry struct {
-	btn     *widget.Clickable
 	label   string
 	hint    string
 	enabled bool
+	// keepOpen leaves the menu open after the click.
+	keepOpen bool
+	do       func()
 }
 
 func (p *pinUI) menuEntries() []menuEntry {
-	p.mu.Lock()
-	busy := p.busy
-	p.mu.Unlock()
 	entries := []menuEntry{
-		{&p.menu.copy, "Copy", "Ctrl+C", !busy},
-		{&p.menu.save, "Save", "Ctrl+S", !busy},
+		{label: "Copy", hint: "Ctrl+C", enabled: !p.busy, do: p.copy},
+		{label: "Save", hint: "Ctrl+S", enabled: !p.busy, do: p.save},
 	}
 	if p.opts.Actions.CopyText != nil {
-		entries = append(entries, menuEntry{&p.menu.text, "Copy Text", "", !busy})
+		entries = append(entries, menuEntry{label: "Copy Text", enabled: !p.busy, do: p.copyText})
 	}
 	if p.opacityOK {
-		entries = append(entries, menuEntry{&p.menu.opacity, fmt.Sprintf("Opacity %d%%", p.state.opacity), "1–9", true})
+		entries = append(entries, menuEntry{
+			label: fmt.Sprintf("Opacity %d%%", p.state.opacity), hint: "1–9", enabled: true, keepOpen: true,
+			do: p.state.nextOpacity,
+		})
 	} else {
-		entries = append(entries, menuEntry{&p.menu.opacity, "Opacity", "unsupported", false})
+		entries = append(entries, menuEntry{label: "Opacity", hint: "unsupported"})
 	}
 	return append(entries,
-		menuEntry{&p.menu.reset, fmt.Sprintf("Reset Zoom (%d%%)", p.state.zoom), "0", p.state.zoom != 100},
-		menuEntry{&p.menu.close, "Close", "Esc", true},
+		menuEntry{label: fmt.Sprintf("Reset Zoom (%d%%)", p.state.zoom), hint: "0", enabled: p.state.zoom != 100, do: p.state.resetZoom},
+		menuEntry{label: "Close", hint: "Esc", enabled: true, do: p.win.Close},
 	)
 }
 
-// updateMenu handles menu clicks and reports whether the pin should close.
-func (p *pinUI) updateMenu(gtx layout.Context) bool {
-	clicked := func(b *widget.Clickable) bool {
-		if b.Clicked(gtx) {
-			p.menuOpen = false
-			return true
+// openMenu shows the context menu at (x, y) in canvas coordinates.
+func (p *pinUI) openMenu(x, y float64) {
+	p.fillMenu()
+	rect := gdk.NewRectangle(int(x), int(y), 1, 1)
+	p.menu.SetPointingTo(&rect)
+	p.menu.Popup()
+}
+
+// fillMenu rebuilds the menu, whose labels show the current state.
+func (p *pinUI) fillMenu() {
+	box := gtk.NewBox(gtk.OrientationVertical, 0)
+	box.SetSizeRequest(170, -1)
+	for _, e := range p.menuEntries() {
+		box.Append(p.menuRow(e))
+	}
+	p.menu.SetChild(box)
+}
+
+func (p *pinUI) menuRow(e menuEntry) gtk.Widgetter {
+	btn := ui.NewMenuRow(nil, e.label, e.hint, e.enabled)
+	btn.ConnectClicked(func() {
+		if !e.keepOpen {
+			p.menu.Popdown()
 		}
-		return false
-	}
-	switch {
-	case clicked(&p.menu.copy):
-		p.copy()
-	case clicked(&p.menu.save):
-		p.save()
-	case clicked(&p.menu.text):
-		p.copyText()
-	case clicked(&p.menu.opacity):
-		p.menuOpen = true // stay open while cycling
-		p.state.nextOpacity()
-	case clicked(&p.menu.reset):
-		p.state.resetZoom()
-	case clicked(&p.menu.close):
-		return true
-	}
-	return false
-}
-
-func (p *pinUI) layoutMenu(gtx layout.Context, full image.Rectangle) {
-	if !p.menuOpen {
-		return
-	}
-	entries := p.menuEntries()
-	itemH, pad := gtx.Dp(menuItemDp), gtx.Dp(4)
-	size := image.Pt(gtx.Dp(menuWidthDp), len(entries)*itemH+2*pad)
-	// Open at the click, kept inside the window (which grows to fit).
-	at := image.Pt(min(p.menuAt.X, full.Max.X-size.X), min(p.menuAt.Y, full.Max.Y-size.Y))
-	at = image.Pt(max(0, at.X), max(0, at.Y))
-	menu := image.Rectangle{Min: at, Max: at.Add(size)}
-	radius := gtx.Dp(6)
-	ui.FillRRect(gtx.Ops, menu, radius, ui.Panel)
-	paint.FillShape(gtx.Ops, menuBorder, clip.Stroke{Path: clip.UniformRRect(menu, radius).Path(gtx.Ops), Width: float32(max(1, gtx.Dp(1)))}.Op())
-	for i, it := range entries {
-		r := image.Rect(menu.Min.X+pad, menu.Min.Y+pad+i*itemH, menu.Max.X-pad, menu.Min.Y+pad+(i+1)*itemH)
-		p.menuItem(gtx, it, r)
-	}
-}
-
-func (p *pinUI) menuItem(gtx layout.Context, it menuEntry, r image.Rectangle) {
-	st := op.Offset(r.Min).Push(gtx.Ops)
-	defer st.Pop()
-	gtx.Constraints = layout.Exact(r.Size())
-	if !it.enabled {
-		gtx = gtx.Disabled()
-	}
-	it.btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		size := r.Size()
-		if it.enabled && it.btn.Hovered() {
-			ui.FillRRect(gtx.Ops, image.Rectangle{Max: size}, gtx.Dp(4), menuHover)
+		e.do()
+		p.sync()
+		if e.keepOpen {
+			p.fillMenu()
 		}
-		fg := ui.Text
-		if !it.enabled {
-			fg = ui.TextMuted
-		}
-		inset := gtx.Dp(10)
-		p.label(gtx, it.label, unit.Sp(13), fg, size, func(int) int { return inset })
-		p.label(gtx, it.hint, unit.Sp(11), ui.TextMuted, size, func(w int) int { return size.X - inset - w })
-		return layout.Dimensions{Size: size}
 	})
-}
-
-// label draws text vertically centred in a row; x receives the text width
-// and returns its left edge.
-func (p *pinUI) label(gtx layout.Context, text string, size unit.Sp, c color.NRGBA, row image.Point, x func(w int) int) {
-	if text == "" {
-		return
-	}
-	macro := op.Record(gtx.Ops)
-	l := material.Label(p.th, size, text)
-	l.Color = c
-	l.MaxLines = 1
-	lgtx := gtx
-	lgtx.Constraints = layout.Constraints{Max: row}
-	dims := l.Layout(lgtx)
-	call := macro.Stop()
-	st := op.Offset(image.Pt(x(dims.Size.X), (row.Y-dims.Size.Y)/2)).Push(gtx.Ops)
-	call.Add(gtx.Ops)
-	st.Pop()
-}
-
-// layoutZoomBadge shows the zoom level when it is not 100%.
-func (p *pinUI) layoutZoomBadge(gtx layout.Context, img image.Rectangle) {
-	if p.state.zoom == 100 {
-		return
-	}
-	p.chip(gtx, fmt.Sprintf("%d%%", p.state.zoom), func(size image.Point) image.Point {
-		return image.Pt(img.Max.X-size.X-gtx.Dp(4), img.Min.Y+gtx.Dp(4))
-	})
-}
-
-func (p *pinUI) layoutToast(gtx layout.Context, full image.Rectangle) {
-	p.mu.Lock()
-	status, until := p.status, p.statusUntil
-	p.mu.Unlock()
-	if status == "" || !gtx.Now.Before(until) {
-		return
-	}
-	gtx.Execute(op.InvalidateCmd{At: until})
-	p.chip(gtx, status, func(size image.Point) image.Point {
-		return image.Pt(full.Min.X+gtx.Dp(4), full.Max.Y-size.Y-gtx.Dp(4))
-	})
-}
-
-// chip draws a small label on a dark rounded background; place receives
-// the chip size and returns its top-left corner.
-func (p *pinUI) chip(gtx layout.Context, text string, place func(size image.Point) image.Point) {
-	pad := image.Pt(gtx.Dp(6), gtx.Dp(3))
-	macro := op.Record(gtx.Ops)
-	l := material.Label(p.th, unit.Sp(11), text)
-	l.Color = ui.Text
-	l.MaxLines = 1
-	lgtx := gtx
-	lgtx.Constraints = layout.Constraints{Max: gtx.Constraints.Max}
-	dims := l.Layout(lgtx)
-	call := macro.Stop()
-	size := dims.Size.Add(pad.Mul(2))
-	pos := place(size)
-	ui.FillRRect(gtx.Ops, image.Rectangle{Min: pos, Max: pos.Add(size)}, gtx.Dp(4), toastBg)
-	st := op.Offset(pos.Add(pad)).Push(gtx.Ops)
-	call.Add(gtx.Ops)
-	st.Pop()
+	return btn
 }

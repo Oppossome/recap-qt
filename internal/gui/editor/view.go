@@ -3,8 +3,6 @@ package editor
 import (
 	"image"
 
-	"gioui.org/f32"
-
 	"github.com/Oppossome/goshot/internal/annotate"
 )
 
@@ -15,8 +13,8 @@ type Viewport struct {
 }
 
 // ToImage converts a window position to image pixels.
-func (v Viewport) ToImage(p f32.Point) annotate.Point {
-	return annotate.Pt((float64(p.X)-v.Origin.X)/v.Scale, (float64(p.Y)-v.Origin.Y)/v.Scale)
+func (v Viewport) ToImage(x, y float64) annotate.Point {
+	return annotate.Pt((x-v.Origin.X)/v.Scale, (y-v.Origin.Y)/v.Scale)
 }
 
 // ToScreen converts an image position to window pixels.

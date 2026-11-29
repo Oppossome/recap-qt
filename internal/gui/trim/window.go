@@ -5,22 +5,13 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"log/slog"
 	"time"
 
-	"gioui.org/app"
-	"gioui.org/f32"
-	"gioui.org/io/event"
-	"gioui.org/io/key"
-	"gioui.org/io/pointer"
-	"gioui.org/io/system"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
-	"gioui.org/widget"
-	"gioui.org/widget/material"
+	"github.com/diamondburned/gotk4/pkg/cairo"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
 	"github.com/Oppossome/goshot/internal/gui/ui"
@@ -48,34 +39,10 @@ func Show(ctx context.Context, opts Options) (r Range, ok bool, err error) {
 	if opts.FPS <= 0 {
 		opts.FPS = 30
 	}
-	w := new(app.Window)
-	w.Option(app.Title(WindowTitle), app.Size(900, 640), app.MinSize(560, 420))
-	stop := context.AfterFunc(ctx, w.Invalidate)
-	defer stop()
-
-	t := newTrimUI(ctx, opts, w.Invalidate)
-	defer t.player.Stop()
-	var (
-		ops     op.Ops
-		closing bool
-	)
-	for {
-		switch e := w.Event().(type) {
-		case app.DestroyEvent:
-			if e.Err != nil {
-				return Range{}, false, fmt.Errorf("trim window: %w", e.Err)
-			}
-			return t.rng, t.saved && t.rng.Changed(), nil
-		case app.FrameEvent:
-			gtx := app.NewContext(&ops, e)
-			done := t.layout(gtx)
-			e.Frame(gtx.Ops)
-			if (done || ctx.Err() != nil) && !closing {
-				closing = true
-				w.Perform(system.ActionClose)
-			}
-		}
-	}
+	t := ui.Call(func() *trimUI { return newTrimUI(ctx, opts) })
+	t.win.Wait(ctx)
+	t.player.Stop()
+	return t.rng, t.saved && t.rng.Changed(), nil
 }
 
 // decodeSize is the preview resolution: the video scaled to fit 960x540,
@@ -95,64 +62,182 @@ const (
 	dragPlayhead
 )
 
-var (
-	icPlay  = mustIcon(icons.AVPlayArrow)
-	icPause = mustIcon(icons.AVPause)
+// Timeline metrics in logical pixels.
+const (
+	timelineHeight = 72
+	handleGrab     = 12
+)
 
-	windowBg   = color.NRGBA{R: 0x16, G: 0x17, B: 0x1a, A: 0xff}
+var (
 	stripBg    = color.NRGBA{R: 0x2a, G: 0x2d, B: 0x33, A: 0xff}
 	cutShade   = color.NRGBA{A: 0xb0}
 	handleCol  = color.NRGBA{R: 0xff, G: 0xd6, B: 0x0a, A: 0xff}
 	playheadCo = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
 )
 
-func mustIcon(data []byte) *widget.Icon {
-	ic, err := widget.NewIcon(data)
-	if err != nil {
-		panic(fmt.Sprintf("load icon: %v", err))
-	}
-	return ic
-}
-
+// trimUI is only touched on the GTK main thread, except player, whose
+// methods are goroutine-safe.
 type trimUI struct {
 	opts   Options
-	th     *material.Theme
 	rng    Range
 	player *player
+	win    *ui.Window
 
-	strip     []paint.ImageOp
-	stripDone chan []image.Image
-
-	playBtn, saveBtn, cancelBtn widget.Clickable
-	timelineTag                 int
-	drag                        dragTarget
-	saved                       bool
+	strip   []*cairo.Surface
+	preview *gtk.Picture
+	shown   *image.RGBA // frame currently in preview
+	// shownPlaying is whether the play button shows Pause.
+	shownPlaying bool
+	playBtn      *gtk.Button
+	playIcon     *gtk.Image
+	status       *gtk.Label
+	timeline     *gtk.DrawingArea
+	saveBtn      *gtk.Button
+	drag         dragTarget
+	dragStart    float64
+	saved        bool
 }
 
-func newTrimUI(ctx context.Context, opts Options, invalidate func()) *trimUI {
-	t := &trimUI{
-		opts:      opts,
-		th:        ui.NewTheme(),
-		rng:       NewRange(opts.Duration),
-		player:    newPlayer(opts.Path, decodeSize(opts.Size), opts.FPS, invalidate),
-		stripDone: make(chan []image.Image, 1),
-	}
+func newTrimUI(ctx context.Context, opts Options) *trimUI {
+	t := &trimUI{opts: opts, rng: NewRange(opts.Duration)}
+	t.player = newPlayer(opts.Path, decodeSize(opts.Size), opts.FPS, func() { ui.Post(t.refresh) })
+	t.win = ui.NewWindow(ui.WindowOptions{Title: WindowTitle, Width: 900, Height: 640, MinWidth: 560, MinHeight: 420})
+
+	t.preview = gtk.NewPicture()
+	t.preview.SetContentFit(gtk.ContentFitContain)
+	t.preview.SetVExpand(true)
+
+	t.timeline = gtk.NewDrawingArea()
+	t.timeline.SetContentHeight(timelineHeight)
+	t.timeline.SetMarginTop(4)
+	t.timeline.SetMarginBottom(4)
+	t.timeline.SetCursor(ui.Cursor("pointer"))
+	t.timeline.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) { t.drawTimeline(cr, w, h) })
+	drag := gtk.NewGestureDrag()
+	drag.ConnectDragBegin(func(x, _ float64) { t.dragBegin(x) })
+	drag.ConnectDragUpdate(func(dx, _ float64) { t.dragTo(t.dragStart + dx) })
+	drag.ConnectDragEnd(func(float64, float64) { t.drag = dragNone })
+	t.timeline.AddController(drag)
+
+	box := gtk.NewBox(gtk.OrientationVertical, 0)
+	ui.SetMargins(&box.Widget, 16)
+	box.Append(t.preview)
+	box.Append(t.transport())
+	box.Append(t.timeline)
+	box.Append(t.footer())
+	t.win.SetChild(box)
+	ui.OnKey(&t.win.Widget, true, t.handleKey)
+
 	t.player.Show(0)
 	go func() {
-		frames, err := record.Filmstrip(ctx, opts.Path, opts.Duration, 14, 72)
+		frames, err := record.Filmstrip(ctx, opts.Path, opts.Duration, 14, timelineHeight)
 		if err != nil {
 			slog.Warn("trim filmstrip", "err", err)
 		}
-		t.stripDone <- frames
-		invalidate()
+		ui.Post(func() {
+			for _, f := range frames {
+				t.strip = append(t.strip, ui.Surface(toRGBA(f)))
+			}
+			t.timeline.QueueDraw()
+		})
 	}()
+
+	t.refresh()
+	t.win.Present()
 	return t
+}
+
+func toRGBA(img image.Image) *image.RGBA {
+	if rgba, ok := img.(*image.RGBA); ok {
+		return rgba
+	}
+	rgba := image.NewRGBA(img.Bounds())
+	draw.Draw(rgba, rgba.Rect, img, rgba.Rect.Min, draw.Src)
+	return rgba
+}
+
+func (t *trimUI) transport() gtk.Widgetter {
+	t.playIcon = ui.NewIcon(icons.AVPlayArrow, 24, ui.Text)
+	t.playBtn = gtk.NewButton()
+	t.playBtn.SetChild(t.playIcon)
+	t.playBtn.AddCSSClass("circular")
+	t.playBtn.AddCSSClass("suggested-action")
+	t.playBtn.SetSizeRequest(40, 40)
+	t.playBtn.SetFocusOnClick(false)
+	t.playBtn.SetCursor(ui.Cursor("pointer"))
+	t.playBtn.ConnectClicked(t.togglePlay)
+
+	t.status = gtk.NewLabel("")
+	t.status.SetMarginStart(12)
+
+	row := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	row.SetMarginTop(12)
+	row.SetMarginBottom(8)
+	row.Append(t.playBtn)
+	row.Append(t.status)
+	return row
+}
+
+func (t *trimUI) footer() gtk.Widgetter {
+	hint := gtk.NewLabel("Drag the yellow handles or press I / O at the playhead · Space play · ← → frame (Shift: second)")
+	hint.AddCSSClass("muted")
+	hint.AddCSSClass("caption")
+	hint.SetXAlign(0)
+	hint.SetHExpand(true)
+	hint.SetWrap(true)
+
+	cancel := gtk.NewButtonWithLabel("Cancel")
+	cancel.ConnectClicked(t.win.Close)
+	t.saveBtn = gtk.NewButtonWithLabel("Save trimmed")
+	t.saveBtn.AddCSSClass("suggested-action")
+	t.saveBtn.ConnectClicked(t.save)
+
+	row := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	row.SetMarginTop(14)
+	row.Append(hint)
+	row.Append(cancel)
+	row.Append(t.saveBtn)
+	return row
+}
+
+// refresh syncs the widgets with the player and the range.
+func (t *trimUI) refresh() {
+	frame, pos, playing := t.player.state()
+	if playing {
+		t.rng.Playhead = pos
+	}
+	if frame != nil && frame != t.shown {
+		t.shown = frame
+		t.preview.SetPaintable(ui.Texture(frame))
+	}
+	// Swapping the icon re-measures the button, so only do it on a change.
+	if playing != t.shownPlaying {
+		t.shownPlaying = playing
+		icon := icons.AVPlayArrow
+		if playing {
+			icon = icons.AVPause
+		}
+		t.playIcon.SetFromPaintable(ui.IconTexture(icon, 24, ui.Text))
+	}
+	t.status.SetText(fmt.Sprintf("%s / %s    kept %s (%s – %s)",
+		clock(t.rng.Playhead), clock(t.rng.Duration), clock(t.rng.Kept()), clock(t.rng.In), clock(t.rng.Out)))
+	t.saveBtn.SetSensitive(t.rng.Changed())
+	t.timeline.QueueDraw()
+}
+
+func (t *trimUI) save() {
+	if !t.rng.Changed() {
+		return
+	}
+	t.saved = true
+	t.win.Close()
 }
 
 func (t *trimUI) togglePlay() {
 	if _, _, playing := t.player.state(); playing {
 		t.player.Stop()
 		t.player.Show(t.rng.Playhead)
+		t.refresh()
 		return
 	}
 	from := t.rng.Playhead
@@ -161,6 +246,7 @@ func (t *trimUI) togglePlay() {
 	}
 	t.rng = t.rng.Seek(from)
 	t.player.Play(from, t.rng.Out)
+	t.refresh()
 }
 
 // seek moves the playhead (stopping playback) and shows that frame.
@@ -168,253 +254,141 @@ func (t *trimUI) seek(r Range) {
 	t.rng = r
 	t.player.Stop()
 	t.player.Show(t.rng.Playhead)
+	t.refresh()
 }
 
-// layout draws a frame and reports whether the window should close.
-func (t *trimUI) layout(gtx layout.Context) bool {
-	select {
-	case frames := <-t.stripDone:
-		for _, f := range frames {
-			t.strip = append(t.strip, paint.NewImageOp(f))
-		}
+// keyCommand is what a key press does in the trim window.
+type keyCommand int
+
+const (
+	keyNone keyCommand = iota
+	keyTogglePlay
+	keyStepBack
+	keyStepForward
+	keySetIn
+	keySetOut
+	keySave
+	keyCancel
+)
+
+// trimKey maps a key press to a command. Shift makes arrow steps a second
+// instead of a frame.
+func trimKey(k ui.Key) keyCommand {
+	if !k.Plain() {
+		return keyNone
+	}
+	switch {
+	case k.Val == gdk.KEY_space:
+		return keyTogglePlay
+	case k.Val == gdk.KEY_Left:
+		return keyStepBack
+	case k.Val == gdk.KEY_Right:
+		return keyStepForward
+	case k.Val == gdk.KEY_i:
+		return keySetIn
+	case k.Val == gdk.KEY_o:
+		return keySetOut
+	case k.IsEnter():
+		return keySave
+	case k.Val == gdk.KEY_Escape:
+		return keyCancel
 	default:
+		return keyNone
 	}
-	if t.handleKeys(gtx) || t.cancelBtn.Clicked(gtx) {
-		return true
+}
+
+func (t *trimUI) handleKey(k ui.Key) bool {
+	step := 1
+	if k.Shift() {
+		step = t.opts.FPS // a second
 	}
-	if t.saveBtn.Clicked(gtx) && t.rng.Changed() {
-		t.saved = true
-		return true
-	}
-	if t.playBtn.Clicked(gtx) {
+	switch trimKey(k) {
+	case keyTogglePlay:
 		t.togglePlay()
+	case keyStepBack:
+		t.seek(t.rng.Step(-step, t.opts.FPS))
+	case keyStepForward:
+		t.seek(t.rng.Step(step, t.opts.FPS))
+	case keySetIn:
+		t.seek(t.rng.SetIn(t.rng.Playhead))
+	case keySetOut:
+		t.seek(t.rng.SetOut(t.rng.Playhead))
+	case keySave:
+		t.save()
+	case keyCancel:
+		t.win.Close()
+	default:
+		return false
 	}
-	if _, pos, playing := t.player.state(); playing {
-		t.rng.Playhead = pos
-	}
-
-	paint.FillShape(gtx.Ops, windowBg, clip.Rect{Max: gtx.Constraints.Max}.Op())
-	layout.UniformInset(unit.Dp(16)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Flexed(1, t.layoutPreview),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: unit.Dp(12), Bottom: unit.Dp(8)}.Layout(gtx, t.layoutTransport)
-			}),
-			layout.Rigid(t.layoutTimeline),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: unit.Dp(14)}.Layout(gtx, t.layoutFooter)
-			}),
-		)
-	})
-	return false
+	return true
 }
 
-func (t *trimUI) handleKeys(gtx layout.Context) (cancel bool) {
-	area := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
-	event.Op(gtx.Ops, t)
-	area.Pop()
-	if !gtx.Focused(t) {
-		gtx.Execute(key.FocusCmd{Tag: t})
+func (t *trimUI) tl() timeline {
+	return timeline{duration: t.rng.Duration, width: t.timeline.Width()}
+}
+
+func (t *trimUI) dragBegin(x float64) {
+	t.dragStart = x
+	tl, px := t.tl(), int(x)
+	switch {
+	case abs(px-tl.x(t.rng.In)) <= handleGrab:
+		t.drag = dragIn
+	case abs(px-tl.x(t.rng.Out)) <= handleGrab:
+		t.drag = dragOut
+	default:
+		t.drag = dragPlayhead
 	}
-	for {
-		ev, ok := gtx.Event(
-			key.FocusFilter{Target: t},
-			key.Filter{Focus: t, Name: key.NameSpace},
-			key.Filter{Focus: t, Name: key.NameLeftArrow, Optional: key.ModShift},
-			key.Filter{Focus: t, Name: key.NameRightArrow, Optional: key.ModShift},
-			key.Filter{Focus: t, Name: "I"},
-			key.Filter{Focus: t, Name: "O"},
-			key.Filter{Focus: t, Name: key.NameReturn},
-			key.Filter{Focus: t, Name: key.NameEscape},
-		)
-		if !ok {
-			return false
-		}
-		ke, ok := ev.(key.Event)
-		if !ok || ke.State != key.Press {
-			continue
-		}
-		step := 1
-		if ke.Modifiers.Contain(key.ModShift) {
-			step = t.opts.FPS // a second
-		}
-		switch ke.Name {
-		case key.NameSpace:
-			t.togglePlay()
-		case key.NameLeftArrow:
-			t.seek(t.rng.Step(-step, t.opts.FPS))
-		case key.NameRightArrow:
-			t.seek(t.rng.Step(step, t.opts.FPS))
-		case "I":
-			t.seek(t.rng.SetIn(t.rng.Playhead))
-		case "O":
-			t.seek(t.rng.SetOut(t.rng.Playhead))
-		case key.NameReturn:
-			if t.rng.Changed() {
-				t.saved = true
-				return true
-			}
-		case key.NameEscape:
-			return true
-		}
+	t.dragTo(x)
+}
+
+func (t *trimUI) dragTo(x float64) {
+	at := t.tl().time(int(x))
+	switch t.drag {
+	case dragIn:
+		t.seek(t.rng.SetIn(at))
+	case dragOut:
+		t.seek(t.rng.SetOut(at))
+	case dragPlayhead:
+		t.seek(t.rng.Seek(at))
+	case dragNone:
 	}
 }
 
-func (t *trimUI) layoutPreview(gtx layout.Context) layout.Dimensions {
-	size := gtx.Constraints.Max
-	frame, _, _ := t.player.state()
-	if frame == nil {
-		return layout.Dimensions{Size: size}
-	}
-	fs := frame.Rect.Size()
-	scale := min(float32(size.X)/float32(fs.X), float32(size.Y)/float32(fs.Y))
-	w, h := float32(fs.X)*scale, float32(fs.Y)*scale
-	off := f32.Pt((float32(size.X)-w)/2, (float32(size.Y)-h)/2)
-	cl := clip.Rect{Max: size}.Push(gtx.Ops)
-	st := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(scale, scale)).Offset(off)).Push(gtx.Ops)
-	paint.NewImageOp(frame).Add(gtx.Ops)
-	paint.PaintOp{}.Add(gtx.Ops)
-	st.Pop()
-	cl.Pop()
-	return layout.Dimensions{Size: size}
-}
-
-func (t *trimUI) layoutTransport(gtx layout.Context) layout.Dimensions {
-	_, _, playing := t.player.state()
-	ic := icPlay
-	if playing {
-		ic = icPause
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second / 30)})
-	}
-	label := fmt.Sprintf("%s / %s    kept %s (%s – %s)",
-		clock(t.rng.Playhead), clock(t.rng.Duration), clock(t.rng.Kept()), clock(t.rng.In), clock(t.rng.Out))
-	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			size := gtx.Dp(40)
-			gtx.Constraints = layout.Exact(image.Pt(size, size))
-			return t.playBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				pointer.CursorPointer.Add(gtx.Ops)
-				ui.FillRRect(gtx.Ops, image.Rectangle{Max: image.Pt(size, size)}, size/2, ui.Accent)
-				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					s := gtx.Dp(24)
-					gtx.Constraints = layout.Exact(image.Pt(s, s))
-					return ic.Layout(gtx, ui.Text)
-				})
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := material.Label(t.th, unit.Sp(14), label)
-			l.Color = ui.Text
-			return layout.Inset{Left: unit.Dp(12)}.Layout(gtx, l.Layout)
-		}),
-	)
-}
-
-// layoutTimeline draws the filmstrip, the cut-away parts dimmed, the in and
-// out handles and the playhead, and handles dragging them.
-func (t *trimUI) layoutTimeline(gtx layout.Context) layout.Dimensions {
-	h := gtx.Dp(72)
-	w := gtx.Constraints.Max.X
+// drawTimeline draws the filmstrip, the cut-away parts dimmed, the in and
+// out handles and the playhead.
+func (t *trimUI) drawTimeline(cr *cairo.Context, w, h int) {
 	tl := timeline{duration: t.rng.Duration, width: w}
-	t.handleTimeline(gtx, tl, image.Pt(w, h))
-
-	r := image.Rectangle{Max: image.Pt(w, h)}
-	radius := gtx.Dp(6)
-	cl := clip.UniformRRect(r, radius).Push(gtx.Ops)
-	ui.FillRect(gtx.Ops, r, stripBg)
+	r := image.Rect(0, 0, w, h)
+	ui.ClipRRect(cr, r, 6)
+	ui.FillRect(cr, r, stripBg)
 	if n := len(t.strip); n > 0 {
-		cell := float32(w) / float32(n)
+		cell := float64(w) / float64(n)
 		for i, img := range t.strip {
-			sz := img.Size()
-			scale := max(cell/float32(sz.X), float32(h)/float32(sz.Y))
-			x0 := int(float32(i) * cell)
-			c := clip.Rect(image.Rect(x0, 0, int(float32(i+1)*cell), h)).Push(gtx.Ops)
-			st := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(scale, scale)).Offset(f32.Pt(float32(x0), 0))).Push(gtx.Ops)
-			img.Add(gtx.Ops)
-			paint.PaintOp{}.Add(gtx.Ops)
-			st.Pop()
-			c.Pop()
+			scale := max(cell/float64(img.Width()), float64(h)/float64(img.Height()))
+			x0 := float64(i) * cell
+			cr.Save()
+			cr.Rectangle(x0, 0, cell, float64(h))
+			cr.Clip()
+			cr.Translate(x0, 0)
+			cr.Scale(scale, scale)
+			cr.SetSourceSurface(img, 0, 0)
+			cr.Paint()
+			cr.Restore()
 		}
 	}
 	inX, outX := tl.x(t.rng.In), tl.x(t.rng.Out)
-	ui.FillRect(gtx.Ops, image.Rect(0, 0, inX, h), cutShade)
-	ui.FillRect(gtx.Ops, image.Rect(outX, 0, w, h), cutShade)
-	cl.Pop()
+	ui.FillRect(cr, image.Rect(0, 0, inX, h), cutShade)
+	ui.FillRect(cr, image.Rect(outX, 0, w, h), cutShade)
+	cr.Restore()
 
 	// Kept range frame and handles.
-	bw := max(2, gtx.Dp(3))
-	ui.StrokeRect(gtx.Ops, image.Rect(inX, 0, outX, h), bw, handleCol)
-	hw := gtx.Dp(10)
-	ui.FillRRect(gtx.Ops, image.Rect(inX-hw/2, 0, inX+hw/2, h), gtx.Dp(3), handleCol)
-	ui.FillRRect(gtx.Ops, image.Rect(outX-hw/2, 0, outX+hw/2, h), gtx.Dp(3), handleCol)
+	ui.StrokeRect(cr, image.Rect(inX, 0, outX, h), 3, handleCol)
+	const hw = 10
+	ui.FillRRect(cr, image.Rect(inX-hw/2, 0, inX+hw/2, h), 3, handleCol)
+	ui.FillRRect(cr, image.Rect(outX-hw/2, 0, outX+hw/2, h), 3, handleCol)
 
 	px := tl.x(t.rng.Playhead)
-	ui.FillRect(gtx.Ops, image.Rect(px-max(1, gtx.Dp(1)), -gtx.Dp(4), px+max(1, gtx.Dp(1)), h+gtx.Dp(4)), playheadCo)
-	return layout.Dimensions{Size: r.Max}
-}
-
-func (t *trimUI) handleTimeline(gtx layout.Context, tl timeline, size image.Point) {
-	area := clip.Rect{Max: size}.Push(gtx.Ops)
-	event.Op(gtx.Ops, &t.timelineTag)
-	pointer.CursorPointer.Add(gtx.Ops)
-	area.Pop()
-	grab := gtx.Dp(12)
-	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &t.timelineTag, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel})
-		if !ok {
-			return
-		}
-		pe, ok := ev.(pointer.Event)
-		if !ok {
-			continue
-		}
-		x := int(pe.Position.X)
-		at := tl.time(x)
-		switch pe.Kind {
-		case pointer.Press:
-			switch {
-			case abs(x-tl.x(t.rng.In)) <= grab:
-				t.drag = dragIn
-			case abs(x-tl.x(t.rng.Out)) <= grab:
-				t.drag = dragOut
-			default:
-				t.drag = dragPlayhead
-			}
-			fallthrough
-		case pointer.Drag:
-			switch t.drag {
-			case dragIn:
-				t.seek(t.rng.SetIn(at))
-			case dragOut:
-				t.seek(t.rng.SetOut(at))
-			case dragPlayhead:
-				t.seek(t.rng.Seek(at))
-			}
-		case pointer.Release, pointer.Cancel:
-			t.drag = dragNone
-		}
-	}
-}
-
-func (t *trimUI) layoutFooter(gtx layout.Context) layout.Dimensions {
-	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			l := material.Caption(t.th, "Drag the yellow handles or press I / O at the playhead · Space play · ← → frame (Shift: second)")
-			l.Color = ui.TextMuted
-			return l.Layout(gtx)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			b := material.Button(t.th, &t.cancelBtn, "Cancel")
-			b.Background = stripBg
-			return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, b.Layout)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !t.rng.Changed() {
-				gtx = gtx.Disabled()
-			}
-			return material.Button(t.th, &t.saveBtn, "Save trimmed").Layout(gtx)
-		}),
-	)
+	ui.FillRect(cr, image.Rect(px-1, 0, px+1, h), playheadCo)
 }
 
 func abs(v int) int {

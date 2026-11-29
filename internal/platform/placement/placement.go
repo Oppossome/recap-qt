@@ -1,5 +1,5 @@
 // Package placement positions goshot's helper windows (Quick Access popups,
-// pins) where Gio itself cannot.
+// pins) where the GUI toolkit itself cannot.
 package placement
 
 import (
@@ -12,8 +12,10 @@ import (
 
 // Popup layout constants in device pixels at scale 1; callers scale them.
 const (
-	popupMargin = 16
-	popupGap    = 12
+	// PopupMargin is the gap between Quick Access popups and the work area
+	// edges; PopupGap separates stacked popups.
+	PopupMargin = 16
+	PopupGap    = 12
 )
 
 // bottomLeft returns the top-left origin for a popup of size placed in the
@@ -56,7 +58,7 @@ type Position func(work image.Rectangle, size image.Point) image.Point
 // PopupPosition places Quick Access popup number slot at the bottom-left.
 func PopupPosition(slot int, scale float32) Position {
 	return func(work image.Rectangle, size image.Point) image.Point {
-		return bottomLeft(work, size, int(popupMargin*scale), int(popupGap*scale), slot)
+		return bottomLeft(work, size, int(PopupMargin*scale), int(PopupGap*scale), slot)
 	}
 }
 
@@ -171,5 +173,49 @@ func Center() Position {
 		x := work.Min.X + (work.Dx()-size.X)/2
 		y := work.Min.Y + (work.Dy()-size.Y)/2
 		return image.Pt(max(work.Min.X, x), max(work.Min.Y, y))
+	}
+}
+
+// HandleKind is the windowing system a Handle belongs to.
+type HandleKind int
+
+// Handle kinds.
+const (
+	// HandleUnknown is a window whose native handle is not available.
+	HandleUnknown HandleKind = iota
+	// HandleX11 is an X11 window; Handle.XID is set.
+	HandleX11
+	// HandleWayland is a Wayland surface; it has no global handle.
+	HandleWayland
+	// HandleWin32 is a Win32 window; Handle.HWND is set.
+	HandleWin32
+)
+
+// Handle identifies a native window independently of the GUI toolkit.
+type Handle struct {
+	Kind HandleKind
+	XID  uint32
+	HWND uintptr
+}
+
+// X11Handle returns the handle of the X11 window xid.
+func X11Handle(xid uint32) Handle { return Handle{Kind: HandleX11, XID: xid} }
+
+// Win32Handle returns the handle of the Win32 window hwnd.
+func Win32Handle(hwnd uintptr) Handle { return Handle{Kind: HandleWin32, HWND: hwnd} }
+
+// WaylandHandle returns the handle of a Wayland surface.
+func WaylandHandle() Handle { return Handle{Kind: HandleWayland} }
+
+func (k HandleKind) String() string {
+	switch k {
+	case HandleX11:
+		return "X11"
+	case HandleWayland:
+		return "Wayland"
+	case HandleWin32:
+		return "Win32"
+	default:
+		return "unknown"
 	}
 }

@@ -1,21 +1,13 @@
 package editor
 
 import (
-	"fmt"
 	"image"
 	"image/color"
 	"strconv"
 
-	"gioui.org/io/event"
-	"gioui.org/io/pointer"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/text"
-	"gioui.org/unit"
-	"gioui.org/widget"
-	"gioui.org/widget/material"
+	"github.com/diamondburned/gotk4/pkg/cairo"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
 	"github.com/Oppossome/goshot/internal/gui/ui"
@@ -23,44 +15,25 @@ import (
 
 // toolInfo describes a toolbar tool button.
 type toolInfo struct {
-	tool Tool
-	icon *widget.Icon
-	key  string // keyboard shortcut
+	tool   Tool
+	icon   []byte
+	keyval uint // keyboard shortcut
+	name   string
 }
 
 var tools = []toolInfo{
-	{ToolSelect, mustIcon(icons.ActionPanTool), "V"},
-	{ToolArrow, mustIcon(icons.NavigationArrowForward), "A"},
-	{ToolLine, mustIcon(icons.ContentRemove), "L"},
-	{ToolRect, mustIcon(icons.ImageCropSquare), "R"},
-	{ToolEllipse, mustIcon(icons.ImagePanoramaFishEye), "O"},
-	{ToolPen, mustIcon(icons.ContentCreate), "P"},
-	{ToolHighlighter, mustIcon(icons.EditorHighlight), "H"},
-	{ToolText, mustIcon(icons.EditorTextFields), "T"},
-	{ToolCounter, mustIcon(icons.ImageLooksOne), "N"},
-	{ToolBlur, mustIcon(icons.ImageBlurOn), "B"},
-	{ToolPixelate, mustIcon(icons.ImageGridOn), "X"},
+	{ToolSelect, icons.ActionPanTool, gdk.KEY_v, "Select (V)"},
+	{ToolArrow, icons.NavigationArrowForward, gdk.KEY_a, "Arrow (A)"},
+	{ToolLine, icons.ContentRemove, gdk.KEY_l, "Line (L)"},
+	{ToolRect, icons.ImageCropSquare, gdk.KEY_r, "Rectangle (R)"},
+	{ToolEllipse, icons.ImagePanoramaFishEye, gdk.KEY_o, "Ellipse (O)"},
+	{ToolPen, icons.ContentCreate, gdk.KEY_p, "Pen (P)"},
+	{ToolHighlighter, icons.EditorHighlight, gdk.KEY_h, "Highlighter (H)"},
+	{ToolText, icons.EditorTextFields, gdk.KEY_t, "Text (T)"},
+	{ToolCounter, icons.ImageLooksOne, gdk.KEY_n, "Counter (N)"},
+	{ToolBlur, icons.ImageBlurOn, gdk.KEY_b, "Blur (B)"},
+	{ToolPixelate, icons.ImageGridOn, gdk.KEY_x, "Pixelate (X)"},
 }
-
-var (
-	undoIcon   = mustIcon(icons.ContentUndo)
-	redoIcon   = mustIcon(icons.ContentRedo)
-	cancelIcon = mustIcon(icons.NavigationClose)
-	commitIcon = mustIcon(icons.ActionDone)
-	minusIcon  = mustIcon(icons.ContentRemove)
-	plusIcon   = mustIcon(icons.ContentAdd)
-)
-
-func mustIcon(data []byte) *widget.Icon {
-	ic, err := widget.NewIcon(data)
-	if err != nil {
-		panic(fmt.Sprintf("load icon: %v", err))
-	}
-	return ic
-}
-
-// disabledOverlay greys out a disabled colour control.
-var disabledOverlay = color.NRGBA{R: 0x24, G: 0x26, B: 0x2b, A: 0xb0}
 
 // Action is a request from the toolbar or keyboard to finish the capture.
 type Action int
@@ -85,28 +58,155 @@ const (
 	popoverSizes
 )
 
-// Toolbar is the floating annotation toolbar.
+// toolbarState is the toolbar's own state, independent of GTK.
+type toolbarState struct {
+	target       colorTarget // which colour the swatches set
+	open         popover
+	pickerTarget colorTarget // which colour the open picker edits
+}
+
+// selectTarget makes target the swatch target; clicking the current target
+// again toggles its colour picker.
+func (s *toolbarState) selectTarget(target colorTarget) {
+	if s.target != target {
+		s.target = target
+		if s.open == popoverPicker {
+			s.pickerTarget = target
+		}
+		return
+	}
+	if s.open == popoverPicker {
+		s.open = popoverNone
+		return
+	}
+	s.open = popoverPicker
+	s.pickerTarget = target
+}
+
+// reconcile adapts the state to the current tool: the background target
+// falls back to the foreground when fill does not apply, and popovers for
+// controls that are hidden close.
+func (s *toolbarState) reconcile(ctrl *Controller) {
+	if s.target == targetBackground && !ctrl.FillApplies() {
+		s.target = targetForeground
+		if s.open == popoverPicker && s.pickerTarget == targetBackground {
+			s.open = popoverNone
+		}
+	}
+	if s.open == popoverPicker && !ctrl.ColorApplies() {
+		s.open = popoverNone
+	}
+	if s.open == popoverSizes && !ctrl.TextOptionsVisible() {
+		s.open = popoverNone
+	}
+}
+
+// setTargetColor sets the targeted colour, as a swatch click does.
+func (s *toolbarState) setTargetColor(ctrl *Controller, c color.NRGBA) {
+	if s.target == targetBackground {
+		ctrl.SetBackground(c)
+	} else {
+		ctrl.SetForeground(c)
+	}
+}
+
+// sections are the toolbar groups shown besides the tools and actions.
+type sections struct {
+	colors, widths, text bool
+}
+
+func sectionsFor(ctrl *Controller) sections {
+	return sections{colors: ctrl.ColorApplies(), widths: ctrl.WidthApplies(), text: ctrl.TextOptionsVisible()}
+}
+
+// Toolbar is the floating annotation toolbar. It is only used on the GTK
+// main thread.
 type Toolbar struct {
-	th *material.Theme
+	toolbarState
+	ctrl     *Controller
+	onAction func(Action)
+	onChange func()
 
-	tools                     [ToolPixelate + 1]widget.Clickable
-	fgBtn, bgBtn              widget.Clickable
-	swatches                  [8]widget.Clickable
-	noFillSwatch              widget.Clickable
-	widths                    [3]widget.Clickable
-	sizeDown, sizeUp, sizeBtn widget.Clickable
-	sizeItems                 [10]widget.Clickable
-	undo, redo                widget.Clickable
-	cancel, commit            widget.Clickable
+	box, row1, row2 *gtk.Box
+	midSep          *gtk.Separator
+	toolBtns        []*gtk.ToggleButton
+	colorSection    *gtk.Box
+	colorBtns       *gtk.DrawingArea
+	noFillBtn       *gtk.Button
+	widthSection    *gtk.Box
+	widthBtns       []*gtk.Button
+	textSection     *gtk.Box
+	sizeBtn         *gtk.Button
+	undoBtn         *gtk.Button
+	redoBtn         *gtk.Button
+	picker          *ColorPicker
+	pickerPop       *gtk.Popover
+	sizePop         *gtk.Popover
+	sizeItems       []*gtk.Button
+}
 
-	target  colorTarget // which colour the swatches set
-	open    popover
-	picker  ColorPicker
-	sizeTag int // event tag for the size list panel
+// NewToolbar builds the toolbar for ctrl. onAction receives Commit and
+// Cancel; onChange runs after every change the toolbar makes to ctrl.
+func NewToolbar(ctrl *Controller, onAction func(Action), onChange func()) *Toolbar {
+	t := &Toolbar{ctrl: ctrl, onAction: onAction, onChange: onChange}
+	t.row1 = gtk.NewBox(gtk.OrientationHorizontal, 0)
+	t.row2 = gtk.NewBox(gtk.OrientationHorizontal, 0)
+	t.midSep = ui.NewSeparator()
+	t.box = ui.NewToolbar()
+	t.box.Append(t.row1)
+	t.box.Append(t.midSep)
+	t.box.Append(t.row2)
 
-	// Anchors of the colour and size controls, relative to the toolbar.
-	colorAnchor, sizeAnchor image.Rectangle
-	size                    image.Point
+	for i, info := range tools {
+		btn := ui.NewIconToggle(info.icon, info.name)
+		if i > 0 {
+			btn.SetGroup(t.toolBtns[0]) // GTK keeps exactly one tool active
+		}
+		btn.ConnectToggled(func() {
+			// Sync activating the current tool changes nothing here.
+			if btn.Active() && t.ctrl.Tool() != info.tool {
+				t.ctrl.SetTool(info.tool)
+				t.changed()
+			}
+		})
+		t.toolBtns = append(t.toolBtns, btn)
+		t.row1.Append(btn)
+	}
+	t.row1.Append(t.buildColors())
+	t.row2.Append(t.buildWidths())
+	t.row2.Append(t.buildText())
+	t.undoBtn = ui.NewIconButton(icons.ContentUndo, "Undo (Ctrl+Z)", func() { t.ctrl.Undo(); t.changed() })
+	t.redoBtn = ui.NewIconButton(icons.ContentRedo, "Redo (Ctrl+Shift+Z)", func() { t.ctrl.Redo(); t.changed() })
+	cancel := ui.NewIconButton(icons.NavigationClose, "Cancel (Esc)", func() { t.onAction(ActionCancel) })
+	commit := ui.NewIconButton(icons.ActionDone, "Done (Enter)", func() { t.onAction(ActionCommit) })
+	ui.SetActive(&commit.Widget, true) // highlighted: Enter
+	for _, w := range []gtk.Widgetter{t.undoBtn, t.redoBtn, ui.NewSeparator(), cancel, commit} {
+		t.row2.Append(w)
+	}
+
+	// The panel swallows clicks so they do not draw shapes underneath.
+	t.box.AddController(gtk.NewGestureClick())
+	t.box.SetCursor(ui.Cursor("default"))
+	t.Sync()
+	return t
+}
+
+// Widget is the toolbar panel.
+func (t *Toolbar) Widget() *gtk.Box { return t.box }
+
+// toolbarSingleRowDp is the width needed to lay all controls out in one row.
+const toolbarSingleRowDp = 1080
+
+// Fit lays the toolbar out in one row when width (logical pixels) allows,
+// else in two.
+func (t *Toolbar) Fit(width int) {
+	if width >= toolbarSingleRowDp {
+		t.box.SetOrientation(gtk.OrientationHorizontal)
+		t.midSep.SetVisible(true)
+		return
+	}
+	t.box.SetOrientation(gtk.OrientationVertical)
+	t.midSep.SetVisible(false)
 }
 
 // PopoverOpen reports whether a picker or size list is showing.
@@ -118,505 +218,264 @@ func (t *Toolbar) ClosePopover() bool {
 		return false
 	}
 	t.open = popoverNone
-	t.picker.hexActive = false
+	t.syncPopovers()
 	return true
 }
 
-// FocusTag returns the widget that needs keyboard focus inside the toolbar
-// (the picker's hex field while editing), or nil.
-func (t *Toolbar) FocusTag() event.Tag {
-	if t.open == popoverPicker {
-		return t.picker.FocusTag()
+// changed syncs the toolbar after it changed ctrl and tells the host.
+func (t *Toolbar) changed() {
+	t.Sync()
+	if t.onChange != nil {
+		t.onChange()
 	}
-	return nil
 }
 
-// Update applies toolbar clicks to ctrl and returns any finishing action.
-func (t *Toolbar) Update(gtx layout.Context, ctrl *Controller) Action {
-	if t.target == targetBackground && !ctrl.FillApplies() {
-		t.target = targetForeground
-		if t.open == popoverPicker && t.picker.target == targetBackground {
-			t.ClosePopover()
-		}
-	}
+// Sync updates every control from the controller, for example after a
+// shortcut or a click on the canvas changed it.
+func (t *Toolbar) Sync() {
+	t.reconcile(t.ctrl)
+
 	for i, info := range tools {
-		if t.tools[i].Clicked(gtx) {
-			ctrl.SetTool(info.tool)
+		if t.ctrl.Tool() == info.tool {
+			t.toolBtns[i].SetActive(true)
 		}
 	}
-	t.updateColors(gtx, ctrl)
-	if ctrl.WidthApplies() {
-		for i, w := range Widths {
-			if t.widths[i].Clicked(gtx) {
-				ctrl.SetWidth(w)
-			}
-		}
+	s := sectionsFor(t.ctrl)
+	t.colorSection.SetVisible(s.colors)
+	t.widthSection.SetVisible(s.widths)
+	t.textSection.SetVisible(s.text)
+	t.noFillBtn.SetSensitive(t.target == targetBackground)
+	t.colorBtns.QueueDraw()
+	for i, w := range Widths {
+		ui.SetActive(&t.widthBtns[i].Widget, t.ctrl.Width() == w)
 	}
-	t.updateSizes(gtx, ctrl)
-	if t.undo.Clicked(gtx) {
-		ctrl.Undo()
+	t.sizeBtn.SetLabel(strconv.FormatFloat(t.ctrl.FontSize(), 'f', -1, 64) + " ▾")
+	for i, size := range FontSizes {
+		ui.SetActive(&t.sizeItems[i].Widget, t.ctrl.FontSize() == size)
 	}
-	if t.redo.Clicked(gtx) {
-		ctrl.Redo()
-	}
-	switch {
-	case t.commit.Clicked(gtx):
-		return ActionCommit
-	case t.cancel.Clicked(gtx):
-		return ActionCancel
-	}
-	return ActionNone
+	hist := t.ctrl.History()
+	t.undoBtn.SetSensitive(hist.CanUndo())
+	t.redoBtn.SetSensitive(hist.CanRedo())
+	t.syncPopovers()
 }
 
-// updateColors applies colour button, swatch and picker changes. When no
-// colour applies the controls are hidden, so an open picker is closed.
-func (t *Toolbar) updateColors(gtx layout.Context, ctrl *Controller) {
-	if !ctrl.ColorApplies() {
-		if t.open == popoverPicker {
-			t.ClosePopover()
-		}
-		return
-	}
-	if t.fgBtn.Clicked(gtx) {
-		t.selectTarget(targetForeground)
-	}
-	if t.bgBtn.Clicked(gtx) && ctrl.FillApplies() {
-		t.selectTarget(targetBackground)
-	}
-	for i, c := range Palette {
-		if t.swatches[i].Clicked(gtx) {
-			t.setTarget(ctrl, c)
-		}
-	}
-	if t.noFillSwatch.Clicked(gtx) && t.target == targetBackground {
-		ctrl.SetBackground(NoFill)
+// syncPopovers shows the popover the state asks for.
+func (t *Toolbar) syncPopovers() {
+	if t.pickerPop == nil {
+		return // not built (tests use the state alone)
 	}
 	if t.open == popoverPicker {
-		t.picker.Update(gtx, controllerColor{ctrl, t.picker.target})
-	}
-}
-
-// selectTarget makes target the swatch target; clicking the current target
-// again toggles its colour picker.
-func (t *Toolbar) selectTarget(target colorTarget) {
-	if t.target != target {
-		t.target = target
-		if t.open == popoverPicker {
-			t.picker.open(target)
+		t.picker.Bind(controllerColor{t.ctrl, t.pickerTarget})
+		if !t.pickerPop.Visible() {
+			t.pickerPop.Popup()
 		}
-		return
+	} else if t.pickerPop.Visible() {
+		t.pickerPop.Popdown()
 	}
-	if t.open == popoverPicker {
-		t.ClosePopover()
-		return
-	}
-	t.open = popoverPicker
-	t.picker.open(target)
-}
-
-func (t *Toolbar) setTarget(ctrl *Controller, c color.NRGBA) {
-	if t.target == targetBackground {
-		ctrl.SetBackground(c)
-	} else {
-		ctrl.SetForeground(c)
+	if t.open == popoverSizes {
+		if !t.sizePop.Visible() {
+			t.sizePop.Popup()
+		}
+	} else if t.sizePop.Visible() {
+		t.sizePop.Popdown()
 	}
 }
 
-func (t *Toolbar) updateSizes(gtx layout.Context, ctrl *Controller) {
-	if t.sizeDown.Clicked(gtx) {
-		ctrl.StepFontSize(-1)
+// Colour button squares within the colour control, in logical pixels.
+var (
+	colorBtnSize = image.Pt(44, 34)
+	fgSquare     = image.Rect(4, 2, 26, 24)
+	bgSquare     = image.Rect(18, 10, 40, 32)
+)
+
+func (t *Toolbar) buildColors() gtk.Widgetter {
+	t.colorBtns = gtk.NewDrawingArea()
+	t.colorBtns.SetContentWidth(colorBtnSize.X)
+	t.colorBtns.SetContentHeight(colorBtnSize.Y)
+	t.colorBtns.SetMarginEnd(4)
+	t.colorBtns.SetVAlign(gtk.AlignCenter)
+	t.colorBtns.SetCursor(ui.Cursor("pointer"))
+	t.colorBtns.SetTooltipText("Stroke and fill colours: click to pick")
+	t.colorBtns.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, _, _ int) { t.drawColorButtons(cr) })
+	click := gtk.NewGestureClick()
+	click.ConnectReleased(func(_ int, x, y float64) {
+		p := image.Pt(int(x), int(y))
+		switch {
+		case p.In(fgSquare): // the foreground square is on top
+			t.chooseTarget(targetForeground)
+		case p.In(bgSquare) && t.ctrl.FillApplies():
+			t.chooseTarget(targetBackground)
+		}
+	})
+	t.colorBtns.AddController(click)
+
+	t.picker = NewColorPicker(func() { t.changed() })
+	t.pickerPop = gtk.NewPopover()
+	t.pickerPop.SetChild(t.picker.Widget())
+	t.pickerPop.SetParent(t.colorBtns)
+	t.pickerPop.ConnectClosed(func() {
+		if t.open == popoverPicker {
+			t.open = popoverNone
+		}
+	})
+
+	t.colorSection = gtk.NewBox(gtk.OrientationHorizontal, 0)
+	t.colorSection.Append(ui.NewSeparator())
+	t.colorSection.Append(t.colorBtns)
+	for _, c := range Palette {
+		t.colorSection.Append(t.swatch(c))
 	}
-	if t.sizeUp.Clicked(gtx) {
-		ctrl.StepFontSize(1)
+	nf := gtk.NewDrawingArea()
+	nf.SetContentWidth(20)
+	nf.SetContentHeight(20)
+	nf.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) { drawNoFill(cr, image.Rect(0, 0, w, h)) })
+	t.noFillBtn = swatchButton(nf, "No fill")
+	t.noFillBtn.ConnectClicked(func() {
+		if t.target == targetBackground {
+			t.ctrl.SetBackground(NoFill)
+			t.changed()
+		}
+	})
+	t.colorSection.Append(t.noFillBtn)
+	return t.colorSection
+}
+
+// chooseTarget handles a click on a colour square.
+func (t *Toolbar) chooseTarget(target colorTarget) {
+	t.selectTarget(target)
+	t.Sync()
+}
+
+// drawColorButtons draws the overlapping foreground (front, top-left) and
+// background (back, bottom-right) colour squares.
+func (t *Toolbar) drawColorButtons(cr *cairo.Context) {
+	square := func(r image.Rectangle, c color.NRGBA, targeted, enabled bool) {
+		ring := ui.Text
+		if targeted {
+			ring = ui.Accent
+		}
+		ui.FillRRect(cr, r, 5, ring)
+		inner := r.Inset(2)
+		if c.A == 0 {
+			drawNoFill(cr, inner)
+		} else {
+			drawColorSwatch(cr, inner, 3, 4, c)
+		}
+		if !enabled {
+			ui.FillRRect(cr, r, 5, disabledOverlay)
+		}
 	}
-	if t.sizeBtn.Clicked(gtx) {
+	square(bgSquare, t.ctrl.Background(), t.target == targetBackground, t.ctrl.FillApplies())
+	square(fgSquare, t.ctrl.Foreground(), t.target == targetForeground, true)
+}
+
+// disabledOverlay greys out a disabled colour control.
+var disabledOverlay = color.NRGBA{R: 0x24, G: 0x26, B: 0x2b, A: 0xb0}
+
+func (t *Toolbar) swatch(c color.NRGBA) gtk.Widgetter {
+	da := gtk.NewDrawingArea()
+	da.SetContentWidth(20)
+	da.SetContentHeight(20)
+	da.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) {
+		ui.FillCircle(cr, float64(w)/2, float64(h)/2, float64(min(w, h))/2, c)
+	})
+	btn := swatchButton(da, FormatHex(c))
+	btn.ConnectClicked(func() {
+		t.setTargetColor(t.ctrl, c)
+		t.changed()
+	})
+	return btn
+}
+
+func swatchButton(child gtk.Widgetter, tooltip string) *gtk.Button {
+	btn := gtk.NewButton()
+	btn.SetChild(child)
+	btn.AddCSSClass("flat")
+	btn.SetTooltipText(tooltip)
+	btn.SetFocusOnClick(false)
+	btn.SetVAlign(gtk.AlignCenter)
+	btn.SetCursor(ui.Cursor("pointer"))
+	return btn
+}
+
+func (t *Toolbar) buildWidths() gtk.Widgetter {
+	t.widthSection = gtk.NewBox(gtk.OrientationHorizontal, 0)
+	for i, w := range Widths {
+		d := float64(4 + 4*i)
+		da := gtk.NewDrawingArea()
+		da.SetContentWidth(20)
+		da.SetContentHeight(20)
+		da.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, cw, ch int) {
+			ui.FillCircle(cr, float64(cw)/2, float64(ch)/2, d/2, ui.Text)
+		})
+		btn := gtk.NewButton()
+		btn.SetChild(da)
+		ui.StyleIconButton(&btn.Widget, "Stroke width "+strconv.FormatFloat(w, 'f', -1, 64))
+		btn.ConnectClicked(func() {
+			t.ctrl.SetWidth(w)
+			t.changed()
+		})
+		t.widthBtns = append(t.widthBtns, btn)
+		t.widthSection.Append(btn)
+	}
+	t.widthSection.Append(ui.NewSeparator())
+	return t.widthSection
+}
+
+// buildText builds "− [24 ▾] +" and its list of preset sizes.
+func (t *Toolbar) buildText() gtk.Widgetter {
+	down := ui.NewIconButton(icons.ContentRemove, "Smaller text (Ctrl+Shift+,)", func() {
+		t.ctrl.StepFontSize(-1)
+		t.changed()
+	})
+	up := ui.NewIconButton(icons.ContentAdd, "Larger text (Ctrl+Shift+.)", func() {
+		t.ctrl.StepFontSize(1)
+		t.changed()
+	})
+	t.sizeBtn = gtk.NewButtonWithLabel("")
+	t.sizeBtn.SetFocusOnClick(false)
+	t.sizeBtn.SetVAlign(gtk.AlignCenter)
+	t.sizeBtn.SetCursor(ui.Cursor("pointer"))
+	t.sizeBtn.ConnectClicked(func() {
 		if t.open == popoverSizes {
-			t.ClosePopover()
+			t.open = popoverNone
 		} else {
 			t.open = popoverSizes
 		}
-	}
-	for i, s := range FontSizes {
-		if t.sizeItems[i].Clicked(gtx) {
-			ctrl.SetFontSize(s)
-			t.ClosePopover()
-		}
-	}
-	if t.open == popoverSizes && !ctrl.TextOptionsVisible() {
-		t.ClosePopover()
-	}
-}
-
-// toolbarSingleRowDp is the width needed to lay all controls out in one row.
-const toolbarSingleRowDp = 1080
-
-// Layout draws the toolbar as a rounded floating panel at the current
-// offset. It wraps onto two rows when the available width is too small.
-func (t *Toolbar) Layout(gtx layout.Context, ctrl *Controller) layout.Dimensions {
-	if t.th == nil {
-		t.th = ui.NewTheme()
-	}
-	twoRows := gtx.Constraints.Max.X < gtx.Dp(toolbarSingleRowDp)
-	gtx.Constraints.Min = image.Point{}
-	pad := gtx.Dp(6)
-
-	first, second := t.toolGroup(ctrl), t.actionGroup(ctrl)
-	if !twoRows {
-		first = append(append(first, sepItem()), second...)
-		second = nil
-	}
-	macro := op.Record(gtx.Ops)
-	d1 := hrow(gtx, image.Pt(pad, pad), first)
-	size := d1.Add(image.Pt(2*pad, 2*pad))
-	if second != nil {
-		d2 := hrow(gtx, image.Pt(pad, pad+d1.Y), second)
-		size = image.Pt(max(d1.X, d2.X)+2*pad, d1.Y+d2.Y+2*pad)
-	}
-	call := macro.Stop()
-
-	r := image.Rectangle{Max: size}
-	radius := gtx.Dp(10)
-	ui.FillRRect(gtx.Ops, r, radius, ui.ToolbarBg)
-	ui.StrokeRRect(gtx, r, radius, ui.ToolbarBorder)
-	// The panel background swallows clicks so they do not draw shapes.
-	ui.SwallowPointer(gtx, t, clip.UniformRRect(r, radius))
-	call.Add(gtx.Ops)
-	t.size = size
-	return layout.Dimensions{Size: size}
-}
-
-// rowItem is one control in a toolbar row; anchor, if set, receives the
-// control's position relative to the toolbar.
-type rowItem struct {
-	w      layout.Widget
-	anchor *image.Rectangle
-}
-
-// hrow lays items out left to right, vertically centred, starting at
-// origin, and records anchors. It returns the row size.
-func hrow(gtx layout.Context, origin image.Point, items []rowItem) image.Point {
-	calls := make([]op.CallOp, len(items))
-	dims := make([]image.Point, len(items))
-	h := 0
-	for i, it := range items {
-		m := op.Record(gtx.Ops)
-		dims[i] = it.w(gtx).Size
-		calls[i] = m.Stop()
-		h = max(h, dims[i].Y)
-	}
-	x := 0
-	for i, it := range items {
-		pos := origin.Add(image.Pt(x, (h-dims[i].Y)/2))
-		st := op.Offset(pos).Push(gtx.Ops)
-		calls[i].Add(gtx.Ops)
-		st.Pop()
-		if it.anchor != nil {
-			*it.anchor = image.Rectangle{Min: pos, Max: pos.Add(dims[i])}
-		}
-		x += dims[i].X
-	}
-	return image.Pt(x, h)
-}
-
-func sepItem() rowItem {
-	return rowItem{w: ui.Separator}
-}
-
-func (t *Toolbar) toolGroup(ctrl *Controller) []rowItem {
-	var items []rowItem
-	for i, info := range tools {
-		items = append(items, rowItem{w: func(gtx layout.Context) layout.Dimensions {
-			return iconButton(gtx, &t.tools[i], info.icon, ctrl.Tool() == info.tool, true)
-		}})
-	}
-	if !ctrl.ColorApplies() {
-		return items
-	}
-	items = append(items, sepItem(),
-		rowItem{w: func(gtx layout.Context) layout.Dimensions { return t.colorButtons(gtx, ctrl) }, anchor: &t.colorAnchor})
-	for i, c := range Palette {
-		items = append(items, rowItem{w: func(gtx layout.Context) layout.Dimensions {
-			return swatch(gtx, &t.swatches[i], c)
-		}})
-	}
-	items = append(items, rowItem{w: func(gtx layout.Context) layout.Dimensions {
-		return t.noFillButton(gtx)
-	}})
-	return items
-}
-
-func (t *Toolbar) actionGroup(ctrl *Controller) []rowItem {
-	hist := ctrl.History()
-	var items []rowItem
-	if ctrl.WidthApplies() {
-		for i, w := range Widths {
-			items = append(items, rowItem{w: func(gtx layout.Context) layout.Dimensions {
-				return widthButton(gtx, &t.widths[i], i, ctrl.Width() == w)
-			}})
-		}
-	}
-	if ctrl.TextOptionsVisible() {
-		if len(items) > 0 {
-			items = append(items, sepItem())
-		}
-		items = append(items,
-			rowItem{w: func(gtx layout.Context) layout.Dimensions { return t.sizeControl(gtx, ctrl) }, anchor: &t.sizeAnchor})
-	}
-	icon := func(c *widget.Clickable, ic *widget.Icon, active, enabled bool) rowItem {
-		return rowItem{w: func(gtx layout.Context) layout.Dimensions {
-			return iconButton(gtx, c, ic, active, enabled)
-		}}
-	}
-	if len(items) > 0 {
-		items = append(items, sepItem())
-	}
-	return append(items,
-		icon(&t.undo, undoIcon, false, hist.CanUndo()),
-		icon(&t.redo, redoIcon, false, hist.CanRedo()),
-		sepItem(),
-		icon(&t.cancel, cancelIcon, false, true),
-		icon(&t.commit, commitIcon, true, true), // highlighted: Enter
-	)
-}
-
-// colorButtons draws the overlapping foreground (front, top-left) and
-// background (back, bottom-right) colour buttons.
-func (t *Toolbar) colorButtons(gtx layout.Context, ctrl *Controller) layout.Dimensions {
-	size := image.Pt(gtx.Dp(44), gtx.Dp(34))
-	sq := gtx.Dp(22)
-	bgAt := image.Pt(size.X-sq-gtx.Dp(4), size.Y-sq-gtx.Dp(2))
-	fgAt := image.Pt(gtx.Dp(4), gtx.Dp(2))
-
-	square := func(btn *widget.Clickable, at image.Point, c color.NRGBA, targeted, enabled bool) {
-		st := op.Offset(at).Push(gtx.Ops)
-		bgtx := gtx
-		bgtx.Constraints = layout.Exact(image.Pt(sq, sq))
-		if !enabled {
-			bgtx = bgtx.Disabled()
-		}
-		btn.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
-			r := image.Rectangle{Max: image.Pt(sq, sq)}
-			radius := gtx.Dp(5)
-			ring := ui.Text
-			if targeted {
-				ring = ui.Accent
-			}
-			ui.FillRRect(gtx.Ops, r, radius, ring)
-			inner := r.Inset(gtx.Dp(2))
-			if c.A == 0 {
-				drawNoFill(gtx, inner, false)
-			} else {
-				cl := clip.UniformRRect(inner, gtx.Dp(3)).Push(gtx.Ops)
-				checker(gtx, inner, gtx.Dp(4))
-				ui.FillRect(gtx.Ops, inner, c)
-				cl.Pop()
-			}
-			if !enabled {
-				ui.FillRRect(gtx.Ops, r, radius, disabledOverlay)
-			} else {
-				pointer.CursorPointer.Add(gtx.Ops)
-			}
-			return layout.Dimensions{Size: r.Max}
-		})
-		st.Pop()
-	}
-	fillOK := ctrl.FillApplies()
-	square(&t.bgBtn, bgAt, ctrl.Background(), t.target == targetBackground, fillOK)
-	square(&t.fgBtn, fgAt, ctrl.Foreground(), t.target == targetForeground, true)
-	return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Dimensions{Size: size}
+		t.Sync()
 	})
-}
 
-func (t *Toolbar) noFillButton(gtx layout.Context) layout.Dimensions {
-	size := gtx.Dp(26)
-	enabled := t.target == targetBackground
-	if !enabled {
-		gtx = gtx.Disabled()
-	}
-	return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints = layout.Exact(image.Pt(size, size))
-		return t.noFillSwatch.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			r := image.Rect(gtx.Dp(3), gtx.Dp(3), size-gtx.Dp(3), size-gtx.Dp(3))
-			drawNoFill(gtx, r, enabled && t.noFillSwatch.Hovered())
-			if !enabled {
-				ui.FillRect(gtx.Ops, r.Inset(-1), disabledOverlay)
-			} else {
-				pointer.CursorPointer.Add(gtx.Ops)
-			}
-			return layout.Dimensions{Size: image.Pt(size, size)}
+	list := gtk.NewBox(gtk.OrientationVertical, 0)
+	for _, size := range FontSizes {
+		item := gtk.NewButtonWithLabel(strconv.FormatFloat(size, 'f', -1, 64))
+		item.AddCSSClass("flat")
+		item.ConnectClicked(func() {
+			t.ctrl.SetFontSize(size)
+			t.open = popoverNone
+			t.changed()
 		})
+		t.sizeItems = append(t.sizeItems, item)
+		list.Append(item)
+	}
+	t.sizePop = gtk.NewPopover()
+	t.sizePop.SetChild(list)
+	t.sizePop.SetParent(t.sizeBtn)
+	t.sizePop.ConnectClosed(func() {
+		if t.open == popoverSizes {
+			t.open = popoverNone
+		}
 	})
+
+	t.textSection = gtk.NewBox(gtk.OrientationHorizontal, 0)
+	for _, w := range []gtk.Widgetter{down, t.sizeBtn, up, ui.NewSeparator()} {
+		t.textSection.Append(w)
+	}
+	return t.textSection
 }
 
-// sizeControl draws "− [24 ▾] +".
-func (t *Toolbar) sizeControl(gtx layout.Context, ctrl *Controller) layout.Dimensions {
-	small := func(btn *widget.Clickable, ic *widget.Icon) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			size := gtx.Dp(26)
-			gtx.Constraints = layout.Exact(image.Pt(size, size))
-			return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				pointer.CursorPointer.Add(gtx.Ops)
-				if btn.Hovered() {
-					ui.FillRRect(gtx.Ops, image.Rectangle{Max: image.Pt(size, size)}, gtx.Dp(5), ui.ButtonHover)
-				}
-				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					s := gtx.Dp(16)
-					gtx.Constraints = layout.Exact(image.Pt(s, s))
-					return ic.Layout(gtx, ui.Text)
-				})
-			})
-		})
-	}
-	label := strconv.FormatFloat(ctrl.FontSize(), 'f', -1, 64) + " ▾"
-	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-		small(&t.sizeDown, minusIcon),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			w, h := gtx.Dp(54), gtx.Dp(28)
-			gtx.Constraints = layout.Exact(image.Pt(w, h))
-			return t.sizeBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				pointer.CursorPointer.Add(gtx.Ops)
-				bg := ui.ButtonHover
-				if t.open == popoverSizes || t.sizeBtn.Hovered() {
-					bg = ui.ButtonActive
-				}
-				ui.FillRRect(gtx.Ops, image.Rectangle{Max: image.Pt(w, h)}, gtx.Dp(6), bg)
-				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					l := material.Label(t.th, unit.Sp(13), label)
-					l.Color = ui.Text
-					l.MaxLines = 1
-					return l.Layout(gtx)
-				})
-			})
-		}),
-		small(&t.sizeUp, plusIcon),
-	)
-}
-
-// LayoutPopover draws the open popover anchored to its toolbar control.
-// origin is the toolbar's position and win the window size.
-func (t *Toolbar) LayoutPopover(gtx layout.Context, ctrl *Controller, origin image.Point) {
-	if t.open == popoverNone {
-		return
-	}
-	if t.th == nil {
-		t.th = ui.NewTheme()
-	}
-	anchor := t.colorAnchor
-	if t.open == popoverSizes {
-		anchor = t.sizeAnchor
-	}
-	macro := op.Record(gtx.Ops)
-	var dims layout.Dimensions
-	pgtx := gtx
-	pgtx.Constraints.Min = image.Point{}
-	if t.open == popoverPicker {
-		dims = t.picker.Layout(pgtx, t.th)
-	} else {
-		dims = t.layoutSizeList(pgtx, ctrl)
-	}
-	call := macro.Stop()
-
-	toolbar := image.Rectangle{Min: origin, Max: origin.Add(t.size)}
-	pos := placePopover(anchor.Add(origin), toolbar, dims.Size, gtx.Constraints.Max, gtx.Dp(8))
-	st := op.Offset(pos).Push(gtx.Ops)
-	call.Add(gtx.Ops)
-	st.Pop()
-}
-
-// placePopover positions a popover of size above the toolbar, left-aligned
-// with its anchor control; below the toolbar when there is no room above.
-// It is kept inside the window.
-func placePopover(anchor, toolbar image.Rectangle, size, win image.Point, gap int) image.Point {
-	x := max(gap, min(anchor.Min.X, win.X-size.X-gap))
-	y := toolbar.Min.Y - gap - size.Y
-	if y < gap {
-		y = toolbar.Max.Y + gap
-	}
-	y = max(0, min(y, win.Y-size.Y))
-	return image.Pt(max(0, x), y)
-}
-
-func (t *Toolbar) layoutSizeList(gtx layout.Context, ctrl *Controller) layout.Dimensions {
-	pad := gtx.Dp(6)
-	itemW, itemH := gtx.Dp(64), gtx.Dp(28)
-	cur := ctrl.FontSize()
-
-	macro := op.Record(gtx.Ops)
-	for i, s := range FontSizes {
-		st := op.Offset(image.Pt(pad, pad+i*itemH)).Push(gtx.Ops)
-		igtx := gtx
-		igtx.Constraints = layout.Exact(image.Pt(itemW, itemH))
-		t.sizeItems[i].Layout(igtx, func(gtx layout.Context) layout.Dimensions {
-			pointer.CursorPointer.Add(gtx.Ops)
-			r := image.Rectangle{Max: image.Pt(itemW, itemH)}
-			switch {
-			case s == cur:
-				ui.FillRRect(gtx.Ops, r, gtx.Dp(5), ui.Accent)
-			case t.sizeItems[i].Hovered():
-				ui.FillRRect(gtx.Ops, r, gtx.Dp(5), ui.ButtonHover)
-			}
-			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				l := material.Label(t.th, unit.Sp(13), strconv.FormatFloat(s, 'f', -1, 64))
-				l.Color = ui.Text
-				l.Alignment = text.Middle
-				return l.Layout(gtx)
-			})
-		})
-		st.Pop()
-	}
-	call := macro.Stop()
-
-	size := image.Pt(itemW+2*pad, len(FontSizes)*itemH+2*pad)
-	panel := image.Rectangle{Max: size}
-	radius := gtx.Dp(8)
-	ui.FillRRect(gtx.Ops, panel, radius, ui.ToolbarBg)
-	ui.StrokeRRect(gtx, panel, radius, ui.ToolbarBorder)
-	ui.SwallowPointer(gtx, &t.sizeTag, clip.UniformRRect(panel, radius))
-	call.Add(gtx.Ops)
-	return layout.Dimensions{Size: size}
-}
-
-func iconButton(gtx layout.Context, btn *widget.Clickable, icon *widget.Icon, active, enabled bool) layout.Dimensions {
-	return ui.IconButton(gtx, btn, icon, ui.IconButtonStyle{Active: active, Enabled: enabled})
-}
-
-func swatch(gtx layout.Context, btn *widget.Clickable, c color.NRGBA) layout.Dimensions {
-	size := gtx.Dp(26)
-	return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints = layout.Exact(image.Pt(size, size))
-		return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			pointer.CursorPointer.Add(gtx.Ops)
-			inset := gtx.Dp(3)
-			if btn.Hovered() {
-				inset = gtx.Dp(2)
-			}
-			inner := image.Rect(inset, inset, size-inset, size-inset)
-			paint.FillShape(gtx.Ops, ui.ToolbarBg, clip.Ellipse(inner).Op(gtx.Ops))
-			inner = inner.Inset(gtx.Dp(2))
-			paint.FillShape(gtx.Ops, c, clip.Ellipse(inner).Op(gtx.Ops))
-			return layout.Dimensions{Size: image.Pt(size, size)}
-		})
-	})
-}
-
-func widthButton(gtx layout.Context, btn *widget.Clickable, i int, active bool) layout.Dimensions {
-	size := gtx.Dp(30)
-	return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints = layout.Exact(image.Pt(size, size))
-		return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			pointer.CursorPointer.Add(gtx.Ops)
-			r := image.Rectangle{Max: image.Pt(size, size)}
-			switch {
-			case active:
-				ui.FillRRect(gtx.Ops, r, gtx.Dp(6), ui.ButtonActive)
-			case btn.Hovered():
-				ui.FillRRect(gtx.Ops, r, gtx.Dp(6), ui.ButtonHover)
-			}
-			d := gtx.Dp(unit.Dp(4 + 4*i))
-			off := (size - d) / 2
-			paint.FillShape(gtx.Ops, ui.Text, clip.Ellipse{Min: image.Pt(off, off), Max: image.Pt(off+d, off+d)}.Op(gtx.Ops))
-			return layout.Dimensions{Size: r.Max}
-		})
-	})
+// Destroy unparents the popovers; call it before the toolbar's window is
+// destroyed.
+func (t *Toolbar) Destroy() {
+	t.pickerPop.Unparent()
+	t.sizePop.Unparent()
 }

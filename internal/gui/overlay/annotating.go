@@ -6,14 +6,10 @@ import (
 	"log/slog"
 	"time"
 
-	"gioui.org/f32"
-	"gioui.org/io/event"
-	"gioui.org/io/key"
-	"gioui.org/io/pointer"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
+	"github.com/diamondburned/gotk4/pkg/cairo"
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/Oppossome/goshot/internal/annotate"
 	"github.com/Oppossome/goshot/internal/annotate/render"
@@ -24,11 +20,12 @@ import (
 // annotationState is the overlay's Annotating phase: the selection is fixed
 // (but resizable) and the user draws on the frozen screen inside it.
 type annotationState struct {
-	active  bool
-	sel     image.Rectangle // image pixels
-	ctrl    *editor.Controller
-	toolbar editor.Toolbar
-	text    editor.TextInput
+	active bool
+	sel    image.Rectangle // image pixels
+	ctrl   *editor.Controller
+	// toolbar and text are the GTK widgets; nil in tests.
+	toolbar *editor.Toolbar
+	text    *editor.TextInput
 
 	resizing   int // selection handle being dragged, or -1
 	resizeFrom image.Rectangle
@@ -37,10 +34,12 @@ type annotationState struct {
 	movingSel  bool // dragging the whole selection with the hand tool
 	moveStart  image.Point
 	lastPress  time.Time
-	lastPos    f32.Point
+	lastX      float64
+	lastY      float64
 
-	preview    paint.ImageOp
+	preview    *cairo.Surface
 	previewKey previewKey
+	layoutKey  layoutKey
 }
 
 // previewKey identifies the rendered preview so it is redrawn only when the
@@ -51,65 +50,45 @@ type previewKey struct {
 	valid    bool
 }
 
-const doubleClickTime = 400 * time.Millisecond
+const (
+	doubleClickTime = 400 * time.Millisecond
+	handleHitDp     = 8 // how close to a selection handle a press grabs it
+)
 
 func (o *overlayUI) startAnnotating(sel image.Rectangle) {
 	o.annotation = annotationState{active: true, sel: sel, ctrl: editor.NewController(), resizing: -1}
+	o.annotation.ctrl.SetTolerance(6 / o.viewport().Scale)
+	if o.win == nil {
+		return
+	}
+	a := &o.annotation
+	a.toolbar = editor.NewToolbar(a.ctrl, func(act editor.Action) { o.after(o.finish(act)) }, o.sync)
+	o.overlay.AddOverlay(a.toolbar.Widget())
+	a.text = editor.NewTextInput(o.overlay, a.ctrl, func() {
+		o.sync()
+		if !a.text.Editing() {
+			o.canvas.GrabFocus()
+		}
+	})
 }
 
-func (o *overlayUI) layoutAnnotating(gtx layout.Context, v view) outcome {
-	a := &o.annotation
-	size := gtx.Constraints.Max
-	full := image.Rectangle{Max: size}
-	// Fullscreen windows keep the image's aspect ratio, so one scale suffices.
-	vp := editor.Viewport{Scale: float64(v.sx)}
-	a.ctrl.SetTolerance(float64(gtx.Dp(6)) / vp.Scale)
-
-	// Toolbar clicks and keys from the previous frame.
-	act := a.toolbar.Update(gtx, a.ctrl)
-	if act == editor.ActionNone {
-		act = editor.HandleKeys(gtx, o, a.ctrl, &a.toolbar)
+// annotationDestroy releases the toolbar's popovers with the window.
+func (o *overlayUI) annotationDestroy() {
+	if o.annotation.toolbar != nil {
+		o.annotation.toolbar.Destroy()
 	}
-	// Keyboard focus belongs to the text box while typing, the colour
-	// picker's hex field while editing it, and the overlay otherwise.
-	var focus event.Tag = o
-	if tag := a.toolbar.FocusTag(); tag != nil {
-		focus = tag
-	}
-	a.text.Update(gtx, a.ctrl, focus)
-	if res := o.finish(act); res != outcomePending {
-		return res
-	}
-	o.handleAnnotatingPointer(gtx, full, vp)
+}
 
-	// Frozen screen, dimmed outside the selection.
-	st := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(v.sx, v.sy))).Push(gtx.Ops)
-	o.img.Add(gtx.Ops)
-	paint.PaintOp{}.Add(gtx.Ops)
-	st.Pop()
-	selWin := vp.RectToScreen(annotate.RectFromImage(a.sel))
-	ui.DimOutside(gtx.Ops, full, selWin, ui.Dim)
+// viewport maps image pixels to the window. Fullscreen windows keep the
+// image's aspect ratio, so one scale suffices.
+func (o *overlayUI) viewport() editor.Viewport {
+	return editor.Viewport{Scale: o.view().sx}
+}
 
-	// Annotated selection.
-	o.refreshPreview()
-	if a.preview.Size() != (image.Point{}) {
-		origin := vp.ToScreen(annotate.RectFromImage(a.sel).Min)
-		cl := clip.Rect(selWin).Push(gtx.Ops)
-		aff := f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(v.sx, v.sx)).Offset(f32.Pt(float32(origin.X), float32(origin.Y)))
-		st := op.Affine(aff).Push(gtx.Ops)
-		a.preview.Add(gtx.Ops)
-		paint.PaintOp{}.Add(gtx.Ops)
-		st.Pop()
-		cl.Pop()
-	}
-
-	ui.StrokeRect(gtx.Ops, selWin.Inset(-max(1, gtx.Dp(1.5))), max(1, gtx.Dp(1.5)), ui.Accent)
-	o.selectionHandles(gtx, vp)
-	editor.DrawShapeSelection(gtx, a.ctrl, vp)
-	a.text.Layout(gtx, o.th, a.ctrl, vp)
-	o.annotationSizeBadge(gtx, selWin)
-	o.layoutToolbar(gtx, selWin)
-	return outcomePending
+// annotationKey applies the annotation shortcuts.
+func (o *overlayUI) annotationKey(k ui.Key) outcome {
+	act, _ := editor.HandleKey(k, o.annotation.ctrl, o.annotation.toolbar)
+	return o.finish(act)
 }
 
 // finish turns a toolbar/keyboard action into the overlay's result.
@@ -137,6 +116,184 @@ func (o *overlayUI) finish(act editor.Action) outcome {
 	return outcomeFinished
 }
 
+func (o *overlayUI) annotationPress(x, y float64, now time.Time) {
+	a := &o.annotation
+	vp := o.viewport()
+	p := vp.ToImage(x, y)
+	pi := image.Pt(int(p.X), int(p.Y))
+	// A click outside an open popover only closes it.
+	if a.toolbar != nil && a.toolbar.ClosePopover() {
+		a.swallowing = true
+		return
+	}
+	// The selected shape's handles win over the selection's.
+	if !a.ctrl.OnShapeHandle(p) {
+		if h := HandleAt(a.sel, pi, int(handleHitDp/vp.Scale)); h >= 0 {
+			a.resizing, a.resizeFrom = h, a.sel
+			return
+		}
+	}
+	dx, dy := x-a.lastX, y-a.lastY
+	double := now.Sub(a.lastPress) < doubleClickTime && dx*dx+dy*dy < 25
+	a.lastPress, a.lastX, a.lastY = now, x, y
+	if double {
+		a.ctrl.DoubleClick(p)
+		return
+	}
+	// With the hand tool, dragging empty space inside the selection moves
+	// the selection. Press still runs so it deselects shapes.
+	if a.ctrl.Tool() == editor.ToolSelect && !a.ctrl.ShapeAt(p) && pi.In(a.sel) {
+		a.ctrl.Press(p)
+		a.movingSel, a.moveStart, a.resizeFrom = true, pi, a.sel
+		return
+	}
+	a.ctrl.Press(p)
+	a.drawing = true
+}
+
+func (o *overlayUI) annotationDrag(x, y float64, shift bool) {
+	a := &o.annotation
+	if a.swallowing {
+		return
+	}
+	p := o.viewport().ToImage(x, y)
+	pi := image.Pt(int(p.X), int(p.Y))
+	switch {
+	case a.resizing >= 0:
+		a.sel = ResizeSelection(a.resizeFrom, a.resizing, pi, o.imgPixels.Rect)
+	case a.movingSel:
+		a.sel = MoveSelection(a.resizeFrom, pi.Sub(a.moveStart), o.imgPixels.Rect)
+	case a.drawing:
+		a.ctrl.Drag(p, shift)
+	}
+}
+
+func (o *overlayUI) annotationRelease(x, y float64, shift bool) {
+	a := &o.annotation
+	if a.swallowing {
+		a.swallowing = false
+		return
+	}
+	if a.drawing {
+		a.drawing = false
+		a.ctrl.Release(o.viewport().ToImage(x, y), shift)
+		return
+	}
+	// A resize or move ends where the last drag would have put it.
+	o.annotationDrag(x, y, shift)
+	a.resizing, a.movingSel = -1, false
+}
+
+func (o *overlayUI) annotationCancel() {
+	a := &o.annotation
+	a.resizing, a.drawing, a.swallowing, a.movingSel = -1, false, false, false
+	if a.ctrl.Dragging() {
+		a.ctrl.Escape()
+	}
+}
+
+var handleCursors = [handleCount]string{
+	"nw-resize", "n-resize", "ne-resize", "e-resize",
+	"se-resize", "s-resize", "sw-resize", "w-resize",
+}
+
+// annotationCursor is the cursor at (x, y): resize over the selection's
+// handles, a hand over the selection with the hand tool, else the tool's.
+func (o *overlayUI) annotationCursor(x, y float64) string {
+	a := &o.annotation
+	vp := o.viewport()
+	p := vp.ToImage(x, y)
+	pi := image.Pt(int(p.X), int(p.Y))
+	if a.resizing >= 0 {
+		return handleCursors[a.resizing]
+	}
+	if h := HandleAt(a.sel, pi, int(handleHitDp/vp.Scale)); h >= 0 && !a.ctrl.OnShapeHandle(p) {
+		return handleCursors[h]
+	}
+	switch a.ctrl.Tool() {
+	case editor.ToolSelect:
+		switch {
+		case a.movingSel:
+			return "grabbing"
+		case pi.In(a.sel) && !a.ctrl.ShapeAt(p):
+			return "grab"
+		default:
+			return "default"
+		}
+	case editor.ToolText:
+		return "text"
+	default:
+		return "crosshair"
+	}
+}
+
+// annotationSync updates the toolbar and the text box from the state.
+func (o *overlayUI) annotationSync() {
+	a := &o.annotation
+	if !a.active || a.toolbar == nil {
+		return
+	}
+	a.toolbar.Sync()
+	a.text.Sync(o.viewport())
+	a.toolbar.Fit(o.winSize.X - 2*toolbarMargin)
+}
+
+// annotationLayout repositions the toolbar and the text box.
+func (o *overlayUI) annotationLayout() {
+	a := &o.annotation
+	if !a.active || a.toolbar == nil {
+		return
+	}
+	// Overlay children are placed in childPosition. Moving the selection
+	// or the text box does not change their size, so GTK would not lay
+	// them out again by itself; ask only when a position input changed, as
+	// a layout on every redraw costs a frame each time.
+	key := layoutKey{sel: a.sel, win: o.winSize, text: a.text.Position().Min}
+	if key != a.layoutKey {
+		a.layoutKey = key
+		o.overlay.QueueAllocate()
+	}
+}
+
+// toolbarMargin keeps the toolbar this far from the selection and the
+// screen edges.
+const toolbarMargin = 8
+
+// layoutKey is what decides where the overlay's children go.
+type layoutKey struct {
+	sel  image.Rectangle
+	win  image.Point
+	text image.Point
+}
+
+// childPosition places the toolbar and the text box, which follow the
+// selection and the edited text. Other children (the mode bar) use their
+// alignment. The rectangle is never nil, even when ok is false: gotk4's
+// signal marshaller copies it unconditionally.
+func (o *overlayUI) childPosition(w gtk.Widgetter) (*gdk.Rectangle, bool) {
+	unplaced := gdk.NewRectangle(0, 0, 0, 0)
+	a := &o.annotation
+	if !a.active || a.toolbar == nil {
+		return &unplaced, false
+	}
+	var r image.Rectangle
+	switch obj := coreglib.BaseObject(w).Native(); obj {
+	case coreglib.BaseObject(a.toolbar.Widget()).Native():
+		tb := a.toolbar.Widget()
+		_, width, _, _ := tb.Measure(gtk.OrientationHorizontal, -1)
+		_, height, _, _ := tb.Measure(gtk.OrientationVertical, width)
+		selWin := o.viewport().RectToScreen(annotate.RectFromImage(a.sel))
+		pos := placeToolbar(selWin, image.Pt(width, height), o.winSize, toolbarMargin)
+		r = image.Rectangle{Min: pos, Max: pos.Add(image.Pt(width, height))}
+	case coreglib.BaseObject(a.text.Widget()).Native():
+		r = a.text.Position()
+	default:
+		return &unplaced, false
+	}
+	rect := gdk.NewRectangle(r.Min.X, r.Min.Y, r.Dx(), r.Dy())
+	return &rect, true
+}
+
 // refreshPreview re-renders the selection when annotations or the
 // selection changed. Only the selected area is rendered, which keeps
 // drawing responsive on large screens.
@@ -154,168 +311,59 @@ func (o *overlayUI) refreshPreview() {
 		return
 	}
 	a.previewKey = key
-	a.preview = paint.NewImageOp(img)
+	if a.preview != nil {
+		// Free the C buffer now; the GC does not see its size and would
+		// let many full-selection surfaces pile up during a drag.
+		a.preview.Close()
+	}
+	a.preview = ui.Surface(img)
 }
 
-func (o *overlayUI) handleAnnotatingPointer(gtx layout.Context, full image.Rectangle, vp editor.Viewport) {
+func (o *overlayUI) drawAnnotating(cr *cairo.Context) {
 	a := &o.annotation
-	area := clip.Rect(full).Push(gtx.Ops)
-	event.Op(gtx.Ops, o)
-	toolCursor(a.ctrl.Tool()).Add(gtx.Ops)
-	area.Pop()
-	if a.ctrl.Tool() == editor.ToolSelect {
-		cursor := pointer.CursorGrab
-		if a.movingSel {
-			cursor = pointer.CursorGrabbing
-		}
-		sa := clip.Rect(vp.RectToScreen(annotate.RectFromImage(a.sel))).Push(gtx.Ops)
-		cursor.Add(gtx.Ops)
-		sa.Pop()
+	vp := o.viewport()
+	full := image.Rectangle{Max: o.winSize}
+
+	// Frozen screen, dimmed outside the selection.
+	o.drawFrozen(cr)
+	selWin := vp.RectToScreen(annotate.RectFromImage(a.sel))
+	ui.DimOutside(cr, full, selWin, ui.Dim)
+
+	// Annotated selection.
+	o.refreshPreview()
+	if a.preview != nil {
+		origin := vp.ToScreen(annotate.RectFromImage(a.sel).Min)
+		cr.Save()
+		cr.Rectangle(float64(selWin.Min.X), float64(selWin.Min.Y), float64(selWin.Dx()), float64(selWin.Dy()))
+		cr.Clip()
+		cr.Translate(origin.X, origin.Y)
+		cr.Scale(vp.Scale, vp.Scale)
+		cr.SetSourceSurface(a.preview, 0, 0)
+		cr.Paint()
+		cr.Restore()
 	}
 
-	handleTol := int(float64(gtx.Dp(8)) / vp.Scale)
-	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: o, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel})
-		if !ok {
-			return
-		}
-		pe, ok := ev.(pointer.Event)
-		if !ok {
-			continue
-		}
-		p := vp.ToImage(pe.Position)
-		pi := image.Pt(int(p.X), int(p.Y))
-		shift := pe.Modifiers.Contain(key.ModShift)
-		switch pe.Kind {
-		case pointer.Press:
-			if !pe.Buttons.Contain(pointer.ButtonPrimary) {
-				continue
-			}
-			gtx.Execute(key.FocusCmd{Tag: o})
-			// A click outside an open popover only closes it.
-			if a.toolbar.ClosePopover() {
-				a.swallowing = true
-				continue
-			}
-			// The selected shape's handles win over the selection's.
-			if !a.ctrl.OnShapeHandle(p) {
-				if h := HandleAt(a.sel, pi, handleTol); h >= 0 {
-					a.resizing, a.resizeFrom = h, a.sel
-					continue
-				}
-			}
-			d := pe.Position.Sub(a.lastPos)
-			double := gtx.Now.Sub(a.lastPress) < doubleClickTime && d.X*d.X+d.Y*d.Y < 25
-			a.lastPress, a.lastPos = gtx.Now, pe.Position
-			if double {
-				a.ctrl.DoubleClick(p)
-				continue
-			}
-			// With the hand tool, dragging empty space inside the selection
-			// moves the selection. Press still runs so it deselects shapes.
-			if a.ctrl.Tool() == editor.ToolSelect && !a.ctrl.ShapeAt(p) && pi.In(a.sel) {
-				a.ctrl.Press(p)
-				a.movingSel, a.moveStart, a.resizeFrom = true, pi, a.sel
-				continue
-			}
-			a.ctrl.Press(p)
-			a.drawing = true
-		case pointer.Drag:
-			if a.swallowing {
-				continue
-			}
-			switch {
-			case a.resizing >= 0:
-				a.sel = ResizeSelection(a.resizeFrom, a.resizing, pi, o.imgPixels.Rect)
-			case a.movingSel:
-				a.sel = MoveSelection(a.resizeFrom, pi.Sub(a.moveStart), o.imgPixels.Rect)
-			case a.drawing:
-				a.ctrl.Drag(p, shift)
-			}
-		case pointer.Release:
-			if a.swallowing {
-				a.swallowing = false
-				continue
-			}
-			switch {
-			case a.resizing >= 0:
-				a.sel = ResizeSelection(a.resizeFrom, a.resizing, pi, o.imgPixels.Rect)
-				a.resizing = -1
-			case a.movingSel:
-				a.sel = MoveSelection(a.resizeFrom, pi.Sub(a.moveStart), o.imgPixels.Rect)
-				a.movingSel = false
-			case a.drawing:
-				a.drawing = false
-				a.ctrl.Release(p, shift)
-			}
-		case pointer.Cancel:
-			a.resizing, a.drawing, a.swallowing, a.movingSel = -1, false, false, false
-			if a.ctrl.Dragging() {
-				a.ctrl.Escape()
-			}
-		}
+	ui.StrokeRect(cr, selWin.Inset(-2), 2, ui.Accent)
+	for _, h := range SelectionHandles(a.sel) {
+		editor.DrawHandle(cr, vp.ToScreen(annotate.Pt(float64(h.X), float64(h.Y))))
 	}
-}
-
-func toolCursor(t editor.Tool) pointer.Cursor {
-	switch t {
-	case editor.ToolSelect:
-		return pointer.CursorDefault
-	case editor.ToolText:
-		return pointer.CursorText
-	default:
-		return pointer.CursorCrosshair
-	}
-}
-
-var handleCursors = [handleCount]pointer.Cursor{
-	pointer.CursorNorthWestResize, pointer.CursorNorthResize, pointer.CursorNorthEastResize, pointer.CursorEastResize,
-	pointer.CursorSouthEastResize, pointer.CursorSouthResize, pointer.CursorSouthWestResize, pointer.CursorWestResize,
-}
-
-// selectionHandles draws the selection's resize handles with matching
-// resize cursors.
-func (o *overlayUI) selectionHandles(gtx layout.Context, vp editor.Viewport) {
-	hit := gtx.Dp(8)
-	for i, h := range SelectionHandles(o.annotation.sel) {
-		c := vp.ToScreen(annotate.Pt(float64(h.X), float64(h.Y)))
-		editor.DrawHandle(gtx, c)
-		r := image.Rect(int(c.X)-hit, int(c.Y)-hit, int(c.X)+hit, int(c.Y)+hit)
-		area := clip.Rect(r).Push(gtx.Ops)
-		handleCursors[i].Add(gtx.Ops)
-		area.Pop()
-	}
+	editor.DrawShapeSelection(cr, a.ctrl, vp)
+	editor.DrawTextBox(cr, a.ctrl, vp)
+	o.annotationSizeBadge(cr, selWin)
 }
 
 // annotationSizeBadge shows the selection size above its top-left corner,
 // or inside it when the selection touches the top of the screen.
-func (o *overlayUI) annotationSizeBadge(gtx layout.Context, selWin image.Rectangle) {
+func (o *overlayUI) annotationSizeBadge(cr *cairo.Context, selWin image.Rectangle) {
 	sz := o.annotation.sel.Size()
-	gap := gtx.Dp(6)
-	drawBadge(gtx, o.th, fmt.Sprintf("%d × %d", sz.X, sz.Y), func(badge image.Point) image.Point {
+	const gap = 6
+	ui.DrawBadge(cr, fmt.Sprintf("%d × %d", sz.X, sz.Y), 12, ui.Panel, func(badge image.Point) image.Point {
 		p := image.Pt(selWin.Min.X, selWin.Min.Y-gap-badge.Y)
 		if p.Y < 0 {
 			p = selWin.Min.Add(image.Pt(gap, gap))
 		}
 		return p
 	})
-}
-
-func (o *overlayUI) layoutToolbar(gtx layout.Context, selWin image.Rectangle) {
-	a := &o.annotation
-	margin := gtx.Dp(8)
-	tgtx := gtx
-	tgtx.Constraints = layout.Constraints{Max: gtx.Constraints.Max.Sub(image.Pt(2*margin, 2*margin))}
-	macro := op.Record(gtx.Ops)
-	dims := a.toolbar.Layout(tgtx, a.ctrl)
-	call := macro.Stop()
-
-	pos := placeToolbar(selWin, dims.Size, gtx.Constraints.Max, margin)
-	st := op.Offset(pos).Push(gtx.Ops)
-	call.Add(gtx.Ops)
-	st.Pop()
-	// Popovers (colour picker, font sizes) draw above everything else.
-	a.toolbar.LayoutPopover(gtx, a.ctrl, pos)
 }
 
 // placeToolbar positions a toolbar of size below the selection, centred on

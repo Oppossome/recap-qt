@@ -1,18 +1,8 @@
 package overlay
 
 import (
-	"fmt"
-	"image"
-
-	"gioui.org/io/event"
-	"gioui.org/io/key"
-	"gioui.org/io/pointer"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/unit"
-	"gioui.org/widget"
-	"gioui.org/widget/material"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
 	"github.com/Oppossome/goshot/internal/gui/ui"
@@ -39,33 +29,21 @@ type AudioChoice struct {
 }
 
 var modeInfo = [modeCount]struct {
-	label string
-	icon  *widget.Icon
-	key   key.Name
+	label  string
+	icon   []byte
+	keyval uint // shortcut on the main row
+	keypad uint // the same digit on the keypad
 }{
-	ModeScreenshot: {"Screenshot", mustIcon(icons.ImagePhotoCamera), "1"},
-	ModeText:       {"Text", mustIcon(icons.EditorTextFields), "2"},
-	ModeRecord:     {"Record", mustIcon(icons.AVVideocam), "3"},
+	ModeScreenshot: {"Screenshot", icons.ImagePhotoCamera, gdk.KEY_1, gdk.KEY_KP_1},
+	ModeText:       {"Text", icons.EditorTextFields, gdk.KEY_2, gdk.KEY_KP_2},
+	ModeRecord:     {"Record", icons.AVVideocam, gdk.KEY_3, gdk.KEY_KP_3},
 }
 
 // Audio toggle shortcuts (Record mode only).
 const (
-	keySystemAudio key.Name = "A"
-	keyMic         key.Name = "M"
+	keySystemAudio = gdk.KEY_a
+	keyMic         = gdk.KEY_m
 )
-
-var (
-	systemAudioIcon = mustIcon(icons.AVVolumeUp)
-	micIcon         = mustIcon(icons.AVMic)
-)
-
-func mustIcon(data []byte) *widget.Icon {
-	ic, err := widget.NewIcon(data)
-	if err != nil {
-		panic(fmt.Sprintf("load icon: %v", err))
-	}
-	return ic
-}
 
 // modeBar is the floating bar at the top of the capture screen that picks
 // the mode and, for recordings, the audio sources.
@@ -74,10 +52,12 @@ type modeBar struct {
 	audio           AudioChoice
 	systemAvailable bool
 
-	modes       [modeCount]widget.Clickable
-	system, mic widget.Clickable
-
-	rect image.Rectangle // where the bar was last drawn, in window pixels
+	// GTK widgets, nil until build is called.
+	box         *gtk.Box
+	modes       [modeCount]*gtk.ToggleButton
+	audioSep    *gtk.Separator
+	system, mic *gtk.ToggleButton
+	onChange    func()
 }
 
 func newModeBar(in Input) modeBar {
@@ -101,23 +81,14 @@ func (b *modeBar) toggleSystem() {
 
 func (b *modeBar) toggleMic() { b.audio.Mic = !b.audio.Mic }
 
-// modeBarKeyFilters are the mode bar's shortcuts for the focused tag.
-func modeBarKeyFilters(tag event.Tag) []event.Filter {
-	filters := []event.Filter{
-		key.Filter{Focus: tag, Name: keySystemAudio},
-		key.Filter{Focus: tag, Name: keyMic},
-	}
-	for _, info := range modeInfo {
-		filters = append(filters, key.Filter{Focus: tag, Name: info.key})
-	}
-	return filters
-}
-
 // handleKey applies a shortcut: 1–3 pick the mode; in Record mode A and M
 // toggle system audio and the microphone.
-func (b *modeBar) handleKey(name key.Name) {
+func (b *modeBar) handleKey(k ui.Key) {
+	if k.Mods != 0 {
+		return
+	}
 	for i, info := range modeInfo {
-		if name == info.key {
+		if k.Val == info.keyval || k.Val == info.keypad {
 			b.setMode(Mode(i))
 			return
 		}
@@ -125,7 +96,7 @@ func (b *modeBar) handleKey(name key.Name) {
 	if b.mode != ModeRecord {
 		return
 	}
-	switch name {
+	switch k.Val {
 	case keySystemAudio:
 		b.toggleSystem()
 	case keyMic:
@@ -133,107 +104,87 @@ func (b *modeBar) handleKey(name key.Name) {
 	}
 }
 
-// update applies clicks from the previous frame.
-func (b *modeBar) update(gtx layout.Context) {
-	for i := range b.modes {
-		if b.modes[i].Clicked(gtx) {
-			b.setMode(Mode(i))
-		}
-	}
-	if b.system.Clicked(gtx) {
-		b.toggleSystem()
-	}
-	if b.mic.Clicked(gtx) {
-		b.toggleMic()
-	}
-}
+// build creates the bar's widgets: centred at the top of the screen, with
+// a chip per mode and, in Record mode, the audio toggles. onChange runs
+// after a click changed the bar.
+func (b *modeBar) build(onChange func()) *gtk.Box {
+	b.onChange = onChange
+	b.box = ui.NewToolbar()
+	b.box.SetHAlign(gtk.AlignCenter)
+	b.box.SetVAlign(gtk.AlignStart)
+	b.box.SetMarginTop(16)
+	b.box.SetCursor(ui.Cursor("default"))
+	// The bar swallows clicks so they never start a selection.
+	b.box.AddController(gtk.NewGestureClick())
 
-// layout draws the bar centred at the top of the window. Its background
-// takes pointer input so clicks on it never start a selection.
-func (b *modeBar) layout(gtx layout.Context, th *material.Theme) {
-	pad := gtx.Dp(ui.ToolbarPadDp)
-	children := make([]layout.FlexChild, 0, modeCount+3)
 	for i, info := range modeInfo {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return chip(gtx, th, &b.modes[i], info.icon, info.label, b.mode == Mode(i), true, true)
-		}))
+		btn := chip(info.icon, info.label)
+		if i > 0 {
+			btn.SetGroup(b.modes[0]) // GTK keeps exactly one mode active
+		}
+		btn.ConnectToggled(func() {
+			if btn.Active() && b.mode != Mode(i) {
+				b.setMode(Mode(i))
+				b.changed()
+			}
+		})
+		b.modes[i] = btn
+		b.box.Append(btn)
 	}
-	if b.mode == ModeRecord {
-		children = append(children,
-			layout.Rigid(ui.Separator),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return chip(gtx, th, &b.system, systemAudioIcon, "System audio", b.audio.System, b.systemAvailable, false)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return chip(gtx, th, &b.mic, micIcon, "Mic", b.audio.Mic, true, false)
-			}),
-		)
-	}
-
-	macro := op.Record(gtx.Ops)
-	cgtx := gtx
-	cgtx.Constraints.Min = image.Point{}
-	off := op.Offset(image.Pt(pad, pad)).Push(gtx.Ops)
-	dims := layout.Flex{Alignment: layout.Middle}.Layout(cgtx, children...)
-	off.Pop()
-	call := macro.Stop()
-
-	size := dims.Size.Add(image.Pt(2*pad, 2*pad))
-	pos := image.Pt(max(0, (gtx.Constraints.Max.X-size.X)/2), gtx.Dp(16))
-	st := op.Offset(pos).Push(gtx.Ops)
-	r := image.Rectangle{Max: size}
-	b.rect = r.Add(pos)
-	ui.ToolbarPanel(gtx, r)
-	ui.SwallowPointer(gtx, b, clip.UniformRRect(r, gtx.Dp(ui.ToolbarRadiusDp)))
-	call.Add(gtx.Ops)
-	st.Pop()
+	b.audioSep = ui.NewSeparator()
+	b.box.Append(b.audioSep)
+	// The toggles set the choice from their state, so sync setting them is
+	// a no-op.
+	b.system = chip(icons.AVVolumeUp, "System audio")
+	b.system.ConnectToggled(func() {
+		if on := b.system.Active() && b.systemAvailable; on != b.audio.System {
+			b.audio.System = on
+			b.changed()
+		}
+	})
+	b.mic = chip(icons.AVMic, "Mic")
+	b.mic.ConnectToggled(func() {
+		if on := b.mic.Active(); on != b.audio.Mic {
+			b.audio.Mic = on
+			b.changed()
+		}
+	})
+	b.box.Append(b.system)
+	b.box.Append(b.mic)
+	b.sync()
+	return b.box
 }
 
-// chip is an icon-and-label button. Modes (accent) show the selected one;
-// toggles (light) show which are on.
-func chip(gtx layout.Context, th *material.Theme, btn *widget.Clickable, ic *widget.Icon, label string, on, enabled, accent bool) layout.Dimensions {
-	fg := ui.Text
-	if !enabled {
-		gtx = gtx.Disabled()
-		fg = ui.DisabledFg
+func (b *modeBar) changed() {
+	b.sync()
+	if b.onChange != nil {
+		b.onChange()
 	}
-	return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			macro := op.Record(gtx.Ops)
-			dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(12), Top: unit.Dp(7), Bottom: unit.Dp(7)}.Layout(gtx,
-				func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							s := gtx.Dp(18)
-							gtx.Constraints = layout.Exact(image.Pt(s, s))
-							return ic.Layout(gtx, fg)
-						}),
-						layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							l := material.Label(th, unit.Sp(13), label)
-							l.Color = fg
-							l.MaxLines = 1
-							return l.Layout(gtx)
-						}),
-					)
-				})
-			call := macro.Stop()
+}
 
-			r := image.Rectangle{Max: dims.Size}
-			radius := gtx.Dp(ui.ButtonRadiusDp)
-			switch {
-			case on && accent:
-				ui.FillRRect(gtx.Ops, r, radius, ui.Accent)
-			case on:
-				ui.FillRRect(gtx.Ops, r, radius, ui.ButtonActive)
-			case enabled && btn.Hovered():
-				ui.FillRRect(gtx.Ops, r, radius, ui.ButtonHover)
-			}
-			if enabled {
-				pointer.CursorPointer.Add(gtx.Ops)
-			}
-			call.Add(gtx.Ops)
-			return dims
-		})
-	})
+// sync shows the bar's state on its widgets.
+func (b *modeBar) sync() {
+	if b.box == nil {
+		return
+	}
+	b.modes[b.mode].SetActive(true)
+	record := b.mode == ModeRecord
+	b.audioSep.SetVisible(record)
+	b.system.SetVisible(record)
+	b.mic.SetVisible(record)
+	b.system.SetSensitive(b.systemAvailable)
+	b.system.SetActive(b.audio.System)
+	b.mic.SetActive(b.audio.Mic)
+}
+
+// chip is an icon-and-label toggle for a mode or an audio source.
+func chip(icon []byte, label string) *gtk.ToggleButton {
+	row := gtk.NewBox(gtk.OrientationHorizontal, 6)
+	row.Append(ui.NewIcon(icon, 18, ui.Text))
+	row.Append(gtk.NewLabel(label))
+	btn := gtk.NewToggleButton()
+	btn.SetChild(row)
+	btn.SetFocusOnClick(false)
+	btn.SetCursor(ui.Cursor("pointer"))
+	return btn
 }

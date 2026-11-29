@@ -95,15 +95,16 @@ Runtime tools: `wl-clipboard` (Wayland) or `xclip` (X11) for copying, `ffmpeg` a
 
 ## Development
 
-On NixOS (or with Nix installed), `shell.nix` provides Go, the Gio build dependencies and all the runtime tools:
+On NixOS (or with Nix installed), `shell.nix` provides Go, GTK 4, gtk4-layer-shell and all the runtime tools:
 
 ```sh
 nix-shell
 go test ./...
 go tool golangci-lint run
 go build ./cmd/goshot
-GOOS=windows go build ./cmd/goshot   # Windows builds need no cgo
 ```
+
+The GUI uses GTK 4 through cgo, so the first build compiles the gotk4 bindings (15+ minutes); later builds are cached. Windows builds cannot be cross-compiled: build on Windows under MSYS2 UCRT64 with `mingw-w64-ucrt-x86_64-gtk4` and `mingw-w64-ucrt-x86_64-go` installed.
 
 See `AGENTS.md` for project conventions.
 
@@ -112,8 +113,9 @@ See `AGENTS.md` for project conventions.
 MIT
 
 ## Platform notes
+- **Wayland with layer-shell (KDE, Sway, Hyprland and other wlroots compositors):** the capture screen, the Quick Access popup and the recording bar and frame are layer-shell surfaces, so they open in the right place and stay above other windows without window rules. GNOME has no layer-shell; there the compositor places them.
 - **KDE Wayland:** while goshot runs, it loads a small KWin script that places the Quick Access popup at the bottom-left of the active screen, keeps it above other windows and removes its border. It also places each pin over the area it was captured from, keeps pins above other windows and out of the taskbar and task switcher, and applies their opacity. The script is unloaded on exit. Window snapping isn't available yet, because KWin doesn't expose window geometry over D-Bus.
-- **Other Wayland compositors:** the compositor decides where the popup and pins appear. Wayland has no keep-above or opacity request, so pin opacity is disabled (the menu says so), and pins stay above other windows only if a window rule floats windows whose title starts with `goshot pin `, for example on Hyprland `windowrulev2 = float, title:^goshot pin ` (add `pin` to show them on every workspace) and on Sway `for_window [title="^goshot pin "] floating enable, sticky enable`.
+- **Other Wayland compositors:** the compositor decides where pins appear (and, without layer-shell, the popup too). Wayland has no keep-above or opacity request, so pin opacity is disabled (the menu says so), and pins stay above other windows only if a window rule floats windows whose title starts with `goshot pin `, for example on Hyprland `windowrulev2 = float, title:^goshot pin ` (add `pin` to show them on every workspace) and on Sway `for_window [title="^goshot pin "] floating enable, sticky enable`.
 - **X11 / Windows:** goshot positions the popup and pins itself and snaps to windows. Pins stay on top with `_NET_WM_STATE_ABOVE` (X11) or `HWND_TOPMOST` (Windows); opacity uses `_NET_WM_WINDOW_OPACITY` (X11, needs a compositing window manager) or a layered window (Windows).
 
 | Desktop | Pin keep-above | Pin opacity |
@@ -188,7 +190,7 @@ goshot uses `tesseract` and the languages in `[ocr] languages`. Small captures a
 | Ctrl+scroll / `1`–`9` | Opacity 10–90% |
 | Right-click | Menu: Copy, Save, Copy Text, Opacity, Reset Zoom, Close |
 | Ctrl+C / Ctrl+S | Copy / save |
-| Esc / double-click | Close (double-click closes on X11 only: on Wayland and Windows a press over the pin starts a window move) |
+| Esc / double-click | Close (dragging the pin moves it) |
 
 ## Beautify
 

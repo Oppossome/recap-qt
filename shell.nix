@@ -2,15 +2,19 @@
 { pkgs ? import <nixpkgs> { } }:
 
 let
-  # Libraries Gio links against or dlopens at runtime.
+  # GTK4 stack the gotk4 bindings link against, plus gtk4-layer-shell for
+  # Wayland overlay and popup placement.
   guiLibs = with pkgs; [
+    gtk4
+    gtk4-layer-shell
+    glib
+    cairo
+    pango
+    graphene
+    gdk-pixbuf
+    gobject-introspection
     wayland
-    libxkbcommon
-    libGL
-    vulkan-loader
     libx11
-    libxcursor
-    libxfixes
     libxcb
   ];
 in
@@ -23,7 +27,6 @@ pkgs.mkShell {
   ];
 
   buildInputs = guiLibs ++ (with pkgs; [
-    vulkan-headers
     libffi
 
     # Runtime tools goshot shells out to.

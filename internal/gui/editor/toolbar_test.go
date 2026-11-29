@@ -1,167 +1,161 @@
 package editor
 
 import (
-	"image"
 	"testing"
-	"time"
 
-	"gioui.org/io/event"
-	"gioui.org/io/input"
-	"gioui.org/io/key"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/unit"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+
+	"github.com/Oppossome/goshot/internal/gui/ui"
 )
 
-func TestPlacePopover(t *testing.T) {
-	win := image.Pt(1920, 1080)
-	size := image.Pt(240, 300)
-	toolbar := image.Rect(400, 700, 1400, 750)
-	anchor := image.Rect(820, 708, 864, 742)
-	cases := []struct {
-		name    string
-		toolbar image.Rectangle
-		anchor  image.Rectangle
-		want    image.Point
-	}{
-		{"above the toolbar, aligned to the anchor", toolbar, anchor, image.Pt(820, 392)},
-		{"below when no room above", image.Rect(400, 100, 1400, 150), image.Rect(820, 108, 864, 142), image.Pt(820, 158)},
-		{"kept inside the right edge", toolbar, image.Rect(1850, 708, 1890, 742), image.Pt(1672, 392)},
-	}
-	for _, c := range cases {
-		if got := placePopover(c.anchor, c.toolbar, size, win, 8); got != c.want {
-			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
-		}
-	}
-}
-
 func TestSelectTargetTogglesPicker(t *testing.T) {
-	var tb Toolbar
-	tb.selectTarget(targetForeground) // already the target: opens the picker
-	if tb.open != popoverPicker || tb.picker.target != targetForeground {
-		t.Fatalf("open=%v target=%v", tb.open, tb.picker.target)
+	var s toolbarState
+	s.selectTarget(targetForeground) // already the target: opens the picker
+	if s.open != popoverPicker || s.pickerTarget != targetForeground {
+		t.Fatalf("open=%v target=%v", s.open, s.pickerTarget)
 	}
-	tb.selectTarget(targetBackground) // switching target retargets the open picker
-	if tb.target != targetBackground || tb.picker.target != targetBackground || tb.open != popoverPicker {
-		t.Fatalf("target=%v picker=%v open=%v", tb.target, tb.picker.target, tb.open)
+	s.selectTarget(targetBackground) // switching target retargets the open picker
+	if s.target != targetBackground || s.pickerTarget != targetBackground || s.open != popoverPicker {
+		t.Fatalf("target=%v picker=%v open=%v", s.target, s.pickerTarget, s.open)
 	}
-	tb.selectTarget(targetBackground) // same target again: closes
-	if tb.PopoverOpen() {
+	s.selectTarget(targetBackground) // same target again: closes
+	if s.open != popoverNone {
 		t.Fatal("picker should close")
 	}
 }
 
 func TestBackgroundTargetFallsBackWhenFillDoesNotApply(t *testing.T) {
-	var tb Toolbar
-	tb.target = targetBackground
-	tb.open, tb.picker.target = popoverPicker, targetBackground
+	s := toolbarState{target: targetBackground, open: popoverPicker, pickerTarget: targetBackground}
 	c := newTestController() // arrow tool: no fill
-	tb.Update(layout.Context{}, c)
-	if tb.target != targetForeground || tb.PopoverOpen() {
-		t.Fatalf("target=%v open=%v", tb.target, tb.open)
+	s.reconcile(c)
+	if s.target != targetForeground || s.open != popoverNone {
+		t.Fatalf("target=%v open=%v", s.target, s.open)
 	}
 }
 
-func TestSwatchesSetTheTargetedColour(t *testing.T) {
-	var tb Toolbar
+func TestColorPickerClosesWhenColourStopsApplying(t *testing.T) {
+	var s toolbarState
 	c := newTestController()
 	c.SetTool(ToolRect)
-	tb.setTarget(c, Palette[3])
-	tb.target = targetBackground
-	tb.setTarget(c, Palette[4])
-	if c.Foreground() != Palette[3] || c.Background() != Palette[4] {
-		t.Fatalf("fg=%v bg=%v", c.Foreground(), c.Background())
+	s.selectTarget(targetForeground)
+	if s.open != popoverPicker {
+		t.Fatal("picker should open")
+	}
+	c.SetTool(ToolBlur)
+	s.reconcile(c)
+	if s.open != popoverNone {
+		t.Fatal("picker should close for the blur tool")
 	}
 }
 
-// keyFrames runs HandleKeys through a real input router.
-func keyFrames(r *input.Router, tag event.Tag, c *Controller, tb *Toolbar, n int) Action {
-	var act Action
-	for range n {
-		var ops op.Ops
-		gtx := layout.Context{
-			Ops: &ops, Now: time.Now(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
-			Constraints: layout.Exact(image.Pt(100, 100)), Source: r.Source(),
-		}
-		area := clip.Rect(image.Rect(0, 0, 100, 100)).Push(gtx.Ops)
-		event.Op(gtx.Ops, tag)
-		area.Pop()
-		act = HandleKeys(gtx, tag, c, tb)
-		if !gtx.Focused(tag) {
-			gtx.Execute(key.FocusCmd{Tag: tag})
-		}
-		r.Frame(&ops)
+func TestSizeListClosesWithoutText(t *testing.T) {
+	s := toolbarState{open: popoverSizes}
+	c := newTestController()
+	c.SetTool(ToolText)
+	s.reconcile(c)
+	if s.open != popoverSizes {
+		t.Fatal("size list should stay open for the text tool")
 	}
-	return act
+	c.SetTool(ToolRect)
+	s.reconcile(c)
+	if s.open != popoverNone {
+		t.Fatal("size list should close when text options hide")
+	}
 }
+
+func TestToolbarHidesInapplicableControls(t *testing.T) {
+	c := newTestController()
+	c.SetTool(ToolPen)
+	pen := sectionsFor(c)
+	c.SetTool(ToolBlur)
+	blur := sectionsFor(c)
+	if blur.colors {
+		t.Error("blur tool shows colour controls")
+	}
+	if blur.count() >= pen.count() {
+		t.Errorf("blur shows %d sections, want fewer than pen's %d", blur.count(), pen.count())
+	}
+}
+
+func key(keyval uint, mods gdk.ModifierType) ui.Key { return ui.NewKey(keyval, mods) }
 
 func TestEscapeClosesPopoverBeforeCancelling(t *testing.T) {
-	var (
-		r   input.Router
-		tb  Toolbar
-		tag = new(int)
-	)
+	var tb Toolbar
 	c := newTestController()
-	keyFrames(&r, tag, c, &tb, 3)
 	tb.open = popoverSizes
-
-	r.Queue(key.Event{Name: key.NameEscape, State: key.Press})
-	if act := keyFrames(&r, tag, c, &tb, 1); act != ActionNone || tb.PopoverOpen() {
-		t.Fatalf("first Esc: action %v, popover open %v", act, tb.PopoverOpen())
+	if act, ok := HandleKey(key(gdk.KEY_Escape, 0), c, &tb); act != ActionNone || !ok || tb.PopoverOpen() {
+		t.Fatalf("first Esc: action %v handled %v, popover open %v", act, ok, tb.PopoverOpen())
 	}
-	r.Queue(key.Event{Name: key.NameEscape, State: key.Press})
-	if act := keyFrames(&r, tag, c, &tb, 1); act != ActionCancel {
+	if act, _ := HandleKey(key(gdk.KEY_Escape, 0), c, &tb); act != ActionCancel {
 		t.Fatalf("second Esc: action %v, want cancel", act)
 	}
 }
 
 func TestFontSizeShortcuts(t *testing.T) {
-	var (
-		r   input.Router
-		tb  Toolbar
-		tag = new(int)
-	)
 	c := newTestController()
 	c.SetTool(ToolText)
-	keyFrames(&r, tag, c, &tb, 3)
-	r.Queue(key.Event{Name: ".", Modifiers: key.ModShortcut | key.ModShift, State: key.Press})
-	keyFrames(&r, tag, c, &tb, 1)
+	// Shift+. arrives as ">" on most layouts, Shift+, as "<".
+	HandleKey(key(gdk.KEY_greater, gdk.ControlMask|gdk.ShiftMask), c, nil)
 	if c.FontSize() != 32 {
 		t.Fatalf("font size = %v, want 32", c.FontSize())
 	}
-	r.Queue(key.Event{Name: ",", Modifiers: key.ModShortcut | key.ModShift, State: key.Press})
-	keyFrames(&r, tag, c, &tb, 1)
+	HandleKey(key(gdk.KEY_less, gdk.ControlMask|gdk.ShiftMask), c, nil)
 	if c.FontSize() != 24 {
 		t.Fatalf("font size = %v, want 24", c.FontSize())
 	}
+	if _, ok := HandleKey(key(gdk.KEY_period, gdk.ControlMask), c, nil); ok || c.FontSize() != 24 {
+		t.Fatalf("Ctrl+. without Shift changed the size to %v", c.FontSize())
+	}
 }
 
-func TestColorPickerClosesWhenColourStopsApplying(t *testing.T) {
-	var tb Toolbar
+func TestToolShortcuts(t *testing.T) {
+	c := newTestController()
+	for _, info := range tools {
+		if _, ok := HandleKey(key(info.keyval, 0), c, nil); !ok || c.Tool() != info.tool {
+			t.Errorf("%s: tool %v (handled %v), want %v", gdk.KeyvalName(info.keyval), c.Tool(), ok, info.tool)
+		}
+	}
+	c.SetTool(ToolRect)
+	if _, ok := HandleKey(key(gdk.KEY_P, gdk.ShiftMask), c, nil); ok || c.Tool() != ToolRect {
+		t.Errorf("Shift+P changed the tool to %v", c.Tool())
+	}
+}
+
+func TestActionShortcuts(t *testing.T) {
+	c := newTestController()
+	for _, tc := range []struct {
+		keyval uint
+		mods   gdk.ModifierType
+		want   Action
+	}{
+		{gdk.KEY_Return, 0, ActionCommit},
+		{gdk.KEY_KP_Enter, 0, ActionCommit},
+		{gdk.KEY_p, gdk.ControlMask, ActionPin},
+	} {
+		if act, _ := HandleKey(key(tc.keyval, tc.mods), c, nil); act != tc.want {
+			t.Errorf("%s: action %v, want %v", gdk.KeyvalName(tc.keyval), act, tc.want)
+		}
+	}
+}
+
+func TestSwatchesSetTheTargetedColour(t *testing.T) {
+	var s toolbarState
 	c := newTestController()
 	c.SetTool(ToolRect)
-	tb.selectTarget(targetForeground)
-	if !tb.PopoverOpen() {
-		t.Fatal("picker should open")
-	}
-	c.SetTool(ToolBlur)
-	tb.Update(layout.Context{}, c)
-	if tb.PopoverOpen() {
-		t.Fatal("picker should close for the blur tool")
+	s.setTargetColor(c, Palette[3])
+	s.target = targetBackground
+	s.setTargetColor(c, Palette[4])
+	if c.Foreground() != Palette[3] || c.Background() != Palette[4] {
+		t.Fatalf("fg=%v bg=%v", c.Foreground(), c.Background())
 	}
 }
 
-func TestToolbarHidesInapplicableControls(t *testing.T) {
-	var tb Toolbar
-	c := newTestController()
-	c.SetTool(ToolPen)
-	full := len(tb.toolGroup(c)) + len(tb.actionGroup(c))
-	c.SetTool(ToolBlur)
-	if got := len(tb.toolGroup(c)); got != len(tools) {
-		t.Errorf("blur tool group has %d items, want only the %d tools", got, len(tools))
+func (s sections) count() int {
+	n := 0
+	for _, b := range []bool{s.colors, s.widths, s.text} {
+		if b {
+			n++
+		}
 	}
-	if got := len(tb.toolGroup(c)) + len(tb.actionGroup(c)); got >= full {
-		t.Errorf("blur toolbar has %d items, want fewer than pen's %d", got, full)
-	}
+	return n
 }

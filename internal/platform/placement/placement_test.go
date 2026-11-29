@@ -21,7 +21,7 @@ func TestBottomLeft(t *testing.T) {
 		{"work area smaller than popup", image.Rect(0, 0, 200, 100), 0, image.Pt(0, 0)},
 	}
 	for _, c := range cases {
-		if got := bottomLeft(c.work, size, popupMargin, popupGap, c.slot); got != c.want {
+		if got := bottomLeft(c.work, size, PopupMargin, PopupGap, c.slot); got != c.want {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
 	}
@@ -109,5 +109,26 @@ func TestRecordingPartTitle(t *testing.T) {
 		if _, _, ok := ParseRecordingPartTitle(bad); ok {
 			t.Errorf("ParseRecordingPartTitle(%q) matched", bad)
 		}
+	}
+}
+
+func TestHandleConstructors(t *testing.T) {
+	if h := X11Handle(42); h.Kind != HandleX11 || h.XID != 42 {
+		t.Errorf("X11Handle = %+v", h)
+	}
+	if h := Win32Handle(7); h.Kind != HandleWin32 || h.HWND != 7 {
+		t.Errorf("Win32Handle = %+v", h)
+	}
+	if h := WaylandHandle(); h.Kind != HandleWayland {
+		t.Errorf("WaylandHandle = %+v", h)
+	}
+	if got := (Handle{}).Kind.String(); got != "unknown" {
+		t.Errorf("zero handle kind = %q, want unknown", got)
+	}
+}
+
+func TestPlaceRejectsUnknownHandle(t *testing.T) {
+	if err := Place(Handle{}, Center()); err == nil {
+		t.Error("Place(unknown handle) succeeded, want an error")
 	}
 }

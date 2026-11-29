@@ -7,7 +7,6 @@ import (
 	"math"
 	"os"
 
-	"gioui.org/app"
 	"github.com/jezek/xgb"
 	"github.com/jezek/xgb/randr"
 	"github.com/jezek/xgb/xproto"
@@ -20,20 +19,20 @@ var ErrCompositorPlaced = errors.New("window placement is controlled by the comp
 // PlacePopup moves a popup window to the bottom-left of the monitor under
 // the pointer and keeps it above other windows. scale converts the layout
 // constants to device pixels.
-func PlacePopup(ev app.ViewEvent, slot int, scale float32) error {
-	return Place(ev, PopupPosition(slot, scale))
+func PlacePopup(h Handle, slot int, scale float32) error {
+	return Place(h, PopupPosition(slot, scale))
 }
 
 // Place moves a window to position on the monitor under the pointer and keeps
 // it above other windows.
-func Place(ev app.ViewEvent, position Position) error {
-	switch e := ev.(type) {
-	case app.X11ViewEvent:
-		return placeX11(xproto.Window(e.Window), position)
-	case app.WaylandViewEvent:
+func Place(h Handle, position Position) error {
+	switch h.Kind {
+	case HandleX11:
+		return placeX11(xproto.Window(h.XID), position)
+	case HandleWayland:
 		return ErrCompositorPlaced
 	default:
-		return fmt.Errorf("unsupported view event %T", ev)
+		return fmt.Errorf("unsupported window handle %v", h.Kind)
 	}
 }
 
@@ -134,24 +133,24 @@ func internAtom(conn *xgb.Conn, name string) (xproto.Atom, error) {
 // PlacePin moves a pin window to position (global screen pixels) and keeps
 // it above other windows. On Wayland the KWin script does this from the
 // title, so it returns ErrCompositorPlaced.
-func PlacePin(ev app.ViewEvent, position Position) error {
-	return Place(ev, position)
+func PlacePin(h Handle, position Position) error {
+	return Place(h, position)
 }
 
 // SetOpacity makes a window translucent (alpha 0–1). On KDE Wayland the
 // KWin script applies the opacity in the pin's title, so it returns
 // ErrCompositorPlaced; other Wayland compositors return ErrUnsupported.
-func SetOpacity(ev app.ViewEvent, alpha float64) error {
-	switch e := ev.(type) {
-	case app.X11ViewEvent:
-		return setOpacityX11(xproto.Window(e.Window), alpha)
-	case app.WaylandViewEvent:
+func SetOpacity(h Handle, alpha float64) error {
+	switch h.Kind {
+	case HandleX11:
+		return setOpacityX11(xproto.Window(h.XID), alpha)
+	case HandleWayland:
 		if detectPlacement(os.Getenv) == placementKWinScript {
 			return ErrCompositorPlaced
 		}
 		return fmt.Errorf("window opacity: %w", ErrUnsupported)
 	default:
-		return fmt.Errorf("unsupported view event %T", ev)
+		return fmt.Errorf("unsupported window handle %v", h.Kind)
 	}
 }
 
@@ -174,33 +173,6 @@ func setOpacityX11(win xproto.Window, alpha float64) error {
 	return nil
 }
 
-// MoveBy moves a window by d pixels. Gio moves undecorated windows itself
-// on Wayland and Windows (system.ActionInputOp) but not on X11, so this is
-// for X11; on Wayland it returns ErrCompositorPlaced.
-func MoveBy(ev app.ViewEvent, d image.Point) error {
-	e, ok := ev.(app.X11ViewEvent)
-	if !ok {
-		return ErrCompositorPlaced
-	}
-	win := xproto.Window(e.Window)
-	conn, err := xgb.NewConn()
-	if err != nil {
-		return fmt.Errorf("connect to X server: %w", err)
-	}
-	defer conn.Close()
-	root := xproto.Setup(conn).DefaultScreen(conn).Root
-	pos, err := xproto.TranslateCoordinates(conn, win, root, 0, 0).Reply()
-	if err != nil {
-		return fmt.Errorf("window position: %w", err)
-	}
-	x, y := int32(pos.DstX)+int32(d.X), int32(pos.DstY)+int32(d.Y)
-	if err := xproto.ConfigureWindowChecked(conn, win, xproto.ConfigWindowX|xproto.ConfigWindowY,
-		[]uint32{uint32(x), uint32(y)}).Check(); err != nil {
-		return fmt.Errorf("move window: %w", err)
-	}
-	return nil
-}
-
 // CanPlaceAt reports whether windows can be put at exact positions in this
 // session: on X11 directly, on KDE Wayland through the KWin script (titles
 // such as RecordingPartTitle). Other Wayland compositors place windows
@@ -211,11 +183,11 @@ func CanPlaceAt() bool {
 
 // CanSetOpacity reports whether SetOpacity can work for this window: on
 // X11 and on KDE Wayland (through the KWin script).
-func CanSetOpacity(ev app.ViewEvent) bool {
-	switch ev.(type) {
-	case app.X11ViewEvent:
+func CanSetOpacity(h Handle) bool {
+	switch h.Kind {
+	case HandleX11:
 		return true
-	case app.WaylandViewEvent:
+	case HandleWayland:
 		return detectPlacement(os.Getenv) == placementKWinScript
 	default:
 		return false

@@ -1,16 +1,9 @@
 package ui
 
 import (
-	"image"
 	"image/color"
 
-	"gioui.org/io/event"
-	"gioui.org/io/pointer"
-	"gioui.org/layout"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
-	"gioui.org/widget"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
 // Toolbar colours shared by the capture toolbar, the capture mode bar and
@@ -21,10 +14,9 @@ var (
 	ButtonHover   = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x14}
 	ButtonActive  = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x2c}
 	SeparatorFg   = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x20}
-	DisabledFg    = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x40}
 )
 
-// Toolbar metrics in dp.
+// Toolbar metrics in logical pixels.
 const (
 	ToolbarPadDp    = 6
 	ToolbarRadiusDp = 10
@@ -36,85 +28,57 @@ const (
 	buttonGapDp     = 2
 )
 
-// ToolbarPanel draws a toolbar's rounded background and outline in r.
-func ToolbarPanel(gtx layout.Context, r image.Rectangle) {
-	radius := gtx.Dp(ToolbarRadiusDp)
-	FillRRect(gtx.Ops, r, radius, ToolbarBg)
-	StrokeRRect(gtx, r, radius, ToolbarBorder)
+// NewToolbar returns a horizontal box styled as a toolbar panel.
+func NewToolbar() *gtk.Box {
+	box := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	box.AddCSSClass("goshot-toolbar")
+	return box
 }
 
-// StrokeRRect draws a 1dp outline along the rounded rectangle r.
-func StrokeRRect(gtx layout.Context, r image.Rectangle, radius int, c color.NRGBA) {
-	stroke := clip.Stroke{Path: clip.UniformRRect(r, radius).Path(gtx.Ops), Width: float32(max(1, gtx.Dp(1)))}
-	paint.FillShape(gtx.Ops, c, stroke.Op())
+// NewSeparator returns a vertical divider between toolbar groups.
+func NewSeparator() *gtk.Separator {
+	sep := gtk.NewSeparator(gtk.OrientationVertical)
+	sep.SetVAlign(gtk.AlignCenter)
+	return sep
 }
 
-// Separator draws a vertical divider between toolbar groups.
-func Separator(gtx layout.Context) layout.Dimensions {
-	w, h := max(1, gtx.Dp(1)), gtx.Dp(separatorDp)
-	return layout.Inset{Left: unit.Dp(separatorGapDp), Right: unit.Dp(separatorGapDp)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		FillRect(gtx.Ops, image.Rect(0, 0, w, h), SeparatorFg)
-		return layout.Dimensions{Size: image.Pt(w, h)}
-	})
-}
-
-// IconButtonStyle selects how IconButton draws.
-type IconButtonStyle struct {
-	// Active fills the button with Fill (Accent when unset).
-	Active  bool
-	Enabled bool
-	Fill    color.NRGBA
-	// Fg is the icon colour; Text when unset.
-	Fg color.NRGBA
-}
-
-// IconButton draws a square toolbar button with a centred icon.
-func IconButton(gtx layout.Context, btn *widget.Clickable, icon *widget.Icon, s IconButtonStyle) layout.Dimensions {
-	size := gtx.Dp(ButtonDp)
-	fg := s.Fg
-	if fg == (color.NRGBA{}) {
-		fg = Text
+// NewIconButton returns a square toolbar button showing icon (IconVG data)
+// with a tooltip. onClick runs on the main thread.
+func NewIconButton(icon []byte, tooltip string, onClick func()) *gtk.Button {
+	btn := gtk.NewButton()
+	btn.SetChild(NewIcon(icon, IconDp, Text))
+	StyleIconButton(&btn.Widget, tooltip)
+	if onClick != nil {
+		btn.ConnectClicked(onClick)
 	}
-	fill := s.Fill
-	if fill == (color.NRGBA{}) {
-		fill = Accent
-	}
-	if !s.Enabled {
-		gtx = gtx.Disabled()
-		fg = DisabledFg
-	}
-	return layout.Inset{Right: unit.Dp(buttonGapDp)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints = layout.Exact(image.Pt(size, size))
-		return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			r := image.Rectangle{Max: image.Pt(size, size)}
-			switch {
-			case s.Active:
-				FillRRect(gtx.Ops, r, gtx.Dp(ButtonRadiusDp), fill)
-			case s.Enabled && btn.Hovered():
-				FillRRect(gtx.Ops, r, gtx.Dp(ButtonRadiusDp), ButtonHover)
-			}
-			if s.Enabled {
-				pointer.CursorPointer.Add(gtx.Ops)
-			}
-			iconSize := gtx.Dp(IconDp)
-			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints = layout.Exact(image.Pt(iconSize, iconSize))
-				return icon.Layout(gtx, fg)
-			})
-		})
-	})
+	return btn
 }
 
-// SwallowPointer makes area take pointer input for tag, so it does not
-// reach handlers underneath, and discards the events.
-func SwallowPointer(gtx layout.Context, tag event.Tag, area clip.RRect) {
-	st := area.Push(gtx.Ops)
-	pointer.CursorDefault.Add(gtx.Ops)
-	event.Op(gtx.Ops, tag)
-	st.Pop()
-	for {
-		if _, ok := gtx.Event(pointer.Filter{Target: tag, Kinds: pointer.Press | pointer.Drag | pointer.Release}); !ok {
-			return
-		}
+// NewIconToggle returns a square toolbar toggle button; it shows the accent
+// fill while active.
+func NewIconToggle(icon []byte, tooltip string) *gtk.ToggleButton {
+	btn := gtk.NewToggleButton()
+	btn.SetChild(NewIcon(icon, IconDp, Text))
+	StyleIconButton(&btn.Widget, tooltip)
+	return btn
+}
+
+// StyleIconButton gives w the square toolbar button look, a tooltip and a
+// pointer cursor.
+func StyleIconButton(w *gtk.Widget, tooltip string) {
+	w.AddCSSClass("icon")
+	w.SetTooltipText(tooltip)
+	w.SetFocusOnClick(false)
+	w.SetVAlign(gtk.AlignCenter)
+	w.SetCursor(Cursor("pointer"))
+}
+
+// SetActive shows or hides the accent fill on a toolbar button without
+// making it a toggle.
+func SetActive(w *gtk.Widget, active bool) {
+	if active {
+		w.AddCSSClass("active")
+	} else {
+		w.RemoveCSSClass("active")
 	}
 }

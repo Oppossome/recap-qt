@@ -5,41 +5,33 @@ import (
 	"testing"
 	"time"
 
-	"gioui.org/f32"
-	"gioui.org/io/input"
-	"gioui.org/io/key"
-	"gioui.org/io/pointer"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/unit"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 
 	"github.com/Oppossome/goshot/internal/annotate"
 	"github.com/Oppossome/goshot/internal/gui/editor"
+	"github.com/Oppossome/goshot/internal/gui/ui"
 )
 
-// frames lays the overlay out n times through a real input router, the way
-// a window would, so focus and key routing behave as in the application.
-func frames(o *overlayUI, r *input.Router, n int) outcome {
-	var res outcome
-	for range n {
-		var ops op.Ops
-		gtx := layout.Context{
-			Ops:         &ops,
-			Now:         time.Now(),
-			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
-			Constraints: layout.Exact(image.Pt(1200, 900)),
-			Source:      r.Source(),
-		}
-		res = o.layout(gtx)
-		r.Frame(&ops)
+func key(keyval uint, mods gdk.ModifierType) ui.Key { return ui.NewKey(keyval, mods) }
+
+// dragTo presses at from, drags to to and releases there, as the GTK
+// gestures do, and returns the release's outcome.
+func dragTo(o *overlayUI, from, to image.Point) outcome {
+	if res := o.press(float64(from.X), float64(from.Y), time.Now()); res != outcomePending {
+		return res
 	}
-	return res
+	o.drag(float64(to.X), float64(to.Y), false)
+	return o.release(float64(to.X), float64(to.Y), false)
+}
+
+func newTestOverlay(in Input) *overlayUI {
+	in.Image = image.NewRGBA(image.Rect(0, 0, 1200, 900))
+	return newOverlayUI(in)
 }
 
 func annotatingOverlay(t *testing.T) (*overlayUI, *editor.Controller) {
 	t.Helper()
-	// Large enough that the toolbar sits below the selection, not over it.
-	o := newOverlayUI(Input{Image: image.NewRGBA(image.Rect(0, 0, 1200, 900))})
+	o := newTestOverlay(Input{})
 	o.startAnnotating(image.Rect(50, 50, 350, 250))
 	c := o.annotation.ctrl
 	c.SetTool(editor.ToolRect)
@@ -56,11 +48,7 @@ func annotatingOverlay(t *testing.T) (*overlayUI, *editor.Controller) {
 
 func TestDeleteKeyRemovesSelectedShape(t *testing.T) {
 	o, c := annotatingOverlay(t)
-	var r input.Router
-	frames(o, &r, 3) // establish keyboard focus
-
-	r.Queue(key.Event{Name: key.NameDeleteForward, State: key.Press})
-	frames(o, &r, 1)
+	o.key(key(gdk.KEY_Delete, 0))
 	if n := len(c.History().Current().Shapes); n != 0 {
 		t.Fatalf("Delete did not remove the selected shape: %d shapes left", n)
 	}
@@ -68,26 +56,17 @@ func TestDeleteKeyRemovesSelectedShape(t *testing.T) {
 
 func TestEscapeDeselectsThenCancels(t *testing.T) {
 	o, c := annotatingOverlay(t)
-	var r input.Router
-	frames(o, &r, 3)
-
-	r.Queue(key.Event{Name: key.NameEscape, State: key.Press})
-	if res := frames(o, &r, 1); res != outcomePending || c.Selected() != -1 {
+	if res := o.key(key(gdk.KEY_Escape, 0)); res != outcomePending || c.Selected() != -1 {
 		t.Fatalf("first Esc: outcome %v, selected %d", res, c.Selected())
 	}
-	r.Queue(key.Event{Name: key.NameEscape, State: key.Press})
-	if res := frames(o, &r, 1); res != outcomeCancelled {
+	if res := o.key(key(gdk.KEY_Escape, 0)); res != outcomeCancelled {
 		t.Fatalf("second Esc: outcome %v, want cancelled", res)
 	}
 }
 
 func TestEnterCommits(t *testing.T) {
 	o, _ := annotatingOverlay(t)
-	var r input.Router
-	frames(o, &r, 3)
-
-	r.Queue(key.Event{Name: key.NameReturn, State: key.Press})
-	if res := frames(o, &r, 1); res != outcomeFinished || o.result.Action != Commit {
+	if res := o.key(key(gdk.KEY_Return, 0)); res != outcomeFinished || o.result.Action != Commit {
 		t.Fatalf("outcome %v action %v err %v", res, o.result.Action, o.resultErr)
 	}
 	if o.result.Image.Rect.Size() != image.Pt(300, 200) {
@@ -97,17 +76,12 @@ func TestEnterCommits(t *testing.T) {
 
 func TestHandToolDragsSelection(t *testing.T) {
 	o, c := annotatingOverlay(t) // rect at (100,100)-(200,200), selection (50,50)-(350,250)
-	var r input.Router
-	frames(o, &r, 3)
 
 	// Drag empty space inside the selection: the selection moves, the shape
-	// stays. The router turns Moves with a button held into Drag events.
-	r.Queue(
-		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(300, 220)},
-		pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(330, 240)},
-		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: f32.Pt(340, 250)},
-	)
-	frames(o, &r, 1)
+	// stays.
+	o.press(300, 220, time.Now())
+	o.drag(330, 240, false)
+	o.release(340, 250, false)
 	if o.annotation.sel != image.Rect(90, 80, 390, 280) {
 		t.Fatalf("selection = %v", o.annotation.sel)
 	}
@@ -115,14 +89,12 @@ func TestHandToolDragsSelection(t *testing.T) {
 		t.Fatalf("shape moved with the selection: %v", got)
 	}
 
-	// Dragging a shape still moves the shape, not the selection.
+	// Dragging a shape still moves the shape, not the selection. The press
+	// is well after the first, so it is not a double-click.
 	sel := o.annotation.sel
-	r.Queue(
-		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(150, 150)},
-		pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(170, 150)},
-		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: f32.Pt(170, 150)},
-	)
-	frames(o, &r, 1)
+	o.press(150, 150, time.Now().Add(time.Second))
+	o.drag(170, 150, false)
+	o.release(170, 150, false)
 	if o.annotation.sel != sel {
 		t.Fatalf("selection moved while dragging a shape: %v", o.annotation.sel)
 	}
@@ -131,16 +103,19 @@ func TestHandToolDragsSelection(t *testing.T) {
 	}
 }
 
+func TestSelectionHandleResizes(t *testing.T) {
+	o, _ := annotatingOverlay(t)
+	o.press(350, 250, time.Now()) // bottom-right handle
+	o.drag(400, 300, false)
+	o.release(400, 300, false)
+	if o.annotation.sel != image.Rect(50, 50, 400, 300) {
+		t.Fatalf("selection = %v", o.annotation.sel)
+	}
+}
+
 func TestRecordModeFinishesOnSelection(t *testing.T) {
-	o := newOverlayUI(Input{Image: image.NewRGBA(image.Rect(0, 0, 1200, 900)), Mode: ModeRecord, Audio: AudioChoice{Mic: true}})
-	var r input.Router
-	frames(o, &r, 2)
-	r.Queue(
-		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(100, 100)},
-		pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(400, 300)},
-		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: f32.Pt(400, 300)},
-	)
-	if res := frames(o, &r, 1); res != outcomeFinished {
+	o := newTestOverlay(Input{Mode: ModeRecord, Audio: AudioChoice{Mic: true}})
+	if res := dragTo(o, image.Pt(100, 100), image.Pt(400, 300)); res != outcomeFinished {
 		t.Fatalf("outcome %v, want finished", res)
 	}
 	if o.result.Mode != ModeRecord || o.result.Audio != (AudioChoice{Mic: true}) {
@@ -151,13 +126,20 @@ func TestRecordModeFinishesOnSelection(t *testing.T) {
 	}
 }
 
+func TestRightClickCancelsSelection(t *testing.T) {
+	o := newTestOverlay(Input{})
+	if res := o.secondaryPress(); res != outcomeCancelled {
+		t.Fatalf("right-click: outcome %v, want cancelled", res)
+	}
+	a, _ := annotatingOverlay(t)
+	if res := a.secondaryPress(); res != outcomePending {
+		t.Fatalf("right-click while annotating: outcome %v, want pending", res)
+	}
+}
+
 func TestCtrlPPinsWithoutPenTool(t *testing.T) {
 	o, c := annotatingOverlay(t)
-	var r input.Router
-	frames(o, &r, 3)
-
-	r.Queue(key.Event{Name: "P", State: key.Press, Modifiers: key.ModShortcut})
-	if res := frames(o, &r, 1); res != outcomeFinished {
+	if res := o.key(key(gdk.KEY_p, gdk.ControlMask)); res != outcomeFinished {
 		t.Fatalf("Ctrl+P: outcome %v, want finished", res)
 	}
 	if o.result.Action != PinOnly || o.result.Image == nil {
@@ -168,85 +150,58 @@ func TestCtrlPPinsWithoutPenTool(t *testing.T) {
 	}
 }
 
-func dragSelect(r *input.Router, from, to f32.Point) {
-	r.Queue(
-		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: from},
-		pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: to},
-		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: to},
-	)
-}
-
 func TestModeKeysPickTheMode(t *testing.T) {
-	o := newOverlayUI(Input{Image: image.NewRGBA(image.Rect(0, 0, 1200, 900)), SystemAudioAvailable: true})
-	var r input.Router
-	frames(o, &r, 3)
+	o := newTestOverlay(Input{SystemAudioAvailable: true})
 
 	// Audio toggles do nothing outside Record mode.
-	r.Queue(key.Event{Name: "M", State: key.Press})
-	frames(o, &r, 1)
+	o.key(key(gdk.KEY_m, 0))
 	if o.bar.audio.Mic {
 		t.Fatal("M toggled the mic outside Record mode")
 	}
-	r.Queue(key.Event{Name: "3", State: key.Press}, key.Event{Name: "M", State: key.Press}, key.Event{Name: "A", State: key.Press})
-	frames(o, &r, 1)
+	for _, k := range []uint{gdk.KEY_3, gdk.KEY_m, gdk.KEY_a} {
+		o.key(key(k, 0))
+	}
 	if o.bar.mode != ModeRecord || o.bar.audio != (AudioChoice{System: true, Mic: true}) {
 		t.Fatalf("mode %v audio %+v", o.bar.mode, o.bar.audio)
 	}
-	r.Queue(key.Event{Name: "2", State: key.Press})
-	frames(o, &r, 1)
-	dragSelect(&r, f32.Pt(100, 300), f32.Pt(400, 500))
-	if res := frames(o, &r, 1); res != outcomeFinished || o.result.Mode != ModeText {
+	o.key(key(gdk.KEY_KP_2, 0))
+	if res := dragTo(o, image.Pt(100, 300), image.Pt(400, 500)); res != outcomeFinished || o.result.Mode != ModeText {
 		t.Fatalf("outcome %v mode %v", res, o.result.Mode)
 	}
 }
 
 func TestSystemAudioNeedsSupport(t *testing.T) {
-	o := newOverlayUI(Input{Image: image.NewRGBA(image.Rect(0, 0, 1200, 900)), Mode: ModeRecord, Audio: AudioChoice{System: true}})
+	o := newTestOverlay(Input{Mode: ModeRecord, Audio: AudioChoice{System: true}})
 	if o.bar.audio.System {
 		t.Fatal("system audio enabled although unavailable")
 	}
-	o.bar.handleKey("A")
+	o.bar.handleKey(key(gdk.KEY_a, 0))
 	if o.bar.audio.System {
 		t.Fatal("A enabled unavailable system audio")
 	}
 }
 
 func TestScreenshotModeAnnotates(t *testing.T) {
-	o := newOverlayUI(Input{Image: image.NewRGBA(image.Rect(0, 0, 1200, 900))})
-	var r input.Router
-	frames(o, &r, 2)
-	dragSelect(&r, f32.Pt(100, 300), f32.Pt(400, 500))
-	if res := frames(o, &r, 1); res != outcomePending || !o.annotation.active {
+	o := newTestOverlay(Input{})
+	if res := dragTo(o, image.Pt(100, 300), image.Pt(400, 500)); res != outcomePending || !o.annotation.active {
 		t.Fatalf("outcome %v annotating %v", res, o.annotation.active)
 	}
 }
 
-func TestModeBarClickDoesNotSelect(t *testing.T) {
-	o := newOverlayUI(Input{Image: image.NewRGBA(image.Rect(0, 0, 1200, 900))})
-	var r input.Router
-	frames(o, &r, 2)
-	// The bar is centred at the top, 16dp down; the Record chip is its
-	// right-most button. Click just left of the bar's right edge.
-	var right int
-	for x := 1199; x > 600; x-- {
-		if image.Pt(x, 30).In(o.bar.rect) {
-			right = x
-			break
-		}
+func TestEscapeCancelsSelection(t *testing.T) {
+	o := newTestOverlay(Input{})
+	if res := o.key(key(gdk.KEY_Escape, 0)); res != outcomeCancelled {
+		t.Fatalf("Esc: outcome %v, want cancelled", res)
 	}
-	if right == 0 {
-		t.Fatal("mode bar not found")
+}
+
+func TestScaledWindowMapsToImagePixels(t *testing.T) {
+	o := newTestOverlay(Input{Mode: ModeText})
+	o.resize(600, 450) // half the image size
+	if res := dragTo(o, image.Pt(50, 50), image.Pt(200, 150)); res != outcomeFinished {
+		t.Fatalf("outcome %v", res)
 	}
-	click := f32.Pt(float32(right-20), 30)
-	r.Queue(
-		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: click},
-		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: click},
-	)
-	frames(o, &r, 2)
-	if o.bar.mode != ModeRecord {
-		t.Fatalf("mode %v, want record", o.bar.mode)
-	}
-	if _, done := o.model.Done(); done {
-		t.Fatal("clicking the bar made a selection")
+	if o.result.Rect != image.Rect(100, 100, 401, 301) {
+		t.Fatalf("rect %v, want image pixels (100,100)-(401,301)", o.result.Rect)
 	}
 }

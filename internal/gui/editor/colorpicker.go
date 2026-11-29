@@ -3,19 +3,11 @@ package editor
 import (
 	"image"
 	"image/color"
+	"log/slog"
 	"math"
 
-	"gioui.org/f32"
-	"gioui.org/io/event"
-	"gioui.org/io/key"
-	"gioui.org/io/pointer"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
-	"gioui.org/widget"
-	"gioui.org/widget/material"
+	"github.com/diamondburned/gotk4/pkg/cairo"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/Oppossome/goshot/internal/gui/ui"
 )
@@ -41,41 +33,14 @@ const (
 	areaAlpha
 )
 
-// ColorPicker is the popover with a saturation/value square, hue and
-// opacity sliders, a hex field and recently used colours.
-type ColorPicker struct {
-	target        colorTarget
-	noFillAllowed bool
-	hsv           HSV
-
-	svTag, hueTag, alphaTag int // distinct addresses used as event tags
-	dragging                pickerArea
-
-	svImg   paint.ImageOp
-	svHue   float64
-	svValid bool
-	hueImg  paint.ImageOp
-	hueOK   bool
-
-	hex       widget.Editor
-	hexActive bool // the hex field has keyboard focus
-	hexBad    bool
-
-	recent     []color.NRGBA
-	recentBtns [maxRecent]widget.Clickable
-	noFill     widget.Clickable
-
-	// Pixel sizes from the latest layout, used to map pointer positions.
-	width, svHeight int
-}
-
-// open prepares the picker to edit target.
-func (p *ColorPicker) open(target colorTarget) {
-	p.target = target
-	p.dragging = areaNone
-	p.hexActive = false
-	p.hexBad = false
-}
+// Region sizes, in logical pixels.
+const (
+	pickerWidthDp  = 224
+	svHeightDp     = 150
+	sliderHeightDp = 14
+	hexRowDp       = 30
+	recentDp       = 22
+)
 
 // ColorBinding is the colour a ColorPicker edits.
 type ColorBinding interface {
@@ -135,376 +100,325 @@ func (c controllerColor) BeginGesture()     { c.ctrl.BeginStyleGesture() }
 func (c controllerColor) EndGesture()       { c.ctrl.EndStyleGesture() }
 func (c controllerColor) AllowNoFill() bool { return c.target == targetBackground }
 
-// Close ends editing the hex field; call it when the picker is hidden.
-func (p *ColorPicker) Close() { p.hexActive = false }
+// pickerModel is the picker's colour state, independent of GTK.
+type pickerModel struct {
+	hsv      HSV
+	recent   []color.NRGBA
+	dragging pickerArea
+}
 
-func (p *ColorPicker) remember(c color.NRGBA) {
+func (m *pickerModel) remember(c color.NRGBA) {
 	if c.A == 0 {
 		return
 	}
 	out := []color.NRGBA{c}
-	for _, r := range p.recent {
+	for _, r := range m.recent {
 		if r != c && len(out) < maxRecent {
 			out = append(out, r)
 		}
 	}
-	p.recent = out
+	m.recent = out
 }
 
-// sync loads the controller's colour unless the user is mid-edit. The hue
-// is kept when the new colour has no hue (grey, black), so dragging to a
-// corner of the square does not reset the hue slider.
-func (p *ColorPicker) sync(b ColorBinding) {
-	if p.dragging != areaNone {
+// sync loads cur unless the user is mid-drag. The hue is kept when the new
+// colour has no hue (grey, black), so dragging to a corner of the square
+// does not reset the hue slider.
+func (m *pickerModel) sync(cur color.NRGBA) {
+	if m.dragging != areaNone || m.hsv.NRGBA() == cur {
 		return
 	}
-	cur := b.Color()
-	if p.hsv.NRGBA() != cur {
-		next := ToHSV(cur)
-		if next.S == 0 || next.V == 0 {
-			next.H = p.hsv.H
-		}
-		if cur.A == 0 { // "no fill": show an opaque colour to start from
-			next = HSV{H: p.hsv.H, S: 1, V: 1, A: 1}
-		}
-		p.hsv = next
+	next := ToHSV(cur)
+	if next.S == 0 || next.V == 0 {
+		next.H = m.hsv.H
 	}
-	if !p.hexActive {
-		if want := FormatHex(p.hsv.NRGBA()); p.hex.Text() != want {
-			p.hex.SetText(want)
-		}
+	if cur.A == 0 { // "no fill": show an opaque colour to start from
+		next = HSV{H: m.hsv.H, S: 1, V: 1, A: 1}
 	}
+	m.hsv = next
 }
 
-// Update handles picker input.
-func (p *ColorPicker) Update(gtx layout.Context, b ColorBinding) {
-	p.noFillAllowed = b.AllowNoFill()
-	p.sync(b)
-	p.updateDrag(gtx, b, &p.svTag, areaSV)
-	p.updateDrag(gtx, b, &p.hueTag, areaHue)
-	p.updateDrag(gtx, b, &p.alphaTag, areaAlpha)
-
-	for i := range p.recent {
-		if p.recentBtns[i].Clicked(gtx) {
-			c := p.recent[i]
-			b.SetColor(c)
-			p.remember(c)
-		}
-	}
-	if p.noFill.Clicked(gtx) && p.noFillAllowed {
-		b.SetColor(NoFill)
-	}
-	p.updateHex(gtx, b)
-}
-
-func (p *ColorPicker) updateDrag(gtx layout.Context, b ColorBinding, tag *int, area pickerArea) {
-	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: tag, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel})
-		if !ok {
-			return
-		}
-		pe, ok := ev.(pointer.Event)
-		if !ok {
-			continue
-		}
-		switch pe.Kind {
-		case pointer.Press:
-			p.dragging = area
-			p.hexActive = false
-			b.BeginGesture()
-			p.setFrom(b, area, pe.Position)
-		case pointer.Drag:
-			if p.dragging == area {
-				p.setFrom(b, area, pe.Position)
-			}
-		case pointer.Release, pointer.Cancel:
-			if p.dragging == area {
-				if pe.Kind == pointer.Release {
-					p.setFrom(b, area, pe.Position)
-				}
-				b.EndGesture()
-				p.dragging = areaNone
-				p.remember(p.hsv.NRGBA())
-			}
-		}
-	}
-}
-
-// Region sizes, in dp, shared by layout and pointer mapping.
-const (
-	pickerWidthDp  = 224
-	svHeightDp     = 150
-	sliderHeightDp = 14
-)
-
-// setFrom maps a pointer position (local to the area) to a colour.
-func (p *ColorPicker) setFrom(b ColorBinding, area pickerArea, pos f32.Point) {
-	w := float64(p.width)
-	if w <= 0 {
-		return
-	}
-	fx := clamp01(float64(pos.X) / w)
+// setFrom maps a position, as fractions of the area's width and height,
+// to a colour.
+func (m *pickerModel) setFrom(area pickerArea, fx, fy float64) {
+	fx, fy = clamp01(fx), clamp01(fy)
 	switch area {
 	case areaSV:
-		p.hsv.S = fx
-		p.hsv.V = 1 - clamp01(float64(pos.Y)/float64(p.svHeight))
+		m.hsv.S = fx
+		m.hsv.V = 1 - fy
 	case areaHue:
-		p.hsv.H = fx * 359.999
+		m.hsv.H = fx * 359.999
 	case areaAlpha:
-		p.hsv.A = fx
+		m.hsv.A = fx
+	case areaNone:
 	}
-	b.SetColor(p.hsv.NRGBA())
 }
 
 func clamp01(v float64) float64 { return math.Max(0, math.Min(1, v)) }
 
-func (p *ColorPicker) updateHex(gtx layout.Context, b ColorBinding) {
-	if gtx.Focused(&p.hex) {
-		p.hexActive = true
-	}
-	for {
-		ev, ok := p.hex.Update(gtx)
-		if !ok {
-			break
-		}
-		switch ev.(type) {
-		case widget.ChangeEvent:
-			p.hexBad = false
-		case widget.SubmitEvent:
-			c, err := ParseHex(p.hex.Text())
-			if err != nil {
-				p.hexBad = true
-				continue
-			}
-			b.SetColor(c)
-			p.remember(c)
-			p.hexActive = false
-		}
-	}
-	for {
-		ev, ok := gtx.Event(key.Filter{Focus: &p.hex, Name: key.NameEscape})
-		if !ok {
-			break
-		}
-		if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
-			p.hexActive = false
-		}
-	}
+// ColorPicker is the panel with a saturation/value square, hue and
+// opacity sliders, a hex field and recently used colours. Put Widget in a
+// popover or a box. It is only used on the GTK main thread.
+type ColorPicker struct {
+	pickerModel
+	binding  ColorBinding
+	onChange func()
+
+	box        *gtk.Box
+	sv         *gtk.DrawingArea
+	hue        *gtk.DrawingArea
+	alpha      *gtk.DrawingArea
+	preview    *gtk.DrawingArea
+	hex        *gtk.Entry
+	noFill     *gtk.Button
+	recentRow  *gtk.Box
+	svSurface  *cairo.Surface
+	svHue      float64
+	hueSurface *cairo.Surface
 }
 
-// FocusTag returns the hex field while it is being edited, else nil.
-func (p *ColorPicker) FocusTag() event.Tag {
-	if p.hexActive {
-		return &p.hex
-	}
-	return nil
+// NewColorPicker builds a picker. onChange runs after every colour change
+// the user makes.
+func NewColorPicker(onChange func()) *ColorPicker {
+	p := &ColorPicker{onChange: onChange, svHue: -1}
+	p.box = gtk.NewBox(gtk.OrientationVertical, 10)
+	ui.SetMargins(&p.box.Widget, 10)
+
+	p.sv = p.dragArea(areaSV, svHeightDp, "crosshair", p.drawSV)
+	p.hue = p.dragArea(areaHue, sliderHeightDp, "pointer", p.drawHue)
+	p.alpha = p.dragArea(areaAlpha, sliderHeightDp, "pointer", p.drawAlpha)
+	p.box.Append(p.sv)
+	p.box.Append(p.hue)
+	p.box.Append(p.alpha)
+	p.box.Append(p.hexRow())
+	p.recentRow = gtk.NewBox(gtk.OrientationHorizontal, 6)
+	p.box.Append(p.recentRow)
+	return p
 }
 
-// Layout draws the picker panel at the current offset.
-func (p *ColorPicker) Layout(gtx layout.Context, th *material.Theme) layout.Dimensions {
-	w := gtx.Dp(pickerWidthDp)
-	svH := gtx.Dp(svHeightDp)
-	sliderH := gtx.Dp(sliderHeightDp)
-	gap := gtx.Dp(10)
-	pad := gtx.Dp(10)
-	p.width, p.svHeight = w, svH
+// Widget is the picker panel.
+func (p *ColorPicker) Widget() *gtk.Box { return p.box }
 
-	macro := op.Record(gtx.Ops)
-	y := pad
-	stack := func(h int, draw func(r image.Rectangle)) {
-		draw(image.Rect(pad, y, pad+w, y+h))
-		y += h + gap
-	}
-	stack(svH, func(r image.Rectangle) { p.layoutSV(gtx, r) })
-	stack(sliderH, func(r image.Rectangle) { p.layoutHue(gtx, r) })
-	stack(sliderH, func(r image.Rectangle) { p.layoutAlpha(gtx, r) })
-	hexH := gtx.Dp(30)
-	stack(hexH, func(r image.Rectangle) { p.layoutHexRow(gtx, th, r) })
-	if len(p.recent) > 0 {
-		stack(gtx.Dp(22), func(r image.Rectangle) { p.layoutRecent(gtx, r) })
-	}
-	size := image.Pt(w+2*pad, y-gap+pad)
-	call := macro.Stop()
-
-	panel := image.Rectangle{Max: size}
-	radius := gtx.Dp(10)
-	ui.FillRRect(gtx.Ops, panel, radius, ui.ToolbarBg)
-	ui.StrokeRRect(gtx, panel, radius, ui.ToolbarBorder)
-	ui.SwallowPointer(gtx, p, clip.UniformRRect(panel, radius))
-	call.Add(gtx.Ops)
-	return layout.Dimensions{Size: size}
+// Bind makes the picker edit b and shows its colour.
+func (p *ColorPicker) Bind(b ColorBinding) {
+	p.binding = b
+	p.dragging = areaNone
+	p.hex.RemoveCSSClass("error")
+	p.Refresh()
 }
 
-func (p *ColorPicker) layoutSV(gtx layout.Context, r image.Rectangle) {
-	if !p.svValid || p.svHue != p.hsv.H {
-		p.svImg = paint.NewImageOp(svImage(p.hsv.H))
-		p.svHue, p.svValid = p.hsv.H, true
-	}
-	paintImageIn(gtx, p.svImg, r, gtx.Dp(6))
-	dragArea(gtx, &p.svTag, r, pointer.CursorCrosshair)
-
-	cx := r.Min.X + int(p.hsv.S*float64(r.Dx()))
-	cy := r.Min.Y + int((1-p.hsv.V)*float64(r.Dy()))
-	marker(gtx, image.Pt(cx, cy), gtx.Dp(7))
-}
-
-func (p *ColorPicker) layoutHue(gtx layout.Context, r image.Rectangle) {
-	if !p.hueOK {
-		p.hueImg = paint.NewImageOp(hueImage())
-		p.hueOK = true
-	}
-	paintImageIn(gtx, p.hueImg, r, r.Dy()/2)
-	dragArea(gtx, &p.hueTag, r, pointer.CursorPointer)
-	marker(gtx, image.Pt(r.Min.X+int(p.hsv.H/360*float64(r.Dx())), r.Min.Y+r.Dy()/2), r.Dy()/2+gtx.Dp(2))
-}
-
-func (p *ColorPicker) layoutAlpha(gtx layout.Context, r image.Rectangle) {
-	radius := r.Dy() / 2
-	cl := clip.UniformRRect(r, radius).Push(gtx.Ops)
-	checker(gtx, r, gtx.Dp(5))
-	c := p.hsv.NRGBA()
-	from, to := c, c
-	from.A, to.A = 0, 255
-	paint.LinearGradientOp{
-		Stop1: f32.Pt(float32(r.Min.X), 0), Color1: from,
-		Stop2: f32.Pt(float32(r.Max.X), 0), Color2: to,
-	}.Add(gtx.Ops)
-	paint.PaintOp{}.Add(gtx.Ops)
-	cl.Pop()
-	dragArea(gtx, &p.alphaTag, r, pointer.CursorPointer)
-	marker(gtx, image.Pt(r.Min.X+int(p.hsv.A*float64(r.Dx())), r.Min.Y+r.Dy()/2), radius+gtx.Dp(2))
-}
-
-func (p *ColorPicker) layoutHexRow(gtx layout.Context, th *material.Theme, r image.Rectangle) {
-	// Preview swatch.
-	sw := image.Rect(r.Min.X, r.Min.Y, r.Min.X+r.Dy(), r.Max.Y)
-	cl := clip.UniformRRect(sw, gtx.Dp(6)).Push(gtx.Ops)
-	checker(gtx, sw, gtx.Dp(5))
-	ui.FillRect(gtx.Ops, sw, p.hsv.NRGBA())
-	cl.Pop()
-
-	// Hex field.
-	fieldW := gtx.Dp(110)
-	field := image.Rect(sw.Max.X+gtx.Dp(8), r.Min.Y, sw.Max.X+gtx.Dp(8)+fieldW, r.Max.Y)
-	border := ui.ButtonActive
-	switch {
-	case p.hexBad:
-		border = Palette[0]
-	case p.hexActive:
-		border = ui.Accent
-	}
-	ui.FillRRect(gtx.Ops, field, gtx.Dp(6), color.NRGBA{A: 0x40})
-	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: clip.UniformRRect(field, gtx.Dp(6)).Path(gtx.Ops), Width: float32(max(1, gtx.Dp(1)))}.Op())
-	p.hex.SingleLine = true
-	p.hex.Submit = true
-	st := op.Offset(image.Pt(field.Min.X+gtx.Dp(8), field.Min.Y+(field.Dy()-gtx.Dp(18))/2)).Push(gtx.Ops)
-	ed := material.Editor(th, &p.hex, "#RRGGBB")
-	ed.TextSize = unit.Sp(13)
-	ed.Color = ui.Text
-	ed.HintColor = ui.TextMuted
-	egtx := gtx
-	egtx.Constraints = layout.Exact(image.Pt(fieldW-gtx.Dp(16), gtx.Dp(18)))
-	ed.Layout(egtx)
-	st.Pop()
-
-	// "No fill" (background only).
-	if !p.noFillAllowed {
+// Refresh reloads the bound colour, unless the user is editing it, and
+// redraws.
+func (p *ColorPicker) Refresh() {
+	if p.binding == nil {
 		return
 	}
-	nf := image.Rect(r.Max.X-r.Dy(), r.Min.Y, r.Max.X, r.Max.Y)
-	st = op.Offset(nf.Min).Push(gtx.Ops)
-	ngtx := gtx
-	ngtx.Constraints = layout.Exact(nf.Size())
-	p.noFill.Layout(ngtx, func(gtx layout.Context) layout.Dimensions {
-		pointer.CursorPointer.Add(gtx.Ops)
-		drawNoFill(gtx, image.Rectangle{Max: nf.Size()}, p.noFill.Hovered())
-		return layout.Dimensions{Size: nf.Size()}
-	})
-	st.Pop()
-}
-
-func (p *ColorPicker) layoutRecent(gtx layout.Context, r image.Rectangle) {
-	size := r.Dy()
-	for i, c := range p.recent {
-		x := r.Min.X + i*(size+gtx.Dp(6))
-		st := op.Offset(image.Pt(x, r.Min.Y)).Push(gtx.Ops)
-		bgtx := gtx
-		bgtx.Constraints = layout.Exact(image.Pt(size, size))
-		p.recentBtns[i].Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
-			pointer.CursorPointer.Add(gtx.Ops)
-			box := image.Rectangle{Max: image.Pt(size, size)}
-			cl := clip.UniformRRect(box, gtx.Dp(4)).Push(gtx.Ops)
-			checker(gtx, box, gtx.Dp(4))
-			ui.FillRect(gtx.Ops, box, c)
-			cl.Pop()
-			if p.recentBtns[i].Hovered() {
-				ui.StrokeRect(gtx.Ops, box, max(1, gtx.Dp(1)), ui.Text)
-			}
-			return layout.Dimensions{Size: box.Max}
-		})
-		st.Pop()
+	p.sync(p.binding.Color())
+	p.noFill.SetVisible(p.binding.AllowNoFill())
+	if !p.hex.HasFocus() {
+		if want := FormatHex(p.hsv.NRGBA()); p.hex.Text() != want {
+			p.hex.SetText(want)
+		}
+	}
+	p.fillRecent()
+	for _, a := range []*gtk.DrawingArea{p.sv, p.hue, p.alpha, p.preview} {
+		a.QueueDraw()
 	}
 }
 
-// paintImageIn draws img stretched over r with rounded corners.
-func paintImageIn(gtx layout.Context, img paint.ImageOp, r image.Rectangle, radius int) {
-	cl := clip.UniformRRect(r, radius).Push(gtx.Ops)
-	sz := img.Size()
-	aff := f32.Affine2D{}.
-		Scale(f32.Point{}, f32.Pt(float32(r.Dx())/float32(sz.X), float32(r.Dy())/float32(sz.Y))).
-		Offset(f32.Pt(float32(r.Min.X), float32(r.Min.Y)))
-	st := op.Affine(aff).Push(gtx.Ops)
-	img.Add(gtx.Ops)
-	paint.PaintOp{}.Add(gtx.Ops)
-	st.Pop()
-	cl.Pop()
+// set applies a colour picked by the user.
+func (p *ColorPicker) set(c color.NRGBA) {
+	if p.binding == nil {
+		return
+	}
+	p.binding.SetColor(c)
+	p.Refresh()
+	p.onChange()
 }
 
-// dragArea registers tag as the pointer target over r.
-func dragArea(gtx layout.Context, tag event.Tag, r image.Rectangle, cursor pointer.Cursor) {
-	st := op.Offset(r.Min).Push(gtx.Ops)
-	area := clip.Rect(image.Rectangle{Max: r.Size()}).Push(gtx.Ops)
-	cursor.Add(gtx.Ops)
-	event.Op(gtx.Ops, tag)
-	area.Pop()
-	st.Pop()
+func (p *ColorPicker) dragArea(area pickerArea, height int, cursor string, draw func(*cairo.Context, int, int)) *gtk.DrawingArea {
+	da := gtk.NewDrawingArea()
+	da.SetContentWidth(pickerWidthDp)
+	da.SetContentHeight(height)
+	da.SetCursor(ui.Cursor(cursor))
+	da.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) { draw(cr, w, h) })
+
+	var startX, startY float64
+	apply := func(x, y float64) {
+		p.setFrom(area, x/float64(da.Width()), y/float64(da.Height()))
+		p.set(p.hsv.NRGBA())
+	}
+	drag := gtk.NewGestureDrag()
+	drag.ConnectDragBegin(func(x, y float64) {
+		if p.binding == nil {
+			return
+		}
+		startX, startY = x, y
+		p.dragging = area
+		p.binding.BeginGesture()
+		apply(x, y)
+	})
+	drag.ConnectDragUpdate(func(dx, dy float64) {
+		if p.dragging == area {
+			apply(startX+dx, startY+dy)
+		}
+	})
+	drag.ConnectDragEnd(func(dx, dy float64) {
+		if p.dragging != area {
+			return
+		}
+		apply(startX+dx, startY+dy)
+		p.binding.EndGesture()
+		p.dragging = areaNone
+		p.remember(p.hsv.NRGBA())
+		p.fillRecent()
+	})
+	da.AddController(drag)
+	return da
 }
 
-// marker draws a white ring with a dark outline, visible on any colour.
-func marker(gtx layout.Context, c image.Point, radius int) {
-	outer := image.Rect(c.X-radius, c.Y-radius, c.X+radius, c.Y+radius)
-	w := float32(max(1, gtx.Dp(1)))
-	paint.FillShape(gtx.Ops, color.NRGBA{A: 0x90}, clip.Stroke{Path: clip.Ellipse(outer).Path(gtx.Ops), Width: 3 * w}.Op())
-	paint.FillShape(gtx.Ops, ui.Text, clip.Stroke{Path: clip.Ellipse(outer).Path(gtx.Ops), Width: 1.5 * w}.Op())
+func (p *ColorPicker) hexRow() gtk.Widgetter {
+	p.preview = gtk.NewDrawingArea()
+	p.preview.SetContentWidth(hexRowDp)
+	p.preview.SetContentHeight(hexRowDp)
+	p.preview.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) {
+		drawColorSwatch(cr, image.Rect(0, 0, w, h), 6, 5, p.hsv.NRGBA())
+	})
+
+	p.hex = gtk.NewEntry()
+	p.hex.SetPlaceholderText("#RRGGBB")
+	p.hex.SetWidthChars(9)
+	p.hex.SetMaxWidthChars(9)
+	p.hex.ConnectChanged(func() { p.hex.RemoveCSSClass("error") })
+	p.hex.ConnectActivate(func() {
+		c, err := ParseHex(p.hex.Text())
+		if err != nil {
+			p.hex.AddCSSClass("error")
+			return
+		}
+		p.remember(c)
+		p.set(c)
+	})
+
+	nf := gtk.NewDrawingArea()
+	nf.SetContentWidth(hexRowDp - 6)
+	nf.SetContentHeight(hexRowDp - 6)
+	nf.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) {
+		drawNoFill(cr, image.Rect(0, 0, w, h))
+	})
+	p.noFill = gtk.NewButton()
+	p.noFill.SetChild(nf)
+	p.noFill.AddCSSClass("flat")
+	p.noFill.SetTooltipText("No fill")
+	p.noFill.SetHAlign(gtk.AlignEnd)
+	p.noFill.SetHExpand(true)
+	p.noFill.ConnectClicked(func() {
+		if p.binding != nil && p.binding.AllowNoFill() {
+			p.set(NoFill)
+		}
+	})
+
+	row := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	row.Append(p.preview)
+	row.Append(p.hex)
+	row.Append(p.noFill)
+	return row
 }
 
-// checker draws a transparency checkerboard over r (callers clip).
-func checker(gtx layout.Context, r image.Rectangle, cell int) {
+// fillRecent rebuilds the row of recently picked colours.
+func (p *ColorPicker) fillRecent() {
+	for child := p.recentRow.FirstChild(); child != nil; child = p.recentRow.FirstChild() {
+		p.recentRow.Remove(child)
+	}
+	p.recentRow.SetVisible(len(p.recent) > 0)
+	for _, c := range p.recent {
+		da := gtk.NewDrawingArea()
+		da.SetContentWidth(recentDp)
+		da.SetContentHeight(recentDp)
+		da.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) {
+			drawColorSwatch(cr, image.Rect(0, 0, w, h), 4, 4, c)
+		})
+		btn := swatchButton(da, FormatHex(c))
+		btn.ConnectClicked(func() {
+			p.remember(c)
+			p.set(c)
+		})
+		p.recentRow.Append(btn)
+	}
+}
+
+func (p *ColorPicker) drawSV(cr *cairo.Context, w, h int) {
+	if p.svSurface == nil || p.svHue != p.hsv.H {
+		p.svSurface = ui.Surface(svImage(p.hsv.H))
+		p.svHue = p.hsv.H
+	}
+	ui.PaintSurfaceIn(cr, p.svSurface, image.Rect(0, 0, w, h), 6, cairo.FilterBilinear)
+	cx := p.hsv.S * float64(w)
+	cy := (1 - p.hsv.V) * float64(h)
+	drawMarker(cr, cx, cy, 7)
+}
+
+func (p *ColorPicker) drawHue(cr *cairo.Context, w, h int) {
+	if p.hueSurface == nil {
+		p.hueSurface = ui.Surface(hueImage())
+	}
+	ui.PaintSurfaceIn(cr, p.hueSurface, image.Rect(0, 0, w, h), float64(h)/2, cairo.FilterBilinear)
+	drawMarker(cr, p.hsv.H/360*float64(w), float64(h)/2, float64(h)/2-1)
+}
+
+func (p *ColorPicker) drawAlpha(cr *cairo.Context, w, h int) {
+	r := image.Rect(0, 0, w, h)
+	ui.ClipRRect(cr, r, float64(h)/2)
+	drawChecker(cr, r, 5)
+	c := p.hsv.NRGBA()
+	from, to := c, c
+	from.A, to.A = 0, 0xff
+	grad, err := ui.LinearGradient(0, 0, float64(w), 0, from, to)
+	if err != nil {
+		slog.Error("draw opacity slider", "err", err)
+		cr.Restore()
+		return
+	}
+	cr.SetSource(grad)
+	cr.Paint()
+	cr.Restore()
+	drawMarker(cr, p.hsv.A*float64(w), float64(h)/2, float64(h)/2-1)
+}
+
+// drawMarker draws a white ring with a dark outline, visible on any colour.
+func drawMarker(cr *cairo.Context, x, y, radius float64) {
+	cr.NewPath()
+	cr.Arc(x, y, radius, 0, 2*math.Pi)
+	ui.SetColor(cr, color.NRGBA{A: 0x90})
+	cr.SetLineWidth(3)
+	cr.StrokePreserve()
+	ui.SetColor(cr, ui.Text)
+	cr.SetLineWidth(1.5)
+	cr.Stroke()
+}
+
+// drawChecker draws a transparency checkerboard over r (callers clip).
+func drawChecker(cr *cairo.Context, r image.Rectangle, cell int) {
 	light := color.NRGBA{R: 0xcc, G: 0xcc, B: 0xcc, A: 0xff}
 	dark := color.NRGBA{R: 0x88, G: 0x88, B: 0x88, A: 0xff}
-	ui.FillRect(gtx.Ops, r, light)
+	ui.FillRect(cr, r, light)
 	for y := r.Min.Y; y < r.Max.Y; y += cell {
 		for x := r.Min.X; x < r.Max.X; x += cell {
 			if ((x-r.Min.X)/cell+(y-r.Min.Y)/cell)%2 == 1 {
-				ui.FillRect(gtx.Ops, image.Rect(x, y, min(x+cell, r.Max.X), min(y+cell, r.Max.Y)), dark)
+				ui.FillRect(cr, image.Rect(x, y, min(x+cell, r.Max.X), min(y+cell, r.Max.Y)), dark)
 			}
 		}
 	}
 }
 
 // drawNoFill draws the "no fill" symbol: a white square with a red slash.
-func drawNoFill(gtx layout.Context, r image.Rectangle, hovered bool) {
-	radius := gtx.Dp(4)
-	ui.FillRRect(gtx.Ops, r, radius, ui.Text)
-	var path clip.Path
-	path.Begin(gtx.Ops)
-	inset := float32(gtx.Dp(3))
-	path.MoveTo(f32.Pt(float32(r.Max.X)-inset, float32(r.Min.Y)+inset))
-	path.LineTo(f32.Pt(float32(r.Min.X)+inset, float32(r.Max.Y)-inset))
-	paint.FillShape(gtx.Ops, Palette[0], clip.Stroke{Path: path.End(), Width: float32(max(2, gtx.Dp(2)))}.Op())
-	if hovered {
-		ui.StrokeRect(gtx.Ops, r, max(1, gtx.Dp(1)), ui.Accent)
-	}
+func drawNoFill(cr *cairo.Context, r image.Rectangle) {
+	ui.FillRRect(cr, r, 4, ui.Text)
+	const inset = 3
+	ui.SetColor(cr, Palette[0])
+	cr.SetLineWidth(2)
+	cr.MoveTo(float64(r.Max.X-inset), float64(r.Min.Y+inset))
+	cr.LineTo(float64(r.Min.X+inset), float64(r.Max.Y-inset))
+	cr.Stroke()
 }
 
 // svImage renders the saturation (x) × value (y) square for hue h.
@@ -529,4 +443,13 @@ func hueImage() *image.RGBA {
 		img.SetRGBA(x, 0, color.RGBA{c.R, c.G, c.B, 255})
 	}
 	return img
+}
+
+// drawColorSwatch fills r with c over a transparency checkerboard of the
+// given cell size, with rounded corners.
+func drawColorSwatch(cr *cairo.Context, r image.Rectangle, radius float64, cell int, c color.NRGBA) {
+	ui.ClipRRect(cr, r, radius)
+	drawChecker(cr, r, cell)
+	ui.FillRect(cr, r, c)
+	cr.Restore()
 }

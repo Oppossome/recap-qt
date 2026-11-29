@@ -5,8 +5,6 @@ import (
 	"math"
 	"testing"
 
-	"gioui.org/f32"
-
 	"github.com/Oppossome/goshot/internal/annotate"
 )
 
@@ -19,7 +17,7 @@ func TestViewportRoundTrip(t *testing.T) {
 	if !near(s, pt(31.5, 268)) {
 		t.Fatalf("to screen = %v", s)
 	}
-	if back := v.ToImage(f32.Pt(float32(s.X), float32(s.Y))); !near(back, p) {
+	if back := v.ToImage(s.X, s.Y); !near(back, p) {
 		t.Fatalf("round trip %v -> %v", p, back)
 	}
 }

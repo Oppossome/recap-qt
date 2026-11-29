@@ -7,7 +7,6 @@ import (
 	"math"
 	"unsafe"
 
-	"gioui.org/app"
 	"golang.org/x/sys/windows"
 )
 
@@ -39,7 +38,6 @@ const (
 	wsExTopmost             = 0x00000008
 	wsExLayered             = 0x00080000
 	lwaAlpha                = 0x2
-	swpNoZOrder             = 0x0004
 )
 
 type point struct{ X, Y int32 }
@@ -56,20 +54,20 @@ type monitorInfo struct {
 // PlacePopup moves a popup to the bottom-left of the work area of the
 // monitor under the cursor, makes it topmost, keeps it out of the taskbar
 // and stops it from taking focus.
-func PlacePopup(ev app.ViewEvent, slot int, scale float32) error {
-	return Place(ev, PopupPosition(slot, scale))
+func PlacePopup(h Handle, slot int, scale float32) error {
+	return Place(h, PopupPosition(slot, scale))
 }
 
 // Place moves a window to position on the monitor under the pointer and keeps
 // it above other windows.
-func Place(ev app.ViewEvent, position Position) error {
-	return place(ev, position, wsExToolWindow|wsExNoActivate|wsExTopmost)
+func Place(h Handle, position Position) error {
+	return place(h, position, wsExToolWindow|wsExNoActivate|wsExTopmost)
 }
 
 // PlacePin moves a pin window to position and keeps it topmost. Unlike
 // popups, pins take keyboard focus when clicked.
-func PlacePin(ev app.ViewEvent, position Position) error {
-	return place(ev, position, wsExToolWindow|wsExTopmost)
+func PlacePin(h Handle, position Position) error {
+	return place(h, position, wsExToolWindow|wsExTopmost)
 }
 
 // CanPlaceAt reports whether windows can be put at exact positions; on
@@ -77,12 +75,11 @@ func PlacePin(ev app.ViewEvent, position Position) error {
 func CanPlaceAt() bool { return true }
 
 // place positions a window, adding exStyle to its extended style.
-func place(ev app.ViewEvent, position Position, exStyle uintptr) error {
-	e, ok := ev.(app.Win32ViewEvent)
-	if !ok || e.HWND == 0 {
-		return fmt.Errorf("unsupported view event %T", ev)
+func place(h Handle, position Position, exStyle uintptr) error {
+	hwnd, err := hwndOf(h)
+	if err != nil {
+		return err
 	}
-	hwnd := e.HWND
 
 	var cursor point
 	if r, _, err := procGetCursorPos.Call(uintptr(unsafe.Pointer(&cursor))); r == 0 {
@@ -113,17 +110,16 @@ func place(ev app.ViewEvent, position Position, exStyle uintptr) error {
 	return nil
 }
 
-func hwndOf(ev app.ViewEvent) (uintptr, error) {
-	e, ok := ev.(app.Win32ViewEvent)
-	if !ok || e.HWND == 0 {
-		return 0, fmt.Errorf("unsupported view event %T", ev)
+func hwndOf(h Handle) (uintptr, error) {
+	if h.Kind != HandleWin32 || h.HWND == 0 {
+		return 0, fmt.Errorf("unsupported window handle %v", h.Kind)
 	}
-	return e.HWND, nil
+	return h.HWND, nil
 }
 
 // SetOpacity makes a window translucent (alpha 0–1) with WS_EX_LAYERED.
-func SetOpacity(ev app.ViewEvent, alpha float64) error {
-	hwnd, err := hwndOf(ev)
+func SetOpacity(h Handle, alpha float64) error {
+	hwnd, err := hwndOf(h)
 	if err != nil {
 		return err
 	}
@@ -138,27 +134,8 @@ func SetOpacity(ev app.ViewEvent, alpha float64) error {
 	return nil
 }
 
-// MoveBy moves a window by d pixels. Gio already moves undecorated windows
-// dragged over a system.ActionInputOp, so pins rarely need this on Windows.
-func MoveBy(ev app.ViewEvent, d image.Point) error {
-	hwnd, err := hwndOf(ev)
-	if err != nil {
-		return err
-	}
-	var wr rect
-	if r, _, err := procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&wr))); r == 0 {
-		return fmt.Errorf("GetWindowRect: %w", err)
-	}
-	x, y := int(wr.Left)+d.X, int(wr.Top)+d.Y
-	if r, _, err := procSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), 0, 0, swpNoSize|swpNoZOrder|swpNoActivate); r == 0 {
-		return fmt.Errorf("SetWindowPos: %w", err)
-	}
-	return nil
-}
-
 // CanSetOpacity reports whether SetOpacity can work; layered windows are
 // always available on Windows.
-func CanSetOpacity(ev app.ViewEvent) bool {
-	_, ok := ev.(app.Win32ViewEvent)
-	return ok
+func CanSetOpacity(h Handle) bool {
+	return h.Kind == HandleWin32
 }

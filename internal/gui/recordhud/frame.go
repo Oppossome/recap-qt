@@ -1,22 +1,16 @@
 package recordhud
 
 import (
-	"context"
 	"errors"
-	"fmt"
 	"image"
 	"image/color"
 	"log/slog"
 	"math"
-	"sync"
 
-	"gioui.org/app"
-	"gioui.org/io/system"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
+	"github.com/diamondburned/gotk4/pkg/cairo"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
+	"github.com/Oppossome/goshot/internal/gui/ui"
 	"github.com/Oppossome/goshot/internal/platform/placement"
 )
 
@@ -85,103 +79,75 @@ func toPx(p image.Point, scale float32) image.Point {
 	return image.Pt(int(math.Round(float64(float32(p.X)*scale))), int(math.Round(float64(float32(p.Y)*scale))))
 }
 
-// frame is the set of edge windows drawn around the recorded area.
+// frame is the set of edge windows drawn around the recorded area. It is
+// only touched on the GTK main thread.
 type frame struct {
-	wg      sync.WaitGroup
-	mu      sync.Mutex
 	colour  color.NRGBA
-	windows []*app.Window
+	windows []*ui.Window
+	areas   []*gtk.DrawingArea
 }
 
-// open shows one window per edge (in dp) and returns at once; the windows
-// close when ctx is cancelled.
-func (f *frame) open(ctx context.Context, edges []image.Rectangle, scale float32) {
+// open shows one window per edge. edges are in compositor units; scale
+// converts them to pixels where windows are placed in pixels (X11).
+func (f *frame) open(edges []image.Rectangle, scale float32) {
 	for side, r := range edges {
-		w := new(app.Window)
-		f.mu.Lock()
-		f.windows = append(f.windows, w)
-		f.mu.Unlock()
-		f.wg.Go(func() {
-			if err := f.showEdge(ctx, w, side, r, scale); err != nil {
-				slog.Warn("recording frame", "err", err)
-			}
+		size := r.Size()
+		w := ui.NewWindow(ui.WindowOptions{
+			Title:       placement.RecordingPartTitle(placement.RecordingFrame(side), r.Min),
+			Width:       size.X,
+			Height:      size.Y,
+			Undecorated: true,
+			Fixed:       true,
 		})
+		w.AddCSSClass("recording-frame")
+		area := gtk.NewDrawingArea()
+		area.SetContentWidth(size.X)
+		area.SetContentHeight(size.Y)
+		area.SetCanTarget(false)
+		area.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) {
+			ui.FillRect(cr, image.Rect(0, 0, w, h), f.colour)
+		})
+		w.SetChild(area)
+		placeWindow(w, r.Min, toPx(r.Min, scale), "recording frame")
+		f.windows = append(f.windows, w)
+		f.areas = append(f.areas, area)
+		w.Present()
 	}
 }
 
 // setColour recolours the frame, redrawing it if the colour changed.
 func (f *frame) setColour(c color.NRGBA) {
-	f.mu.Lock()
-	changed := f.colour != c
-	f.colour = c
-	windows := f.windows
-	f.mu.Unlock()
-	if !changed {
+	if f.colour == c {
 		return
 	}
-	for _, w := range windows {
-		w.Invalidate()
+	f.colour = c
+	for _, a := range f.areas {
+		a.QueueDraw()
 	}
 }
 
-func (f *frame) currentColour() color.NRGBA {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.colour
+// close destroys every edge window.
+func (f *frame) close() {
+	for _, w := range f.windows {
+		w.Close()
+	}
+	f.windows, f.areas = nil, nil
 }
 
-// wait blocks until every edge window has closed.
-func (f *frame) wait() { f.wg.Wait() }
-
-func (f *frame) showEdge(ctx context.Context, w *app.Window, side int, r image.Rectangle, scale float32) error {
-	size := r.Size()
-	w.Option(
-		app.Title(placement.RecordingPartTitle(placement.RecordingFrame(side), r.Min)),
-		app.Size(unit.Dp(size.X), unit.Dp(size.Y)),
-		app.MinSize(unit.Dp(size.X), unit.Dp(size.Y)),
-		app.MaxSize(unit.Dp(size.X), unit.Dp(size.Y)),
-		app.Decorated(false),
-		app.TopMost(true),
-	)
-	stop := context.AfterFunc(ctx, w.Invalidate)
-	defer stop()
-
-	var (
-		ops     op.Ops
-		view    app.ViewEvent
-		placed  bool
-		closing bool
-	)
-	for {
-		switch e := w.Event().(type) {
-		case app.DestroyEvent:
-			if e.Err != nil {
-				return fmt.Errorf("frame edge %d: %w", side, e.Err)
-			}
-			return nil
-		case app.ViewEvent:
-			view = e
-		case app.FrameEvent:
-			if view != nil && view.Valid() && !placed {
-				placed = true
-				placeAt(view, toPx(r.Min, scale), "recording frame")
-			}
-			ops.Reset()
-			paint.FillShape(&ops, f.currentColour(), clip.Rect{Max: e.Size}.Op())
-			e.Frame(&ops)
-			if ctx.Err() != nil && !closing {
-				closing = true
-				w.Perform(system.ActionClose)
-			}
+// placeWindow puts a window's top-left corner at units (compositor
+// coordinates) on layer-shell desktops, or at px (pixels) once it is mapped
+// elsewhere. Where only the KWin script can move windows, the window title
+// does it.
+func placeWindow(w *ui.Window, units, px image.Point, what string) {
+	if ui.LayerShellSupported() {
+		ui.MakeLayer(w.Window, ui.LayerOptions{Namespace: "goshot-recording"})
+		ui.PlaceLayerAt(w.Window, units)
+		return
+	}
+	w.ConnectMap(func() {
+		err := placement.Place(ui.NativeHandle(w.Window), placement.At(px))
+		if err != nil && !errors.Is(err, placement.ErrCompositorPlaced) {
+			slog.Warn("could not position the "+what, "err", err)
 		}
-	}
-}
-
-// placeAt moves a window's top-left corner to p (pixels). Where only the
-// KWin script can move windows, the window title has done it already.
-func placeAt(view app.ViewEvent, p image.Point, what string) {
-	err := placement.Place(view, placement.At(p))
-	if err != nil && !errors.Is(err, placement.ErrCompositorPlaced) {
-		slog.Warn("could not position the "+what, "err", err)
-	}
+	})
 }

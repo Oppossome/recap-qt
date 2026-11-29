@@ -2,48 +2,94 @@ package ui
 
 import (
 	"image"
+	"image/color"
+	"strings"
 	"testing"
 
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/unit"
-	"gioui.org/widget"
+	"github.com/Oppossome/goshot/internal/gui/ui/uitest"
+	"github.com/diamondburned/gotk4/pkg/cairo"
 	"golang.org/x/exp/shiny/materialdesign/icons"
 )
 
-func testContext(ops *op.Ops) layout.Context {
-	return layout.Context{
-		Ops:         ops,
-		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
-		Constraints: layout.Constraints{Max: image.Pt(1000, 1000)},
+func TestCSSUsesToolbarMetrics(t *testing.T) {
+	css := CSS()
+	for _, want := range []string{
+		"min-width: 34px",  // ButtonDp
+		"min-height: 24px", // separatorDp
+		"border-radius: 10px",
+		CSSColor(Accent),
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("CSS() lacks %q", want)
+		}
+	}
+	if strings.Contains(css, "%!") {
+		t.Errorf("CSS() has a formatting error:\n%s", css)
 	}
 }
 
-func TestIconButtonSize(t *testing.T) {
-	ic, err := widget.NewIcon(icons.NavigationClose)
+func TestCSSColor(t *testing.T) {
+	got := CSSColor(color.NRGBA{R: 1, G: 2, B: 3, A: 0x80})
+	if want := "rgba(1,2,3,0.502)"; got != want {
+		t.Errorf("CSSColor = %q, want %q", got, want)
+	}
+}
+
+func TestRasterIconFillsWithColour(t *testing.T) {
+	fg := color.NRGBA{R: 0xff, A: 0xff}
+	img, err := RasterIcon(icons.NavigationClose, 24, fg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, style := range []IconButtonStyle{
-		{Enabled: true},
-		{Enabled: false},
-		{Active: true, Enabled: true},
-	} {
-		var ops op.Ops
-		var btn widget.Clickable
-		got := IconButton(testContext(&ops), &btn, ic, style).Size
-		want := image.Pt(ButtonDp+buttonGapDp, ButtonDp)
-		if got != want {
-			t.Errorf("IconButton(%+v) size = %v, want %v", style, got, want)
+	if img.Bounds() != image.Rect(0, 0, 24, 24) {
+		t.Fatalf("bounds = %v", img.Bounds())
+	}
+	var opaque int
+	for y := range 24 {
+		for x := range 24 {
+			c := img.RGBAAt(x, y)
+			if c.A == 0xff {
+				opaque++
+				if c.R != 0xff || c.G != 0 || c.B != 0 {
+					t.Fatalf("pixel (%d,%d) = %v, want red", x, y, c)
+				}
+			}
 		}
+	}
+	if opaque == 0 {
+		t.Error("icon drew no opaque pixels")
 	}
 }
 
-func TestSeparatorSize(t *testing.T) {
-	var ops op.Ops
-	got := Separator(testContext(&ops)).Size
-	want := image.Pt(1+2*separatorGapDp, separatorDp)
-	if got != want {
-		t.Errorf("Separator size = %v, want %v", got, want)
+func TestFillRRectStaysInside(t *testing.T) {
+	s := cairo.CreateImageSurface(cairo.FormatARGB32, 40, 40)
+	cr := cairo.Create(s)
+	FillRRect(cr, image.Rect(10, 10, 30, 30), 6, color.NRGBA{G: 0xff, A: 0xff})
+	s.Flush()
+	got := uitest.SurfaceImage(s)
+	if c := got.RGBAAt(20, 20); c.G != 0xff || c.A != 0xff {
+		t.Errorf("centre = %v, want green", c)
+	}
+	if c := got.RGBAAt(10, 10); c.A != 0 {
+		t.Errorf("rounded corner = %v, want transparent", c)
+	}
+	if c := got.RGBAAt(5, 20); c.A != 0 {
+		t.Errorf("outside = %v, want transparent", c)
+	}
+}
+
+func TestDimOutsideLeavesHole(t *testing.T) {
+	s := cairo.CreateImageSurface(cairo.FormatARGB32, 30, 30)
+	cr := cairo.Create(s)
+	DimOutside(cr, image.Rect(0, 0, 30, 30), image.Rect(10, 10, 20, 20), color.NRGBA{A: 0xff})
+	s.Flush()
+	got := uitest.SurfaceImage(s)
+	if c := got.RGBAAt(15, 15); c.A != 0 {
+		t.Errorf("hole = %v, want transparent", c)
+	}
+	for _, p := range []image.Point{{2, 2}, {15, 2}, {2, 15}, {25, 15}, {15, 25}} {
+		if c := got.RGBAAt(p.X, p.Y); c.A != 0xff {
+			t.Errorf("outside %v = %v, want opaque", p, c)
+		}
 	}
 }

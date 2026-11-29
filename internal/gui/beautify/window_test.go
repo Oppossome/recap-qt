@@ -6,15 +6,13 @@ import (
 	"image/color"
 	"image/draw"
 	"testing"
-	"time"
 
-	"gioui.org/gpu/headless"
-	"gioui.org/io/input"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/unit"
+	"github.com/diamondburned/gotk4/pkg/cairo"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 
 	"github.com/Oppossome/goshot/internal/beautify"
+	"github.com/Oppossome/goshot/internal/gui/ui"
+	"github.com/Oppossome/goshot/internal/gui/ui/uitest"
 )
 
 func testUI(t *testing.T) *beautifyUI {
@@ -22,37 +20,28 @@ func testUI(t *testing.T) *beautifyUI {
 	img := image.NewRGBA(image.Rect(0, 0, 1600, 900))
 	draw.Draw(img, img.Rect, image.NewUniform(color.NRGBA{R: 0xff, A: 0xff}), image.Point{}, draw.Src)
 	style := beautify.Style{Background: beautify.Solid{Color: color.NRGBA{B: 0xff, A: 0xff}}, Padding: 200, Aspect: beautify.AspectAuto}
-	return newBeautifyUI(context.Background(), img, style, Actions{}, func() {})
-}
-
-func frame(b *beautifyUI, r *input.Router, size image.Point) *op.Ops {
-	ops := new(op.Ops)
-	gtx := layout.Context{Ops: ops, Now: time.Now(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(size), Source: r.Source()}
-	b.layout(gtx)
-	r.Frame(ops)
-	return ops
+	return newBeautifyUI(context.Background(), img, style, Actions{})
 }
 
 func TestPreviewRendersDownscaledAndOnlyOnChange(t *testing.T) {
 	b := testUI(t)
-	var r input.Router
-	frame(b, &r, image.Pt(1100, 680))
+	b.refreshPreview()
 	if b.smallScale != 1000.0/1600 {
 		t.Errorf("preview scale = %v", b.smallScale)
 	}
 	// 1000x563 preview plus 125px scaled padding on each side.
-	if want := image.Pt(1250, 813); b.previewSize != want {
-		t.Errorf("preview size = %v, want %v", b.previewSize, want)
+	if want := image.Pt(1250, 813); b.preview.Rect.Size() != want {
+		t.Errorf("preview size = %v, want %v", b.preview.Rect.Size(), want)
 	}
 	first := b.preview
-	frame(b, &r, image.Pt(1100, 680))
+	b.refreshPreview()
 	if b.preview != first {
 		t.Error("preview re-rendered without a style change")
 	}
 	b.style.Padding = 0
-	frame(b, &r, image.Pt(1100, 680))
-	if b.previewSize != image.Pt(1000, 563) {
-		t.Errorf("after padding change: %v", b.previewSize)
+	b.refreshPreview()
+	if b.preview.Rect.Size() != image.Pt(1000, 563) {
+		t.Errorf("after padding change: %v", b.preview.Rect.Size())
 	}
 }
 
@@ -66,36 +55,70 @@ func TestDoneRendersFullSize(t *testing.T) {
 	}
 }
 
-// TestHeadlessRender is a golden-ish check that the window draws the
-// preview: blue background around a red screenshot, left of the panel.
-func TestHeadlessRender(t *testing.T) {
-	size := image.Pt(1100, 680)
-	win, err := headless.NewWindow(size.X, size.Y)
-	if err != nil {
-		t.Skipf("no headless GPU: %v", err)
-	}
-	defer win.Release()
+func TestCustomColourIsOpaque(t *testing.T) {
 	b := testUI(t)
-	var r input.Router
-	ops := frame(b, &r, size)
-	if err := win.Frame(ops); err != nil {
-		t.Fatal(err)
+	b.toggleCustom()
+	if !b.pickerOpen {
+		t.Fatal("custom swatch did not open the picker")
 	}
-	out := image.NewRGBA(image.Rectangle{Max: size})
-	if err := win.Screenshot(out); err != nil {
-		t.Fatal(err)
+	b.customColor.C = color.NRGBA{R: 0x10, G: 0x20, B: 0x30, A: 0x40}
+	b.customChanged()
+	if got := b.style.Background; got != (beautify.Solid{Color: color.NRGBA{R: 0x10, G: 0x20, B: 0x30, A: 0xff}}) {
+		t.Errorf("background = %v", got)
 	}
-	previewW := size.X - panelWidthDp
-	centre := out.RGBAAt(previewW/2, size.Y/2)
-	if centre.R < 0xf0 || centre.B > 0x10 {
-		t.Errorf("preview centre = %v, want the red screenshot", centre)
+	b.setPreset(0)
+	if b.pickerOpen || b.style.Background.String() != beautify.Presets[0].Background.String() {
+		t.Errorf("preset: picker %v background %v", b.pickerOpen, b.style.Background)
+	}
+}
+
+func TestShadowSliderTurnsOff(t *testing.T) {
+	b := testUI(t)
+	b.setShadow(32)
+	if b.style.Shadow.Blur != 32 || b.style.Shadow.OffsetY != 12 {
+		t.Errorf("shadow = %+v", b.style.Shadow)
+	}
+	b.setShadow(0)
+	if !b.style.Shadow.IsZero() {
+		t.Errorf("shadow 0 = %+v, want off", b.style.Shadow)
+	}
+}
+
+func TestWindowKeys(t *testing.T) {
+	for _, tc := range []struct {
+		keyval uint
+		mods   gdk.ModifierType
+		want   keyAction
+	}{
+		{gdk.KEY_Escape, 0, keyEscape},
+		{gdk.KEY_Return, 0, keyDone},
+		{gdk.KEY_c, gdk.ControlMask, keyCopy},
+		{gdk.KEY_s, gdk.ControlMask, keySave},
+		{gdk.KEY_c, 0, keyNone},
+	} {
+		if got := windowKey(ui.NewKey(tc.keyval, tc.mods)); got != tc.want {
+			t.Errorf("%s: %v, want %v", gdk.KeyvalName(tc.keyval), got, tc.want)
+		}
+	}
+}
+
+// TestRender is a golden-ish check that the preview draws: blue
+// background around a red screenshot.
+func TestRender(t *testing.T) {
+	size := image.Pt(800, 680)
+	s := cairo.CreateImageSurface(cairo.FormatARGB32, size.X, size.Y)
+	b := testUI(t)
+	b.drawPreview(cairo.Create(s), size)
+	s.Flush()
+	at := uitest.SurfaceImage(s).RGBAAt
+	if c := at(size.X/2, size.Y/2); c.R < 0xf0 || c.B > 0x10 {
+		t.Errorf("preview centre = %v, want the red screenshot", c)
 	}
 	// The padding: 200px of 2000 is 10% of the preview's width.
-	pad := out.RGBAAt(previewW/2-int(0.45*float64(previewW-48)), size.Y/2)
-	if pad.B < 0xf0 || pad.R > 0x10 {
-		t.Errorf("padding = %v, want the blue background", pad)
+	if c := at(size.X/2-int(0.45*float64(size.X-2*previewPadDp)), size.Y/2); c.B < 0xf0 || c.R > 0x10 {
+		t.Errorf("padding = %v, want the blue background", c)
 	}
-	if panel := out.RGBAAt(size.X-5, size.Y/2); panel.R != panelBg.R {
-		t.Errorf("panel = %v", panel)
+	if c := at(2, 2); c.R != windowBg.R || c.B != windowBg.B {
+		t.Errorf("margin = %v, want the window background", c)
 	}
 }

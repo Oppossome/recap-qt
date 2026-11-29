@@ -13,19 +13,9 @@ import (
 	"path/filepath"
 	"sync"
 
-	"gioui.org/app"
-	"gioui.org/f32"
-	"gioui.org/io/event"
-	"gioui.org/io/key"
-	"gioui.org/io/pointer"
-	"gioui.org/io/system"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
-	"gioui.org/widget"
-	"gioui.org/widget/material"
+	"github.com/diamondburned/gotk4/pkg/cairo"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	xdraw "golang.org/x/image/draw"
 
 	"github.com/Oppossome/goshot/internal/beautify"
@@ -50,14 +40,13 @@ const (
 	maxShadowUI  = 96
 	previewMax   = 1000 // longest side of the pre-scaled preview source
 	panelWidthDp = 300
+	previewPadDp = 24
+	swatchDp     = 30
 )
 
 var (
-	windowBg     = color.NRGBA{R: 0x14, G: 0x15, B: 0x18, A: 0xff}
-	panelBg      = color.NRGBA{R: 0x1f, G: 0x21, B: 0x26, A: 0xff}
-	headingColor = color.NRGBA{R: 0x8f, G: 0xb8, B: 0xff, A: 0xff}
-	errorColor   = color.NRGBA{R: 0xff, G: 0x6b, B: 0x60, A: 0xff}
-	chipBg       = color.NRGBA{R: 0x2a, G: 0x2d, B: 0x33, A: 0xff}
+	windowBg = color.NRGBA{R: 0x14, G: 0x15, B: 0x18, A: 0xff}
+	chipBg   = color.NRGBA{R: 0x2a, G: 0x2d, B: 0x33, A: 0xff}
 )
 
 // Show opens the beautify window for img starting from initial. It blocks
@@ -70,94 +59,64 @@ func Show(ctx context.Context, img *image.RGBA, initial beautify.Style, actions 
 	if err := initial.Validate(); err != nil {
 		return beautify.Style{}, nil, false, fmt.Errorf("beautify: starting style: %w", err)
 	}
-	w := new(app.Window)
-	w.Option(app.Title(WindowTitle), app.Size(1100, 680), app.MinSize(760, 480))
-	stop := context.AfterFunc(ctx, w.Invalidate)
-	defer stop()
-
-	b := newBeautifyUI(ctx, img, initial, actions, w.Invalidate)
-	var (
-		ops     op.Ops
-		closing bool
-	)
-	for {
-		switch e := w.Event().(type) {
-		case app.DestroyEvent:
-			b.wait()
-			if e.Err != nil {
-				return beautify.Style{}, nil, false, fmt.Errorf("beautify window: %w", e.Err)
-			}
-			if b.result == nil {
-				return beautify.Style{}, nil, false, nil
-			}
-			return b.style, b.result, true, nil
-		case app.FrameEvent:
-			gtx := app.NewContext(&ops, e)
-			done := b.layout(gtx)
-			e.Frame(gtx.Ops)
-			if (done || ctx.Err() != nil) && !closing {
-				closing = true
-				w.Perform(system.ActionClose)
-			}
-		}
+	b := newBeautifyUI(ctx, img, initial, actions)
+	ui.Invoke(b.build)
+	b.win.Wait(ctx)
+	b.tasks.Wait()
+	if b.result == nil {
+		return beautify.Style{}, nil, false, nil
 	}
+	return b.style, b.result, true, nil
 }
 
+// beautifyUI holds the style being edited. Only the GTK main thread
+// touches it; Copy and Save render in goroutines from a copy of the style.
 type beautifyUI struct {
 	ctx     context.Context
 	img     *image.RGBA
 	actions Actions
-	th      *material.Theme
 	style   beautify.Style
-	focused bool
 
 	// The preview renders a downscaled copy with a proportionally scaled
 	// style, and only when the style changes.
 	small        *image.RGBA
 	smallScale   float64
-	preview      paint.ImageOp
-	previewSize  image.Point
+	preview      *image.RGBA
 	previewStyle beautify.Style
-	previewOK    bool
+	previewSurf  *cairo.Surface
 
-	presets      []widget.Clickable
-	custom       widget.Clickable
 	pickerOpen   bool
-	picker       editor.ColorPicker
 	customColor  editor.SimpleColor
-	angle        widget.Float
-	padding      widget.Float
-	radius       widget.Float
-	shadow       widget.Float
-	aspects      []widget.Clickable
-	copyBtn      widget.Clickable
-	saveBtn      widget.Clickable
-	doneBtn      widget.Clickable
-	cancelBtn    widget.Clickable
-	controls     widget.List
 	errText      string
 	result       *image.RGBA
-	invalidate   func()
 	tasks        sync.WaitGroup
-	mu           sync.Mutex
 	busy         bool
 	status       string
 	maxRadiusPix int
+
+	// GTK widgets, nil until build.
+	win      *ui.Window
+	canvas   *gtk.DrawingArea
+	swatches []*gtk.ToggleButton
+	custom   *gtk.ToggleButton
+	picker   *editor.ColorPicker
+	sliders  struct {
+		angle, padding, radius, shadow *slider
+	}
+	aspects []*gtk.ToggleButton
+	statusL *gtk.Label
+	actBtns []*gtk.Button
+	syncing bool
 }
 
-func newBeautifyUI(ctx context.Context, img *image.RGBA, initial beautify.Style, actions Actions, invalidate func()) *beautifyUI {
+func newBeautifyUI(ctx context.Context, img *image.RGBA, initial beautify.Style, actions Actions) *beautifyUI {
 	b := &beautifyUI{
 		ctx:          ctx,
 		img:          img,
 		actions:      actions,
-		th:           ui.NewTheme(),
 		style:        initial,
-		presets:      make([]widget.Clickable, len(beautify.Presets)),
-		aspects:      make([]widget.Clickable, len(beautify.Aspects)),
-		invalidate:   invalidate,
 		maxRadiusPix: min(maxRadiusUI, min(img.Rect.Dx(), img.Rect.Dy())/2),
 	}
-	b.controls.Axis = layout.Vertical
 	b.small, b.smallScale = downscale(img, previewMax)
 	if s, ok := initial.Background.(beautify.Solid); ok {
 		b.customColor.C = s.Color
@@ -165,7 +124,6 @@ func newBeautifyUI(ctx context.Context, img *image.RGBA, initial beautify.Style,
 		b.customColor.C = color.NRGBA{R: 0x33, G: 0x41, B: 0x55, A: 0xff}
 	}
 	b.style.CornerRadius = min(b.style.CornerRadius, b.maxRadiusPix)
-	b.syncSliders()
 	return b
 }
 
@@ -182,160 +140,44 @@ func downscale(img *image.RGBA, maxSide int) (*image.RGBA, float64) {
 	return dst, float64(w) / float64(b.Dx())
 }
 
-func (b *beautifyUI) wait() { b.tasks.Wait() }
+// --- Style changes ---------------------------------------------------------
 
-// syncSliders shows the style's values on the sliders.
-func (b *beautifyUI) syncSliders() {
+func (b *beautifyUI) setPreset(i int) {
+	b.style.Background = beautify.Presets[i].Background
+	b.pickerOpen = false
+}
+
+// toggleCustom selects the custom colour and shows or hides its picker.
+func (b *beautifyUI) toggleCustom() {
+	b.pickerOpen = !b.pickerOpen
+	b.style.Background = beautify.Solid{Color: b.customColor.C}
+}
+
+// customChanged applies a colour picked for the custom background, which
+// is always opaque.
+func (b *beautifyUI) customChanged() {
+	b.customColor.C.A = 0xff
+	b.style.Background = beautify.Solid{Color: b.customColor.C}
+}
+
+func (b *beautifyUI) setAngle(deg float64) {
 	if g, ok := b.style.Background.(beautify.Gradient); ok {
-		b.angle.Value = float32(math.Mod(math.Mod(g.AngleDeg, 360)+360, 360) / 360)
-	}
-	b.padding.Value = float32(min(b.style.Padding, maxPaddingUI)) / maxPaddingUI
-	if b.maxRadiusPix > 0 {
-		b.radius.Value = float32(b.style.CornerRadius) / float32(b.maxRadiusPix)
-	}
-	b.shadow.Value = float32(min(b.style.Shadow.Blur, maxShadowUI)) / maxShadowUI
-	if b.style.Shadow.IsZero() {
-		b.shadow.Value = 0
+		g.AngleDeg = math.Round(deg)
+		b.style.Background = g
 	}
 }
 
-// update applies control changes to the style.
-func (b *beautifyUI) update(gtx layout.Context) {
-	for i := range b.presets {
-		if b.presets[i].Clicked(gtx) {
-			b.style.Background = beautify.Presets[i].Background
-			b.pickerOpen = false
-			b.syncSliders()
-		}
+func (b *beautifyUI) setShadow(blur int) {
+	if blur == 0 {
+		b.style.Shadow = beautify.Shadow{}
+		return
 	}
-	if b.custom.Clicked(gtx) {
-		b.pickerOpen = !b.pickerOpen
-		b.style.Background = beautify.Solid{Color: b.customColor.C}
-	}
-	if b.pickerOpen {
-		b.picker.Update(gtx, &b.customColor)
-		b.customColor.C.A = 0xff // backgrounds are opaque
-		b.style.Background = beautify.Solid{Color: b.customColor.C}
-	} else {
-		b.picker.Close()
-	}
-	if b.angle.Update(gtx) {
-		if g, ok := b.style.Background.(beautify.Gradient); ok {
-			g.AngleDeg = math.Round(float64(b.angle.Value) * 360)
-			b.style.Background = g
-		}
-	}
-	if b.padding.Update(gtx) {
-		b.style.Padding = int(math.Round(float64(b.padding.Value) * maxPaddingUI))
-	}
-	if b.radius.Update(gtx) {
-		b.style.CornerRadius = int(math.Round(float64(b.radius.Value) * float64(b.maxRadiusPix)))
-	}
-	if b.shadow.Update(gtx) {
-		blur := int(math.Round(float64(b.shadow.Value) * maxShadowUI))
-		if blur == 0 {
-			b.style.Shadow = beautify.Shadow{}
-		} else {
-			b.style.Shadow = beautify.Shadow{Blur: blur, OffsetY: blur * 3 / 8, Opacity: beautify.DefaultShadow.Opacity}
-		}
-	}
-	for i := range b.aspects {
-		if b.aspects[i].Clicked(gtx) {
-			b.style.Aspect = beautify.Aspects[i]
-		}
-	}
-}
-
-// layout draws the window and reports whether it should close.
-func (b *beautifyUI) layout(gtx layout.Context) bool {
-	if b.handleKeys(gtx) {
-		return true
-	}
-	b.update(gtx)
-	if b.copyBtn.Clicked(gtx) {
-		s := b.style
-		b.run(func() (string, error) { return b.copy(s) })
-	}
-	if b.saveBtn.Clicked(gtx) {
-		s := b.style
-		b.run(func() (string, error) { return b.save(s) })
-	}
-	if b.cancelBtn.Clicked(gtx) {
-		return true
-	}
-	if b.doneBtn.Clicked(gtx) && b.finish() {
-		return true
-	}
-	b.refreshPreview()
-
-	paint.FillShape(gtx.Ops, windowBg, clip.Rect{Max: gtx.Constraints.Max}.Op())
-	layout.Flex{}.Layout(gtx,
-		layout.Flexed(1, b.layoutPreview),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(panelWidthDp), gtx.Constraints.Max.Y))
-			paint.FillShape(gtx.Ops, panelBg, clip.Rect{Max: gtx.Constraints.Max}.Op())
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Flexed(1, b.layoutControls),
-				layout.Rigid(b.layoutFooter),
-			)
-		}),
-	)
-	return false
-}
-
-func (b *beautifyUI) handleKeys(gtx layout.Context) bool {
-	area := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
-	event.Op(gtx.Ops, b)
-	area.Pop()
-	if !b.focused {
-		gtx.Execute(key.FocusCmd{Tag: b})
-		b.focused = true
-	}
-	for {
-		ev, ok := gtx.Event(
-			key.FocusFilter{Target: b},
-			key.Filter{Focus: b, Name: key.NameEscape},
-			key.Filter{Focus: b, Name: key.NameReturn},
-			key.Filter{Focus: b, Name: "C", Required: key.ModShortcut},
-			key.Filter{Focus: b, Name: "S", Required: key.ModShortcut},
-			pointer.Filter{Target: b, Kinds: pointer.Press},
-		)
-		if !ok {
-			return false
-		}
-		switch e := ev.(type) {
-		case pointer.Event:
-			// Clicking the preview takes focus back from the hex field.
-			gtx.Execute(key.FocusCmd{Tag: b})
-		case key.Event:
-			if e.State != key.Press {
-				continue
-			}
-			switch e.Name {
-			case key.NameEscape:
-				if b.pickerOpen {
-					b.pickerOpen = false
-					continue
-				}
-				return true
-			case key.NameReturn:
-				if b.finish() {
-					return true
-				}
-			case "C":
-				s := b.style
-				b.run(func() (string, error) { return b.copy(s) })
-			case "S":
-				s := b.style
-				b.run(func() (string, error) { return b.save(s) })
-			}
-		}
-	}
+	b.style.Shadow = beautify.Shadow{Blur: blur, OffsetY: blur * 3 / 8, Opacity: beautify.DefaultShadow.Opacity}
 }
 
 // refreshPreview re-renders the preview when the style changed.
 func (b *beautifyUI) refreshPreview() {
-	if b.previewOK && stylesEqual(b.previewStyle, b.style) {
+	if b.preview != nil && stylesEqual(b.previewStyle, b.style) {
 		return
 	}
 	s := b.style.Scaled(b.smallScale)
@@ -346,9 +188,10 @@ func (b *beautifyUI) refreshPreview() {
 		return
 	}
 	b.errText = ""
-	b.preview = paint.NewImageOp(out)
-	b.previewSize = out.Rect.Size()
-	b.previewStyle, b.previewOK = b.style, true
+	if b.previewSurf != nil {
+		b.previewSurf.Close() // free the C buffer now, not at some GC
+	}
+	b.preview, b.previewStyle, b.previewSurf = out, b.style, nil
 }
 
 func stylesEqual(a, b beautify.Style) bool {
@@ -390,186 +233,285 @@ func (b *beautifyUI) save(s beautify.Style) (string, error) {
 	return "Saved " + filepath.Base(path), nil
 }
 
-// run executes fn off the UI goroutine and shows its outcome.
-func (b *beautifyUI) run(fn func() (string, error)) {
-	b.mu.Lock()
+// run executes fn off the main thread and shows its outcome.
+func (b *beautifyUI) run(fn func(beautify.Style) (string, error)) {
 	if b.busy {
-		b.mu.Unlock()
 		return
 	}
 	b.busy, b.status = true, "Working…"
-	b.mu.Unlock()
+	b.sync()
+	s := b.style
 	b.tasks.Add(1)
 	go func() {
 		defer b.tasks.Done()
-		msg, err := fn()
+		msg, err := fn(s)
 		if err != nil {
 			slog.Error("beautify action failed", "err", err)
 			msg = "Error: " + err.Error()
 		}
-		b.mu.Lock()
-		b.busy, b.status = false, msg
-		b.mu.Unlock()
-		b.invalidate()
+		ui.Post(func() {
+			b.busy, b.status = false, msg
+			b.sync()
+		})
 	}()
 }
 
-func (b *beautifyUI) layoutPreview(gtx layout.Context) layout.Dimensions {
-	size := gtx.Constraints.Max
-	if b.previewSize == (image.Point{}) {
-		return layout.Dimensions{Size: size}
-	}
-	area := image.Rectangle{Max: size}.Inset(gtx.Dp(24))
-	scale := math.Min(1, math.Min(float64(area.Dx())/float64(b.previewSize.X), float64(area.Dy())/float64(b.previewSize.Y)))
-	w, h := int(float64(b.previewSize.X)*scale), int(float64(b.previewSize.Y)*scale)
-	at := image.Pt(area.Min.X+(area.Dx()-w)/2, area.Min.Y+(area.Dy()-h)/2)
-	aff := f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(float32(scale), float32(scale))).Offset(f32.Pt(float32(at.X), float32(at.Y)))
-	st := op.Affine(aff).Push(gtx.Ops)
-	b.preview.Add(gtx.Ops)
-	paint.PaintOp{}.Add(gtx.Ops)
-	st.Pop()
-	return layout.Dimensions{Size: size}
-}
+// keyAction is what a key press does in the window.
+type keyAction int
 
-func (b *beautifyUI) layoutControls(gtx layout.Context) layout.Dimensions {
-	sections := []layout.Widget{
-		b.heading("Background"),
-		b.layoutSwatches,
-	}
-	if b.pickerOpen {
-		sections = append(sections, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return b.picker.Layout(gtx, b.th)
-			})
-		})
-	}
-	if g, ok := b.style.Background.(beautify.Gradient); ok {
-		sections = append(sections, b.slider("Gradient angle", fmt.Sprintf("%.0f°", g.AngleDeg), &b.angle))
-	}
-	shadow := "off"
-	if !b.style.Shadow.IsZero() {
-		shadow = fmt.Sprintf("%d px", b.style.Shadow.Blur)
-	}
-	sections = append(sections,
-		b.heading("Layout"),
-		b.slider("Padding", fmt.Sprintf("%d px", b.style.Padding), &b.padding),
-		b.slider("Corner radius", fmt.Sprintf("%d px", b.style.CornerRadius), &b.radius),
-		b.slider("Shadow", shadow, &b.shadow),
-		b.heading("Aspect ratio"),
-		b.layoutAspects,
-	)
-	return material.List(b.th, &b.controls).Layout(gtx, len(sections), func(gtx layout.Context, i int) layout.Dimensions {
-		return layout.Inset{Left: unit.Dp(18), Right: unit.Dp(18)}.Layout(gtx, sections[i])
-	})
-}
+const (
+	keyNone keyAction = iota
+	keyEscape
+	keyDone
+	keyCopy
+	keySave
+)
 
-func (b *beautifyUI) heading(text string) layout.Widget {
-	return func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: unit.Dp(18), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			l := material.Label(b.th, unit.Sp(14), text)
-			l.Color = headingColor
-			return l.Layout(gtx)
-		})
+func windowKey(k ui.Key) keyAction {
+	switch {
+	case k.Ctrl() && k.Val == gdk.KEY_c:
+		return keyCopy
+	case k.Ctrl() && k.Val == gdk.KEY_s:
+		return keySave
+	case !k.Plain():
+		return keyNone
+	case k.Val == gdk.KEY_Escape:
+		return keyEscape
+	case k.IsEnter():
+		return keyDone
+	default:
+		return keyNone
 	}
 }
 
-// layoutSwatches draws the preset backgrounds and the custom colour.
-func (b *beautifyUI) layoutSwatches(gtx layout.Context) layout.Dimensions {
-	side, gap := gtx.Dp(30), gtx.Dp(8)
-	perRow := max(1, (gtx.Constraints.Max.X+gap)/(side+gap))
-	n := len(b.presets) + 1
-	current := b.style.Background.String()
-	for i := range n {
-		at := image.Pt((i%perRow)*(side+gap), (i/perRow)*(side+gap))
-		st := op.Offset(at).Push(gtx.Ops)
-		sgtx := gtx
-		sgtx.Constraints = layout.Exact(image.Pt(side, side))
-		if i < len(b.presets) {
-			bg := beautify.Presets[i].Background
-			b.presets[i].Layout(sgtx, func(gtx layout.Context) layout.Dimensions {
-				return b.swatch(gtx, side, bg, bg.String() == current && !b.pickerOpen)
-			})
-		} else {
-			bg := beautify.Solid{Color: b.customColor.C}
-			b.custom.Layout(sgtx, func(gtx layout.Context) layout.Dimensions {
-				dims := b.swatch(gtx, side, bg, b.pickerOpen)
-				// A "+" marks the custom colour swatch.
-				c := side / 2
-				ui.FillRect(gtx.Ops, image.Rect(c-gtx.Dp(5), c-1, c+gtx.Dp(5), c+1), ui.Text)
-				ui.FillRect(gtx.Ops, image.Rect(c-1, c-gtx.Dp(5), c+1, c+gtx.Dp(5)), ui.Text)
-				return dims
-			})
+func (b *beautifyUI) handleKey(k ui.Key) bool {
+	switch windowKey(k) {
+	case keyEscape:
+		if b.pickerOpen {
+			b.pickerOpen = false
+			b.sync()
+			return true
 		}
-		st.Pop()
+		b.win.Close()
+	case keyDone:
+		b.done()
+	case keyCopy:
+		b.run(b.copy)
+	case keySave:
+		b.run(b.save)
+	case keyNone:
+		return false
 	}
-	rows := (n + perRow - 1) / perRow
-	return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, rows*(side+gap)-gap)}
+	return true
 }
 
-func (b *beautifyUI) swatch(gtx layout.Context, side int, bg beautify.Background, selected bool) layout.Dimensions {
-	pointer.CursorPointer.Add(gtx.Ops)
-	r := image.Rectangle{Max: image.Pt(side, side)}
-	radius := gtx.Dp(6)
-	cl := clip.UniformRRect(r, radius).Push(gtx.Ops)
+func (b *beautifyUI) done() {
+	if b.finish() {
+		b.win.Close()
+		return
+	}
+	b.sync()
+}
+
+// --- Drawing ---------------------------------------------------------------
+
+// drawPreview fits the preview, centred, inside the area with a margin.
+func (b *beautifyUI) drawPreview(cr *cairo.Context, size image.Point) {
+	ui.FillRect(cr, image.Rectangle{Max: size}, windowBg)
+	b.refreshPreview()
+	if b.preview == nil {
+		return
+	}
+	if b.previewSurf == nil {
+		b.previewSurf = ui.Surface(b.preview)
+	}
+	ps := b.preview.Rect.Size()
+	area := image.Rectangle{Max: size}.Inset(previewPadDp)
+	scale := math.Min(1, math.Min(float64(area.Dx())/float64(ps.X), float64(area.Dy())/float64(ps.Y)))
+	w, h := float64(ps.X)*scale, float64(ps.Y)*scale
+	cr.Save()
+	cr.Translate(float64(area.Min.X)+(float64(area.Dx())-w)/2, float64(area.Min.Y)+(float64(area.Dy())-h)/2)
+	cr.Scale(scale, scale)
+	cr.SetSource(ui.SurfacePattern(b.previewSurf, cairo.FilterGood))
+	cr.Paint()
+	cr.Restore()
+}
+
+// drawBackground fills r with a background as a swatch shows it.
+func drawBackground(cr *cairo.Context, r image.Rectangle, bg beautify.Background) {
 	switch bg := bg.(type) {
 	case beautify.Gradient:
-		paint.LinearGradientOp{Stop1: f32.Pt(0, 0), Color1: bg.From, Stop2: f32.Pt(float32(side), float32(side)), Color2: bg.To}.Add(gtx.Ops)
-		paint.PaintOp{}.Add(gtx.Ops)
+		grad, err := ui.LinearGradient(float64(r.Min.X), float64(r.Min.Y), float64(r.Max.X), float64(r.Max.Y), bg.From, bg.To)
+		if err != nil {
+			slog.Error("draw background swatch", "err", err)
+			return
+		}
+		cr.SetSource(grad)
+		cr.Rectangle(float64(r.Min.X), float64(r.Min.Y), float64(r.Dx()), float64(r.Dy()))
+		cr.Fill()
 	case beautify.Solid:
-		ui.FillRect(gtx.Ops, r, bg.Color)
+		ui.FillRect(cr, r, bg.Color)
 	default:
-		ui.FillRect(gtx.Ops, r, chipBg)
-	}
-	cl.Pop()
-	if selected {
-		w := max(2, gtx.Dp(2))
-		paint.FillShape(gtx.Ops, ui.Accent, clip.Stroke{Path: clip.UniformRRect(r, radius).Path(gtx.Ops), Width: float32(w)}.Op())
-	}
-	return layout.Dimensions{Size: r.Max}
-}
-
-// slider draws a labelled slider with its current value.
-func (b *beautifyUI) slider(label, value string, f *widget.Float) layout.Widget {
-	return func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Spacing: layout.SpaceBetween}.Layout(gtx,
-						layout.Rigid(material.Body2(b.th, label).Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							l := material.Body2(b.th, value)
-							l.Color = ui.TextMuted
-							return l.Layout(gtx)
-						}),
-					)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					s := material.Slider(b.th, f)
-					s.Color = ui.Accent
-					return s.Layout(gtx)
-				}),
-			)
-		})
+		ui.FillRect(cr, r, chipBg)
 	}
 }
 
-func (b *beautifyUI) layoutAspects(gtx layout.Context) layout.Dimensions {
-	children := make([]layout.FlexChild, len(b.aspects))
-	for i, a := range beautify.Aspects {
-		children[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				btn := material.Button(b.th, &b.aspects[i], aspectLabel(a))
-				btn.TextSize = unit.Sp(13)
-				btn.Inset = layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(10), Right: unit.Dp(10)}
-				btn.Background = chipBg
-				if b.style.Aspect == a {
-					btn.Background = ui.Accent
-				}
-				return btn.Layout(gtx)
-			})
-		})
+// --- GTK -------------------------------------------------------------------
+
+// slider is a labelled gtk.Scale with its current value.
+type slider struct {
+	box   *gtk.Box
+	scale *gtk.Scale
+	value *gtk.Label
+}
+
+func newSlider(label string, maxVal float64, onChange func(float64)) *slider {
+	s := &slider{
+		scale: gtk.NewScaleWithRange(gtk.OrientationHorizontal, 0, math.Max(1, maxVal), 1),
+		value: gtk.NewLabel(""),
 	}
-	return layout.Flex{}.Layout(gtx, children...)
+	s.scale.SetDrawValue(false)
+	s.scale.SetHExpand(true)
+	s.scale.ConnectValueChanged(func() { onChange(s.scale.Value()) })
+	s.value.AddCSSClass("muted")
+	name := gtk.NewLabel(label)
+	name.SetXAlign(0)
+	name.SetHExpand(true)
+	row := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	row.Append(name)
+	row.Append(s.value)
+	s.box = gtk.NewBox(gtk.OrientationVertical, 0)
+	s.box.SetMarginTop(4)
+	s.box.SetMarginBottom(4)
+	s.box.Append(row)
+	s.box.Append(s.scale)
+	return s
+}
+
+func (s *slider) set(v float64, text string) {
+	s.scale.SetValue(v)
+	s.value.SetText(text)
+}
+
+// build creates the window. It must run on the main thread.
+func (b *beautifyUI) build() {
+	b.win = ui.NewWindow(ui.WindowOptions{Title: WindowTitle, Width: 1100, Height: 680, MinWidth: 760, MinHeight: 480})
+
+	b.canvas = gtk.NewDrawingArea()
+	b.canvas.SetHExpand(true)
+	b.canvas.SetVExpand(true)
+	b.canvas.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) { b.drawPreview(cr, image.Pt(w, h)) })
+
+	controls := gtk.NewBox(gtk.OrientationVertical, 0)
+	controls.SetMarginStart(18)
+	controls.SetMarginEnd(18)
+	controls.Append(ui.Heading("Background"))
+	controls.Append(b.buildSwatches())
+	b.picker = editor.NewColorPicker(func() {
+		b.customChanged()
+		b.sync()
+	})
+	b.picker.Widget().SetMarginTop(8)
+	controls.Append(b.picker.Widget())
+	b.sliders.angle = newSlider("Gradient angle", 360, func(v float64) { b.change(func() { b.setAngle(v) }) })
+	controls.Append(b.sliders.angle.box)
+	controls.Append(ui.Heading("Layout"))
+	b.sliders.padding = newSlider("Padding", maxPaddingUI, func(v float64) {
+		b.change(func() { b.style.Padding = int(math.Round(v)) })
+	})
+	b.sliders.radius = newSlider("Corner radius", float64(b.maxRadiusPix), func(v float64) {
+		b.change(func() { b.style.CornerRadius = min(int(math.Round(v)), b.maxRadiusPix) })
+	})
+	b.sliders.shadow = newSlider("Shadow", maxShadowUI, func(v float64) {
+		b.change(func() { b.setShadow(int(math.Round(v))) })
+	})
+	for _, s := range []*slider{b.sliders.padding, b.sliders.radius, b.sliders.shadow} {
+		controls.Append(s.box)
+	}
+	controls.Append(ui.Heading("Aspect ratio"))
+	controls.Append(b.buildAspects())
+
+	scroll := gtk.NewScrolledWindow()
+	scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
+	scroll.SetVExpand(true)
+	scroll.SetChild(controls)
+
+	panel := gtk.NewBox(gtk.OrientationVertical, 0)
+	panel.SetSizeRequest(panelWidthDp, -1)
+	panel.Append(scroll)
+	panel.Append(b.buildFooter())
+
+	root := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	root.Append(b.canvas)
+	root.Append(panel)
+	b.win.SetChild(root)
+	ui.OnKey(&b.win.Widget, false, b.handleKey)
+	b.sync()
+	b.win.Present()
+}
+
+// change applies a control's change to the style, unless the change came
+// from sync itself.
+func (b *beautifyUI) change(apply func()) {
+	if b.syncing {
+		return
+	}
+	apply()
+	b.sync()
+}
+
+// buildSwatches lays out the preset backgrounds and the custom colour,
+// which a "+" marks.
+func (b *beautifyUI) buildSwatches() gtk.Widgetter {
+	flow := gtk.NewFlowBox()
+	flow.SetSelectionMode(gtk.SelectionNone)
+	flow.SetRowSpacing(8)
+	flow.SetColumnSpacing(8)
+	flow.SetMaxChildrenPerLine(8)
+	for i, p := range beautify.Presets {
+		btn := swatchButton(func(cr *cairo.Context, r image.Rectangle) { drawBackground(cr, r, p.Background) })
+		btn.ConnectClicked(func() { b.change(func() { b.setPreset(i) }) })
+		b.swatches = append(b.swatches, btn)
+		flow.Insert(btn, -1)
+	}
+	b.custom = swatchButton(func(cr *cairo.Context, r image.Rectangle) {
+		drawBackground(cr, r, beautify.Solid{Color: b.customColor.C})
+		c := r.Min.Add(r.Size().Div(2))
+		ui.FillRect(cr, image.Rect(c.X-5, c.Y-1, c.X+5, c.Y+1), ui.Text)
+		ui.FillRect(cr, image.Rect(c.X-1, c.Y-5, c.X+1, c.Y+5), ui.Text)
+	})
+	b.custom.SetTooltipText("Custom colour")
+	b.custom.ConnectClicked(func() { b.change(b.toggleCustom) })
+	flow.Insert(b.custom, -1)
+	return flow
+}
+
+func swatchButton(draw func(cr *cairo.Context, r image.Rectangle)) *gtk.ToggleButton {
+	da := gtk.NewDrawingArea()
+	da.SetContentWidth(swatchDp)
+	da.SetContentHeight(swatchDp)
+	da.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) {
+		r := image.Rect(0, 0, w, h)
+		ui.ClipRRect(cr, r, 6)
+		draw(cr, r)
+		cr.Restore()
+	})
+	btn := gtk.NewToggleButton()
+	btn.SetChild(da)
+	btn.SetCursor(ui.Cursor("pointer"))
+	return btn
+}
+
+func (b *beautifyUI) buildAspects() gtk.Widgetter {
+	row := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	for _, a := range beautify.Aspects {
+		btn := gtk.NewToggleButtonWithLabel(aspectLabel(a))
+		btn.AddCSSClass("chip")
+		btn.ConnectClicked(func() { b.change(func() { b.style.Aspect = a }) })
+		b.aspects = append(b.aspects, btn)
+		row.Append(btn)
+	}
+	return row
 }
 
 func aspectLabel(a beautify.Aspect) string {
@@ -579,45 +521,82 @@ func aspectLabel(a beautify.Aspect) string {
 	return string(a)
 }
 
-func (b *beautifyUI) layoutFooter(gtx layout.Context) layout.Dimensions {
-	b.mu.Lock()
-	status, busy := b.status, b.busy
-	b.mu.Unlock()
-	return layout.UniformInset(unit.Dp(16)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				text, c := status, ui.TextMuted
-				if b.errText != "" {
-					text, c = b.errText, errorColor
-				}
-				if text == "" {
-					return layout.Dimensions{}
-				}
-				l := material.Body2(b.th, text)
-				l.Color = c
-				return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, l.Layout)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				button := func(btn *widget.Clickable, label string, primary, needsIdle bool) layout.FlexChild {
-					return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if busy && needsIdle {
-							gtx = gtx.Disabled()
-						}
-						s := material.Button(b.th, btn, label)
-						s.Inset = layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(8), Left: unit.Dp(12), Right: unit.Dp(12)}
-						if !primary {
-							s.Background = chipBg
-						}
-						return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, s.Layout)
-					})
-				}
-				return layout.Flex{Spacing: layout.SpaceStart}.Layout(gtx,
-					button(&b.cancelBtn, "Cancel", false, false),
-					button(&b.copyBtn, "Copy", false, true),
-					button(&b.saveBtn, "Save", false, true),
-					button(&b.doneBtn, "Done", true, false),
-				)
-			}),
-		)
-	})
+func (b *beautifyUI) buildFooter() gtk.Widgetter {
+	b.statusL = gtk.NewLabel("")
+	b.statusL.SetXAlign(0)
+	b.statusL.SetWrap(true)
+
+	cancel := gtk.NewButtonWithLabel("Cancel")
+	cancel.ConnectClicked(b.win.Close)
+	copyBtn := gtk.NewButtonWithLabel("Copy")
+	copyBtn.ConnectClicked(func() { b.run(b.copy) })
+	saveBtn := gtk.NewButtonWithLabel("Save")
+	saveBtn.ConnectClicked(func() { b.run(b.save) })
+	doneBtn := gtk.NewButtonWithLabel("Done")
+	doneBtn.AddCSSClass("suggested-action")
+	doneBtn.ConnectClicked(b.done)
+	b.actBtns = []*gtk.Button{copyBtn, saveBtn}
+
+	buttons := gtk.NewBox(gtk.OrientationHorizontal, 6)
+	buttons.SetHAlign(gtk.AlignEnd)
+	for _, btn := range []*gtk.Button{cancel, copyBtn, saveBtn, doneBtn} {
+		buttons.Append(btn)
+	}
+	box := gtk.NewBox(gtk.OrientationVertical, 10)
+	ui.SetMargins(&box.Widget, 16)
+	box.Append(b.statusL)
+	box.Append(buttons)
+	return box
+}
+
+// sync shows the style on the controls and redraws the preview.
+func (b *beautifyUI) sync() {
+	if b.win == nil {
+		return
+	}
+	b.syncing = true
+	defer func() { b.syncing = false }()
+
+	current := b.style.Background.String()
+	for i, btn := range b.swatches {
+		btn.SetActive(!b.pickerOpen && beautify.Presets[i].Background.String() == current)
+	}
+	b.custom.SetActive(b.pickerOpen)
+	gtk.BaseWidget(b.custom.Child()).QueueDraw()
+	b.picker.Widget().SetVisible(b.pickerOpen)
+	if b.pickerOpen {
+		b.picker.Bind(&b.customColor)
+	}
+
+	g, gradient := b.style.Background.(beautify.Gradient)
+	b.sliders.angle.box.SetVisible(gradient)
+	if gradient {
+		b.sliders.angle.set(math.Mod(math.Mod(g.AngleDeg, 360)+360, 360), fmt.Sprintf("%.0f°", g.AngleDeg))
+	}
+	b.sliders.padding.set(float64(min(b.style.Padding, maxPaddingUI)), fmt.Sprintf("%d px", b.style.Padding))
+	b.sliders.radius.set(float64(b.style.CornerRadius), fmt.Sprintf("%d px", b.style.CornerRadius))
+	shadow := "off"
+	if !b.style.Shadow.IsZero() {
+		shadow = fmt.Sprintf("%d px", b.style.Shadow.Blur)
+	}
+	b.sliders.shadow.set(float64(min(b.style.Shadow.Blur, maxShadowUI)), shadow)
+	for i, btn := range b.aspects {
+		btn.SetActive(b.style.Aspect == beautify.Aspects[i])
+	}
+
+	b.refreshPreview()
+	text := b.status
+	b.statusL.RemoveCSSClass("error")
+	b.statusL.AddCSSClass("muted")
+	if b.errText != "" {
+		text = b.errText
+		b.statusL.RemoveCSSClass("muted")
+		b.statusL.AddCSSClass("error")
+	}
+	b.statusL.SetText(text)
+	b.statusL.SetVisible(text != "")
+	for _, btn := range b.actBtns {
+		btn.SetSensitive(!b.busy)
+	}
+	b.canvas.QueueDraw()
 }
