@@ -305,3 +305,37 @@ func TestStyleGestureIsOneUndoStep(t *testing.T) {
 		t.Fatal("one undo should revert the whole gesture")
 	}
 }
+
+func TestStyleControlsApply(t *testing.T) {
+	cases := []struct {
+		name         string
+		setup        func(c *Controller)
+		color, width bool
+	}{
+		{"hand with nothing selected", func(c *Controller) { c.SetTool(ToolSelect) }, false, false},
+		{"hand with a rectangle selected", func(c *Controller) {
+			c.SetTool(ToolRect)
+			c.Press(pt(10, 10))
+			c.Release(pt(50, 50), false)
+			c.SetTool(ToolSelect)
+			c.Press(pt(10, 30)) // on the outline
+			c.Release(pt(10, 30), false)
+		}, true, true},
+		{"pen", func(c *Controller) { c.SetTool(ToolPen) }, true, true},
+		{"counter", func(c *Controller) { c.SetTool(ToolCounter) }, true, true},
+		{"text", func(c *Controller) { c.SetTool(ToolText) }, true, false},
+		{"blur", func(c *Controller) { c.SetTool(ToolBlur) }, false, false},
+		{"pixelate", func(c *Controller) { c.SetTool(ToolPixelate) }, false, false},
+	}
+	for _, tc := range cases {
+		c := newTestController()
+		c.SetTolerance(4)
+		tc.setup(c)
+		if got := c.ColorApplies(); got != tc.color {
+			t.Errorf("%s: ColorApplies = %v, want %v", tc.name, got, tc.color)
+		}
+		if got := c.WidthApplies(); got != tc.width {
+			t.Errorf("%s: WidthApplies = %v, want %v", tc.name, got, tc.width)
+		}
+	}
+}

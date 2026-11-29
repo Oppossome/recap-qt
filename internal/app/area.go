@@ -12,6 +12,7 @@ import (
 	"github.com/Oppossome/goshot/internal/gui/quickaccess"
 	"github.com/Oppossome/goshot/internal/platform/capture"
 	"github.com/Oppossome/goshot/internal/platform/clipboard"
+	"github.com/Oppossome/goshot/internal/platform/ocr"
 	"github.com/Oppossome/goshot/internal/platform/placement"
 )
 
@@ -21,9 +22,22 @@ var ErrCancelled = overlay.ErrCancelled
 // CaptureAreaOptions configures an interactive capture.
 type CaptureAreaOptions struct {
 	Config config.Config
+	// ConfigPath, if set, is where Beautify stores the style the user
+	// picked, so the next Beautify starts from it.
+	ConfigPath string
 	// NoSave skips saving when committing with Enter, overriding the
 	// config; the capture can still be saved from the Quick Access popup.
 	NoSave bool
+	// Pin shows pins (Ctrl+P in the overlay, Pin in the popup); nil pins
+	// in this process and blocks until the pin closes.
+	Pin Pinner
+}
+
+func (o CaptureAreaOptions) pinner() Pinner {
+	if o.Pin != nil {
+		return o.Pin
+	}
+	return PinLocally(o.Config)
 }
 
 // CaptureAreaResult reports what the capture produced.
@@ -32,24 +46,14 @@ type CaptureAreaResult struct {
 	Rect image.Rectangle
 }
 
-// CaptureArea freezes the screen and lets the user select an area or window
-// and annotate it in place. Committing with Enter saves, copies and shows
-// the Quick Access popup; Ctrl+C only copies and Ctrl+S only saves. It must
-// run inside ui.Run because it opens windows.
+// CaptureArea opens the capture screen in Screenshot mode: the user selects
+// an area or window and annotates it in place. Committing with Enter saves,
+// copies and shows the Quick Access popup; Ctrl+C only copies, Ctrl+S only
+// saves and Ctrl+P only pins. The user may switch to another mode instead
+// (see Interactive). It must run inside ui.Run because it opens windows.
 func CaptureArea(ctx context.Context, opts CaptureAreaOptions) (CaptureAreaResult, error) {
-	frozen, err := grab(ctx, opts.Config.Backend, true)
-	if err != nil {
-		return CaptureAreaResult{}, err
-	}
-	stop := startPopupPlacement()
-	defer stop()
-
-	capt, err := overlay.Capture(ctx, overlay.Input{Image: frozen.image, Windows: frozen.windowRects()})
-	if err != nil {
-		return CaptureAreaResult{}, err
-	}
-	path, err := finishCapture(ctx, opts, capt.Image, capt.Action)
-	return CaptureAreaResult{Path: path, Rect: capt.Rect}, err
+	res, err := Interactive(ctx, InteractiveOptions{CaptureAreaOptions: opts, Mode: overlay.ModeScreenshot})
+	return CaptureAreaResult{Path: res.Path, Rect: res.Rect}, err
 }
 
 // CaptureFullScreen captures every screen without the selection overlay and
@@ -62,7 +66,7 @@ func CaptureFullScreen(ctx context.Context, opts CaptureAreaOptions) (CaptureAre
 	}
 	stop := startPopupPlacement()
 	defer stop()
-	path, err := finishCapture(ctx, opts, frozen.image, overlay.Commit)
+	path, err := finishCapture(ctx, opts, frozen.image, frozen.origin, overlay.Commit)
 	return CaptureAreaResult{Path: path, Rect: frozen.image.Rect}, err
 }
 
@@ -84,9 +88,14 @@ func startPopupPlacement() func() {
 }
 
 // finishCapture saves, copies and shows the popup for img as action and
-// the config dictate. It returns the saved path, if any.
-func finishCapture(ctx context.Context, opts CaptureAreaOptions, img *image.RGBA, action overlay.Action) (string, error) {
+// the config dictate, then handles the popup's Copy Text, Pin and
+// Beautify…. origin is where img was captured, in global screen pixels.
+// It returns the saved path, if any.
+func finishCapture(ctx context.Context, opts CaptureAreaOptions, img *image.RGBA, origin image.Point, action overlay.Action) (string, error) {
 	cfg := opts.Config
+	if action == overlay.PinOnly {
+		return "", opts.pinner()(ctx, img, &origin)
+	}
 	save, copyImg, popup := commitPlan(action, cfg.AfterCapture, opts.NoSave)
 	saveImage := saver(cfg)
 	var path string
@@ -105,11 +114,66 @@ func finishCapture(ctx context.Context, opts CaptureAreaOptions, img *image.RGBA
 	if !popup {
 		return path, nil
 	}
-	_, err := quickaccess.Show(ctx,
-		quickaccess.Item{Image: img, SavedPath: path},
-		quickaccess.Options{Timeout: cfg.PopupTimeout.Duration},
-		quickaccess.Actions{Copy: clipboard.WriteImage, Save: saveImage})
-	return path, err
+	canOCR := ocr.RequireTesseract() == nil
+	for {
+		outcome, err := quickaccess.Show(ctx,
+			quickaccess.Item{Image: img, SavedPath: path},
+			quickaccess.Options{Timeout: cfg.PopupTimeout.Duration},
+			quickaccess.Actions{
+				Copy: clipboard.WriteImage,
+				Save: func(img image.Image) (string, error) {
+					p, err := saveImage(img)
+					if err == nil {
+						path = p
+					}
+					return p, err
+				},
+				CanOCR: canOCR,
+			})
+		if err != nil {
+			return path, err
+		}
+		switch outcome {
+		case quickaccess.OCR:
+			if _, err := copyText(ctx, cfg, img); err != nil && !errors.Is(err, ErrNoText) {
+				slog.Error("copy text", "err", err)
+				notifyError(ctx, "Could not copy the text", err)
+			}
+		case quickaccess.Pin:
+			return path, opts.pinner()(ctx, img, &origin)
+		case quickaccess.Beautify:
+			out, ok, err := beautifyCapture(ctx, opts, img)
+			if err != nil {
+				return path, err
+			}
+			if !ok {
+				continue // cancelled: back to the popup
+			}
+			img = out
+			if err := updateCapture(ctx, img, path, cfg.AfterCapture.Copy); err != nil {
+				return path, err
+			}
+		default:
+			return path, nil
+		}
+	}
+}
+
+// updateCapture applies a changed image to what the capture already
+// produced: the saved file is replaced atomically, and the image is copied
+// again when auto-copy is on.
+func updateCapture(ctx context.Context, img *image.RGBA, path string, recopy bool) error {
+	if path != "" {
+		if err := replaceImage(path, img); err != nil {
+			return fmt.Errorf("update saved capture: %w", err)
+		}
+	}
+	if recopy {
+		if err := clipboard.WriteImage(ctx, img); err != nil {
+			return fmt.Errorf("copy to clipboard: %w", err)
+		}
+	}
+	return nil
 }
 
 // commitPlan decides what to do with a finished capture. Ctrl+C and Ctrl+S

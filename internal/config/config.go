@@ -13,6 +13,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/Oppossome/goshot/internal/beautify"
 	"github.com/Oppossome/goshot/internal/output"
 	"github.com/Oppossome/goshot/internal/platform/capture"
 	"github.com/Oppossome/goshot/internal/platform/hotkey"
@@ -35,6 +36,10 @@ type Config struct {
 	Hotkeys Hotkeys `toml:"hotkeys"`
 	// Recording configures screen recording.
 	Recording Recording `toml:"recording"`
+	// OCR configures text recognition.
+	OCR OCR `toml:"ocr"`
+	// Beautify is the background style for Beautify (and auto-beautify).
+	Beautify Beautify `toml:"beautify"`
 }
 
 // AfterCapture configures what committing a capture does.
@@ -42,6 +47,9 @@ type AfterCapture struct {
 	Save      bool `toml:"save"`
 	Copy      bool `toml:"copy"`
 	ShowPopup bool `toml:"show_popup"`
+	// Beautify applies the stored [beautify] style to area captures
+	// before they are saved, copied and shown.
+	Beautify bool `toml:"beautify"`
 }
 
 // Hotkeys are the global shortcuts, written like "Ctrl+Shift+4".
@@ -52,6 +60,8 @@ type Hotkeys struct {
 	// while recording stops it.
 	RecordArea   string `toml:"record_area"`
 	RecordScreen string `toml:"record_screen"`
+	// OCR selects an area and copies its text.
+	OCR string `toml:"ocr"`
 }
 
 // Duration is a time.Duration written as text ("10s") in TOML.
@@ -79,6 +89,8 @@ func Default() Config {
 		AfterCapture: AfterCapture{Save: true, Copy: true, ShowPopup: true},
 		Hotkeys:      Hotkeys{CaptureArea: "Print", CaptureScreen: "Shift+Print", RecordArea: "Ctrl+Print"},
 		Recording:    Recording{Format: RecordMP4, FPS: 30, Cursor: true, Countdown: Duration{3 * time.Second}},
+		OCR:          OCR{Languages: []string{"eng"}},
+		Beautify:     BeautifyFromStyle(beautify.Default()),
 	}
 }
 
@@ -106,6 +118,10 @@ func (c Config) Validate() error {
 	}
 	errs = append(errs, c.Hotkeys.validate()...)
 	errs = append(errs, c.Recording.validate()...)
+	errs = append(errs, c.OCR.validate()...)
+	if _, err := c.Beautify.Style(); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
 }
 
@@ -115,6 +131,7 @@ func (h Hotkeys) validate() []error {
 	for name, s := range map[string]string{
 		"capture_area": h.CaptureArea, "capture_screen": h.CaptureScreen,
 		"record_area": h.RecordArea, "record_screen": h.RecordScreen,
+		"ocr": h.OCR,
 	} {
 		hk, err := hotkey.Parse(s)
 		if err != nil {
@@ -231,6 +248,10 @@ type Recording struct {
 	FPS int `toml:"fps"`
 	// Cursor records the mouse pointer.
 	Cursor bool `toml:"cursor"`
+	// SystemAudio records what the computer plays (Linux only).
+	SystemAudio bool `toml:"system_audio"`
+	// Microphone records the default microphone.
+	Microphone bool `toml:"microphone"`
 	// Countdown before recording starts (0 to start immediately).
 	Countdown Duration `toml:"countdown"`
 }
@@ -247,4 +268,80 @@ func (r Recording) validate() []error {
 		errs = append(errs, fmt.Errorf("recording.countdown: %v is outside 0s to 10s", d))
 	}
 	return errs
+}
+
+// OCR configures text recognition.
+type OCR struct {
+	// Languages are tesseract language codes; each must be installed.
+	Languages []string `toml:"languages"`
+}
+
+func (o OCR) validate() []error {
+	if len(o.Languages) == 0 {
+		return []error{errors.New("ocr.languages: list at least one tesseract language, e.g. [\"eng\"]")}
+	}
+	var errs []error
+	for _, l := range o.Languages {
+		if !validLanguageCode(l) {
+			errs = append(errs, fmt.Errorf("ocr.languages: %q is not a tesseract language code", l))
+		}
+	}
+	return errs
+}
+
+// validLanguageCode accepts codes like "eng", "chi_sim" or "script/Latin".
+func validLanguageCode(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		ok := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '/' || r == '-'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// Beautify is the [beautify] table: the style Beautify starts from.
+type Beautify struct {
+	// Background is solid:#RRGGBB, gradient:#from,#to,angle or image:/path.
+	Background   string `toml:"background"`
+	Padding      int    `toml:"padding"`
+	CornerRadius int    `toml:"corner_radius"`
+	Shadow       bool   `toml:"shadow"`
+	// Aspect is auto, 16:9, 4:3 or 1:1.
+	Aspect string `toml:"aspect"`
+}
+
+// Style converts the table into a validated style.
+func (b Beautify) Style() (beautify.Style, error) {
+	bg, err := beautify.ParseBackground(b.Background)
+	if err != nil {
+		return beautify.Style{}, fmt.Errorf("beautify.%w", err)
+	}
+	aspect, err := beautify.ParseAspect(b.Aspect)
+	if err != nil {
+		return beautify.Style{}, fmt.Errorf("beautify.%w", err)
+	}
+	s := beautify.Style{Background: bg, Padding: b.Padding, CornerRadius: b.CornerRadius, Aspect: aspect}
+	if b.Shadow {
+		s.Shadow = beautify.DefaultShadow
+	}
+	if err := s.Validate(); err != nil {
+		return beautify.Style{}, fmt.Errorf("beautify: %w", err)
+	}
+	return s, nil
+}
+
+// BeautifyFromStyle stores s as a [beautify] table. The table records only
+// whether there is a shadow, so any shadow becomes the default one.
+func BeautifyFromStyle(s beautify.Style) Beautify {
+	return Beautify{
+		Background:   s.Background.String(),
+		Padding:      s.Padding,
+		CornerRadius: s.CornerRadius,
+		Shadow:       !s.Shadow.IsZero(),
+		Aspect:       string(s.Aspect),
+	}
 }

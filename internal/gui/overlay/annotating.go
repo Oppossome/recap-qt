@@ -125,6 +125,8 @@ func (o *overlayUI) finish(act editor.Action) outcome {
 		action = CopyOnly
 	case editor.ActionSave:
 		action = SaveOnly
+	case editor.ActionPin:
+		action = PinOnly
 	default:
 		return outcomePending
 	}

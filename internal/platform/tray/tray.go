@@ -15,6 +15,8 @@ type Menu struct {
 	CaptureScreen func()
 	RecordArea    func()
 	RecordScreen  func()
+	CaptureText   func()
+	CloseAllPins  func()
 	StopRecording func()
 	OpenFolder    func()
 	Settings      func()
@@ -53,10 +55,13 @@ func onReady(m Menu) {
 	}{
 		{title: "Capture Area", tip: "Select an area or window to capture", action: m.CaptureArea},
 		{title: "Capture Screen", tip: "Capture all screens", action: m.CaptureScreen},
+		{title: "Capture Text", tip: "Select an area and copy its text", action: m.CaptureText},
 		{separator: true},
 		{title: "Record Area", tip: "Select an area to record", action: m.RecordArea},
 		{title: "Record Screen", tip: "Record all screens", action: m.RecordScreen},
 		{title: "Stop Recording", tip: "Stop and save the current recording", action: m.StopRecording},
+		{separator: true},
+		{title: "Close All Pins", tip: "Close every pinned capture", action: m.CloseAllPins},
 		{separator: true},
 		{title: "Open Screenshots Folder", action: m.OpenFolder},
 		{title: "Settings…", action: m.Settings},

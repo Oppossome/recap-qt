@@ -2,6 +2,7 @@ package record
 
 import (
 	"image"
+	"slices"
 	"testing"
 
 	"github.com/godbus/dbus/v5"
@@ -33,7 +34,7 @@ func TestCropForKeepsEvenSizeAndClamps(t *testing.T) {
 }
 
 func TestGstArgs(t *testing.T) {
-	args := gstArgs(42, cropBox{1, 2, 3, 4}, 30, "/tmp/seg.mkv")
+	args := gstArgs(42, cropBox{1, 2, 3, 4}, 30, Audio{}, "/tmp/seg.mkv")
 	for _, want := range [][]string{
 		{"pipewiresrc", "fd=3", "path=42"},
 		{"videocrop", "left=1", "top=2", "right=3", "bottom=4"},
@@ -42,6 +43,9 @@ func TestGstArgs(t *testing.T) {
 		if !containsRun(args, want) {
 			t.Errorf("args %v missing %v", args, want)
 		}
+	}
+	if slices.Contains(args, "pulsesrc") {
+		t.Error("no audio was requested")
 	}
 	if args[0] != "-e" {
 		t.Error("-e is needed so SIGINT finishes the file")
@@ -62,5 +66,32 @@ func TestParseStreams(t *testing.T) {
 	}
 	if _, _, err := parseStreams(dbus.MakeVariant([]stream{})); err == nil {
 		t.Fatal("empty streams: expected error")
+	}
+}
+
+func TestGstArgsAudio(t *testing.T) {
+	one := gstArgs(42, cropBox{}, 30, Audio{Mic: true}, "/tmp/seg.mkv")
+	for _, want := range [][]string{
+		{"matroskamux", "name=mux"},
+		{"h264parse", "!", "queue", "!", "mux."},
+		{"pulsesrc", "device=default", "!", "audioconvert", "!", "audioresample", "!", "opusenc", "!", "queue", "!", "mux."},
+	} {
+		if !containsRun(one, want) {
+			t.Errorf("mic: args %v missing %v", one, want)
+		}
+	}
+	if slices.Contains(one, "audiomixer") {
+		t.Error("one source needs no mixer")
+	}
+
+	both := gstArgs(42, cropBox{}, 30, Audio{System: true, Mic: true}, "/tmp/seg.mkv")
+	for _, want := range [][]string{
+		{"audiomixer", "name=amix", "!", "audioconvert", "!", "audioresample", "!", "opusenc", "!", "queue", "!", "mux."},
+		{"pulsesrc", "device=@DEFAULT_MONITOR@", "!", "audioconvert", "!", "audioresample", "!", "queue", "!", "amix."},
+		{"pulsesrc", "device=default", "!", "audioconvert", "!", "audioresample", "!", "queue", "!", "amix."},
+	} {
+		if !containsRun(both, want) {
+			t.Errorf("both: args %v missing %v", both, want)
+		}
 	}
 }

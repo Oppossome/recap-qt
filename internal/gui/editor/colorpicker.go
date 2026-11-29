@@ -44,8 +44,9 @@ const (
 // ColorPicker is the popover with a saturation/value square, hue and
 // opacity sliders, a hex field and recently used colours.
 type ColorPicker struct {
-	target colorTarget
-	hsv    HSV
+	target        colorTarget
+	noFillAllowed bool
+	hsv           HSV
 
 	svTag, hueTag, alphaTag int // distinct addresses used as event tags
 	dragging                pickerArea
@@ -76,21 +77,66 @@ func (p *ColorPicker) open(target colorTarget) {
 	p.hexBad = false
 }
 
-// current is the colour the picker edits, read from the controller.
-func (p *ColorPicker) current(ctrl *Controller) color.NRGBA {
-	if p.target == targetBackground {
-		return ctrl.Background()
-	}
-	return ctrl.Foreground()
+// ColorBinding is the colour a ColorPicker edits.
+type ColorBinding interface {
+	Color() color.NRGBA
+	SetColor(c color.NRGBA)
+	// BeginGesture and EndGesture bracket a drag through the picker, so
+	// the whole drag can count as one change.
+	BeginGesture()
+	EndGesture()
+	// AllowNoFill offers the "no fill" swatch.
+	AllowNoFill() bool
 }
 
-func (p *ColorPicker) apply(ctrl *Controller, c color.NRGBA) {
-	if p.target == targetBackground {
-		ctrl.SetBackground(c)
+// SimpleColor is a ColorBinding for a plain colour value.
+type SimpleColor struct {
+	C color.NRGBA
+}
+
+// Color implements ColorBinding.
+func (s *SimpleColor) Color() color.NRGBA { return s.C }
+
+// SetColor implements ColorBinding.
+func (s *SimpleColor) SetColor(c color.NRGBA) { s.C = c }
+
+// BeginGesture implements ColorBinding.
+func (*SimpleColor) BeginGesture() {}
+
+// EndGesture implements ColorBinding.
+func (*SimpleColor) EndGesture() {}
+
+// AllowNoFill implements ColorBinding.
+func (*SimpleColor) AllowNoFill() bool { return false }
+
+// controllerColor binds the picker to the controller's foreground or
+// background colour.
+type controllerColor struct {
+	ctrl   *Controller
+	target colorTarget
+}
+
+func (c controllerColor) Color() color.NRGBA {
+	if c.target == targetBackground {
+		return c.ctrl.Background()
+	}
+	return c.ctrl.Foreground()
+}
+
+func (c controllerColor) SetColor(col color.NRGBA) {
+	if c.target == targetBackground {
+		c.ctrl.SetBackground(col)
 	} else {
-		ctrl.SetForeground(c)
+		c.ctrl.SetForeground(col)
 	}
 }
+
+func (c controllerColor) BeginGesture()     { c.ctrl.BeginStyleGesture() }
+func (c controllerColor) EndGesture()       { c.ctrl.EndStyleGesture() }
+func (c controllerColor) AllowNoFill() bool { return c.target == targetBackground }
+
+// Close ends editing the hex field; call it when the picker is hidden.
+func (p *ColorPicker) Close() { p.hexActive = false }
 
 func (p *ColorPicker) remember(c color.NRGBA) {
 	if c.A == 0 {
@@ -108,11 +154,11 @@ func (p *ColorPicker) remember(c color.NRGBA) {
 // sync loads the controller's colour unless the user is mid-edit. The hue
 // is kept when the new colour has no hue (grey, black), so dragging to a
 // corner of the square does not reset the hue slider.
-func (p *ColorPicker) sync(ctrl *Controller) {
+func (p *ColorPicker) sync(b ColorBinding) {
 	if p.dragging != areaNone {
 		return
 	}
-	cur := p.current(ctrl)
+	cur := b.Color()
 	if p.hsv.NRGBA() != cur {
 		next := ToHSV(cur)
 		if next.S == 0 || next.V == 0 {
@@ -131,26 +177,27 @@ func (p *ColorPicker) sync(ctrl *Controller) {
 }
 
 // Update handles picker input.
-func (p *ColorPicker) Update(gtx layout.Context, ctrl *Controller) {
-	p.sync(ctrl)
-	p.updateDrag(gtx, ctrl, &p.svTag, areaSV)
-	p.updateDrag(gtx, ctrl, &p.hueTag, areaHue)
-	p.updateDrag(gtx, ctrl, &p.alphaTag, areaAlpha)
+func (p *ColorPicker) Update(gtx layout.Context, b ColorBinding) {
+	p.noFillAllowed = b.AllowNoFill()
+	p.sync(b)
+	p.updateDrag(gtx, b, &p.svTag, areaSV)
+	p.updateDrag(gtx, b, &p.hueTag, areaHue)
+	p.updateDrag(gtx, b, &p.alphaTag, areaAlpha)
 
 	for i := range p.recent {
 		if p.recentBtns[i].Clicked(gtx) {
 			c := p.recent[i]
-			p.apply(ctrl, c)
+			b.SetColor(c)
 			p.remember(c)
 		}
 	}
-	if p.noFill.Clicked(gtx) && p.target == targetBackground {
-		ctrl.SetBackground(NoFill)
+	if p.noFill.Clicked(gtx) && p.noFillAllowed {
+		b.SetColor(NoFill)
 	}
-	p.updateHex(gtx, ctrl)
+	p.updateHex(gtx, b)
 }
 
-func (p *ColorPicker) updateDrag(gtx layout.Context, ctrl *Controller, tag *int, area pickerArea) {
+func (p *ColorPicker) updateDrag(gtx layout.Context, b ColorBinding, tag *int, area pickerArea) {
 	for {
 		ev, ok := gtx.Event(pointer.Filter{Target: tag, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel})
 		if !ok {
@@ -164,18 +211,18 @@ func (p *ColorPicker) updateDrag(gtx layout.Context, ctrl *Controller, tag *int,
 		case pointer.Press:
 			p.dragging = area
 			p.hexActive = false
-			ctrl.BeginStyleGesture()
-			p.setFrom(ctrl, area, pe.Position)
+			b.BeginGesture()
+			p.setFrom(b, area, pe.Position)
 		case pointer.Drag:
 			if p.dragging == area {
-				p.setFrom(ctrl, area, pe.Position)
+				p.setFrom(b, area, pe.Position)
 			}
 		case pointer.Release, pointer.Cancel:
 			if p.dragging == area {
 				if pe.Kind == pointer.Release {
-					p.setFrom(ctrl, area, pe.Position)
+					p.setFrom(b, area, pe.Position)
 				}
-				ctrl.EndStyleGesture()
+				b.EndGesture()
 				p.dragging = areaNone
 				p.remember(p.hsv.NRGBA())
 			}
@@ -191,7 +238,7 @@ const (
 )
 
 // setFrom maps a pointer position (local to the area) to a colour.
-func (p *ColorPicker) setFrom(ctrl *Controller, area pickerArea, pos f32.Point) {
+func (p *ColorPicker) setFrom(b ColorBinding, area pickerArea, pos f32.Point) {
 	w := float64(p.width)
 	if w <= 0 {
 		return
@@ -206,12 +253,12 @@ func (p *ColorPicker) setFrom(ctrl *Controller, area pickerArea, pos f32.Point) 
 	case areaAlpha:
 		p.hsv.A = fx
 	}
-	p.apply(ctrl, p.hsv.NRGBA())
+	b.SetColor(p.hsv.NRGBA())
 }
 
 func clamp01(v float64) float64 { return math.Max(0, math.Min(1, v)) }
 
-func (p *ColorPicker) updateHex(gtx layout.Context, ctrl *Controller) {
+func (p *ColorPicker) updateHex(gtx layout.Context, b ColorBinding) {
 	if gtx.Focused(&p.hex) {
 		p.hexActive = true
 	}
@@ -229,7 +276,7 @@ func (p *ColorPicker) updateHex(gtx layout.Context, ctrl *Controller) {
 				p.hexBad = true
 				continue
 			}
-			p.apply(ctrl, c)
+			b.SetColor(c)
 			p.remember(c)
 			p.hexActive = false
 		}
@@ -375,7 +422,7 @@ func (p *ColorPicker) layoutHexRow(gtx layout.Context, th *material.Theme, r ima
 	st.Pop()
 
 	// "No fill" (background only).
-	if p.target != targetBackground {
+	if !p.noFillAllowed {
 		return
 	}
 	nf := image.Rect(r.Max.X-r.Dy(), r.Min.Y, r.Max.X, r.Max.Y)

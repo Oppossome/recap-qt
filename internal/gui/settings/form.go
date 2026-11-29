@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Oppossome/goshot/internal/config"
 	"github.com/Oppossome/goshot/internal/output"
@@ -27,10 +28,21 @@ type Form struct {
 	HotkeyScreen    string
 	HotkeyRecArea   string
 	HotkeyRecScreen string
-	RecordFormat    string
-	CountdownSecs   string
-	Backend         string
-	StartAtLogin    bool
+	HotkeyOCR       string
+	// OCRLanguages are tesseract codes separated by spaces or commas.
+	OCRLanguages  string
+	AutoBeautify  bool
+	BgString      string
+	Padding       string
+	CornerRadius  string
+	Shadow        bool
+	Aspect        string
+	RecordFormat  string
+	CountdownSecs string
+	SystemAudio   bool
+	Microphone    bool
+	Backend       string
+	StartAtLogin  bool
 }
 
 // FormFromConfig fills a form from cfg and the autostart state.
@@ -46,8 +58,18 @@ func FormFromConfig(cfg config.Config, startAtLogin bool) Form {
 		HotkeyScreen:    cfg.Hotkeys.CaptureScreen,
 		HotkeyRecArea:   cfg.Hotkeys.RecordArea,
 		HotkeyRecScreen: cfg.Hotkeys.RecordScreen,
+		HotkeyOCR:       cfg.Hotkeys.OCR,
+		OCRLanguages:    strings.Join(cfg.OCR.Languages, " "),
+		AutoBeautify:    cfg.AfterCapture.Beautify,
+		BgString:        cfg.Beautify.Background,
+		Padding:         strconv.Itoa(cfg.Beautify.Padding),
+		CornerRadius:    strconv.Itoa(cfg.Beautify.CornerRadius),
+		Shadow:          cfg.Beautify.Shadow,
+		Aspect:          cfg.Beautify.Aspect,
 		RecordFormat:    string(cfg.Recording.Format),
 		CountdownSecs:   strconv.FormatFloat(cfg.Recording.Countdown.Seconds(), 'f', -1, 64),
+		SystemAudio:     cfg.Recording.SystemAudio,
+		Microphone:      cfg.Recording.Microphone,
 		Backend:         string(cfg.Backend),
 		StartAtLogin:    startAtLogin,
 	}
@@ -71,7 +93,7 @@ func (f Form) ToConfig(base config.Config) (config.Config, error) {
 	} else {
 		cfg.PopupTimeout = config.Duration{Duration: time.Duration(secs * float64(time.Second))}
 	}
-	cfg.AfterCapture = config.AfterCapture{Save: f.Save, Copy: f.Copy, ShowPopup: f.ShowPopup}
+	cfg.AfterCapture = config.AfterCapture{Save: f.Save, Copy: f.Copy, ShowPopup: f.ShowPopup, Beautify: f.AutoBeautify}
 	for _, hk := range []struct {
 		name string
 		in   string
@@ -81,6 +103,7 @@ func (f Form) ToConfig(base config.Config) (config.Config, error) {
 		{"capture screen hotkey", f.HotkeyScreen, &cfg.Hotkeys.CaptureScreen},
 		{"record area hotkey", f.HotkeyRecArea, &cfg.Hotkeys.RecordArea},
 		{"record screen hotkey", f.HotkeyRecScreen, &cfg.Hotkeys.RecordScreen},
+		{"OCR hotkey", f.HotkeyOCR, &cfg.Hotkeys.OCR},
 	} {
 		h, err := hotkey.Parse(hk.in)
 		if err != nil {
@@ -90,11 +113,14 @@ func (f Form) ToConfig(base config.Config) (config.Config, error) {
 		*hk.dst = h.String()
 	}
 	cfg.Recording.Format = config.RecordFormat(f.RecordFormat) // validated below
+	cfg.Recording.SystemAudio, cfg.Recording.Microphone = f.SystemAudio, f.Microphone
 	if secs, err := strconv.ParseFloat(strings.TrimSpace(f.CountdownSecs), 64); err != nil {
 		errs = append(errs, fmt.Errorf("recording countdown: %q is not a number of seconds", f.CountdownSecs))
 	} else {
 		cfg.Recording.Countdown = config.Duration{Duration: time.Duration(secs * float64(time.Second))}
 	}
+	cfg.OCR.Languages = strings.FieldsFunc(f.OCRLanguages, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+	errs = append(errs, f.beautify(&cfg.Beautify)...)
 	if b, err := capture.ParseBackend(f.Backend); err != nil {
 		errs = append(errs, err)
 	} else {
@@ -107,4 +133,24 @@ func (f Form) ToConfig(base config.Config) (config.Config, error) {
 		return config.Config{}, err
 	}
 	return cfg, nil
+}
+
+// beautify fills the [beautify] table; the values are validated with the
+// rest of the config.
+func (f Form) beautify(b *config.Beautify) []error {
+	var errs []error
+	b.Background = strings.TrimSpace(f.BgString)
+	b.Shadow = f.Shadow
+	b.Aspect = f.Aspect
+	if v, err := strconv.Atoi(strings.TrimSpace(f.Padding)); err != nil {
+		errs = append(errs, fmt.Errorf("beautify padding: %q is not a whole number of pixels", f.Padding))
+	} else {
+		b.Padding = v
+	}
+	if v, err := strconv.Atoi(strings.TrimSpace(f.CornerRadius)); err != nil {
+		errs = append(errs, fmt.Errorf("beautify corner radius: %q is not a whole number of pixels", f.CornerRadius))
+	} else {
+		b.CornerRadius = v
+	}
+	return errs
 }

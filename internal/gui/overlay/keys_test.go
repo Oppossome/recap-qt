@@ -131,8 +131,8 @@ func TestHandToolDragsSelection(t *testing.T) {
 	}
 }
 
-func TestSelectOnlyFinishesOnSelection(t *testing.T) {
-	o := newOverlayUI(Input{Image: image.NewRGBA(image.Rect(0, 0, 1200, 900)), SelectOnly: true})
+func TestRecordModeFinishesOnSelection(t *testing.T) {
+	o := newOverlayUI(Input{Image: image.NewRGBA(image.Rect(0, 0, 1200, 900)), Mode: ModeRecord, Audio: AudioChoice{Mic: true}})
 	var r input.Router
 	frames(o, &r, 2)
 	r.Queue(
@@ -143,7 +143,110 @@ func TestSelectOnlyFinishesOnSelection(t *testing.T) {
 	if res := frames(o, &r, 1); res != outcomeFinished {
 		t.Fatalf("outcome %v, want finished", res)
 	}
+	if o.result.Mode != ModeRecord || o.result.Audio != (AudioChoice{Mic: true}) {
+		t.Fatalf("result mode %v audio %+v", o.result.Mode, o.result.Audio)
+	}
 	if o.annotation.active || o.result.Rect != image.Rect(100, 100, 401, 301) || o.result.Image != nil {
 		t.Fatalf("annotating %v result %+v", o.annotation.active, o.result)
+	}
+}
+
+func TestCtrlPPinsWithoutPenTool(t *testing.T) {
+	o, c := annotatingOverlay(t)
+	var r input.Router
+	frames(o, &r, 3)
+
+	r.Queue(key.Event{Name: "P", State: key.Press, Modifiers: key.ModShortcut})
+	if res := frames(o, &r, 1); res != outcomeFinished {
+		t.Fatalf("Ctrl+P: outcome %v, want finished", res)
+	}
+	if o.result.Action != PinOnly || o.result.Image == nil {
+		t.Fatalf("Ctrl+P: action %v, image %v", o.result.Action, o.result.Image != nil)
+	}
+	if c.Tool() == editor.ToolPen {
+		t.Error("Ctrl+P also selected the pen tool")
+	}
+}
+
+func dragSelect(r *input.Router, from, to f32.Point) {
+	r.Queue(
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: from},
+		pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: to},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: to},
+	)
+}
+
+func TestModeKeysPickTheMode(t *testing.T) {
+	o := newOverlayUI(Input{Image: image.NewRGBA(image.Rect(0, 0, 1200, 900)), SystemAudioAvailable: true})
+	var r input.Router
+	frames(o, &r, 3)
+
+	// Audio toggles do nothing outside Record mode.
+	r.Queue(key.Event{Name: "M", State: key.Press})
+	frames(o, &r, 1)
+	if o.bar.audio.Mic {
+		t.Fatal("M toggled the mic outside Record mode")
+	}
+	r.Queue(key.Event{Name: "3", State: key.Press}, key.Event{Name: "M", State: key.Press}, key.Event{Name: "A", State: key.Press})
+	frames(o, &r, 1)
+	if o.bar.mode != ModeRecord || o.bar.audio != (AudioChoice{System: true, Mic: true}) {
+		t.Fatalf("mode %v audio %+v", o.bar.mode, o.bar.audio)
+	}
+	r.Queue(key.Event{Name: "2", State: key.Press})
+	frames(o, &r, 1)
+	dragSelect(&r, f32.Pt(100, 300), f32.Pt(400, 500))
+	if res := frames(o, &r, 1); res != outcomeFinished || o.result.Mode != ModeText {
+		t.Fatalf("outcome %v mode %v", res, o.result.Mode)
+	}
+}
+
+func TestSystemAudioNeedsSupport(t *testing.T) {
+	o := newOverlayUI(Input{Image: image.NewRGBA(image.Rect(0, 0, 1200, 900)), Mode: ModeRecord, Audio: AudioChoice{System: true}})
+	if o.bar.audio.System {
+		t.Fatal("system audio enabled although unavailable")
+	}
+	o.bar.handleKey("A")
+	if o.bar.audio.System {
+		t.Fatal("A enabled unavailable system audio")
+	}
+}
+
+func TestScreenshotModeAnnotates(t *testing.T) {
+	o := newOverlayUI(Input{Image: image.NewRGBA(image.Rect(0, 0, 1200, 900))})
+	var r input.Router
+	frames(o, &r, 2)
+	dragSelect(&r, f32.Pt(100, 300), f32.Pt(400, 500))
+	if res := frames(o, &r, 1); res != outcomePending || !o.annotation.active {
+		t.Fatalf("outcome %v annotating %v", res, o.annotation.active)
+	}
+}
+
+func TestModeBarClickDoesNotSelect(t *testing.T) {
+	o := newOverlayUI(Input{Image: image.NewRGBA(image.Rect(0, 0, 1200, 900))})
+	var r input.Router
+	frames(o, &r, 2)
+	// The bar is centred at the top, 16dp down; the Record chip is its
+	// right-most button. Click just left of the bar's right edge.
+	var right int
+	for x := 1199; x > 600; x-- {
+		if image.Pt(x, 30).In(o.bar.rect) {
+			right = x
+			break
+		}
+	}
+	if right == 0 {
+		t.Fatal("mode bar not found")
+	}
+	click := f32.Pt(float32(right-20), 30)
+	r.Queue(
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: click},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: click},
+	)
+	frames(o, &r, 2)
+	if o.bar.mode != ModeRecord {
+		t.Fatalf("mode %v, want record", o.bar.mode)
+	}
+	if _, done := o.model.Done(); done {
+		t.Fatal("clicking the bar made a selection")
 	}
 }

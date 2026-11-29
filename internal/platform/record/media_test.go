@@ -80,3 +80,42 @@ func TestStreamDecodesUntilEOF(t *testing.T) {
 		t.Fatalf("decoded %d frames from the last second, want ~30", n)
 	}
 }
+
+// hasAudio reports whether ffprobe finds an audio stream in path.
+func hasAudio(t *testing.T, path string) bool {
+	t.Helper()
+	out, err := exec.Command("ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name",
+		"-of", "csv=p=0", path).Output()
+	if err != nil {
+		t.Fatalf("ffprobe: %v", err)
+	}
+	return len(out) > 0
+}
+
+func TestTrimAndJoinKeepAudio(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	// A segment like the recorders write: H.264 plus Opus in Matroska.
+	seg := filepath.Join(dir, "seg.mkv")
+	if err := runFFmpeg(ctx, "-f", "lavfi", "-i", "testsrc=duration=3:size=320x240:rate=30",
+		"-f", "lavfi", "-i", "sine=duration=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "libopus", "-y", seg); err != nil {
+		t.Skipf("ffmpeg cannot make an Opus test clip: %v", err)
+	}
+	joined := filepath.Join(dir, "joined.mp4")
+	if err := Join(ctx, []Piece{{Path: seg}, {Path: seg}}, joined); err != nil {
+		t.Fatal(err)
+	}
+	if !hasAudio(t, joined) {
+		t.Fatal("Join dropped the audio")
+	}
+	trimmed := filepath.Join(dir, "trimmed.mp4")
+	if err := Trim(ctx, joined, trimmed, time.Second, 4*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if !hasAudio(t, trimmed) {
+		t.Fatal("Trim dropped the audio")
+	}
+}

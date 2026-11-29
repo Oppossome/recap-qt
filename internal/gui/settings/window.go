@@ -75,9 +75,14 @@ type settingsUI struct {
 
 	saveDir, popupSecs, hkArea, hkScreen widget.Editor
 	hkRecArea, hkRecScreen, countdown    widget.Editor
+	hkOCR, ocrLangs, bgString            widget.Editor
+	padding, radius                      widget.Editor
+	aspect                               widget.Enum
+	autoBeautify, shadow                 widget.Bool
 	recFormat                            widget.Enum
 	format, backend                      widget.Enum
 	save, copy, popup, login             widget.Bool
+	systemAudio, mic                     widget.Bool
 	saveBtn, cancelBtn                   widget.Clickable
 	list                                 widget.List
 
@@ -89,7 +94,7 @@ func newSettingsUI(opts Options) *settingsUI {
 	s := &settingsUI{th: ui.NewTheme(), opts: opts}
 	s.list.Axis = layout.Vertical
 	f := FormFromConfig(opts.Config, opts.StartAtLogin)
-	for _, ed := range []*widget.Editor{&s.saveDir, &s.popupSecs, &s.hkArea, &s.hkScreen, &s.hkRecArea, &s.hkRecScreen, &s.countdown} {
+	for _, ed := range []*widget.Editor{&s.saveDir, &s.popupSecs, &s.hkArea, &s.hkScreen, &s.hkRecArea, &s.hkRecScreen, &s.countdown, &s.hkOCR, &s.ocrLangs, &s.bgString, &s.padding, &s.radius} {
 		ed.SingleLine = true
 	}
 	s.saveDir.SetText(f.SaveDir)
@@ -99,7 +104,15 @@ func newSettingsUI(opts Options) *settingsUI {
 	s.hkRecArea.SetText(f.HotkeyRecArea)
 	s.hkRecScreen.SetText(f.HotkeyRecScreen)
 	s.countdown.SetText(f.CountdownSecs)
+	s.hkOCR.SetText(f.HotkeyOCR)
+	s.ocrLangs.SetText(f.OCRLanguages)
+	s.bgString.SetText(f.BgString)
+	s.padding.SetText(f.Padding)
+	s.radius.SetText(f.CornerRadius)
+	s.aspect.Value = f.Aspect
+	s.autoBeautify.Value, s.shadow.Value = f.AutoBeautify, f.Shadow
 	s.recFormat.Value = f.RecordFormat
+	s.systemAudio.Value, s.mic.Value = f.SystemAudio, f.Microphone
 	s.format.Value = f.Format
 	s.backend.Value = f.Backend
 	s.save.Value, s.copy.Value, s.popup.Value, s.login.Value = f.Save, f.Copy, f.ShowPopup, f.StartAtLogin
@@ -118,8 +131,18 @@ func (s *settingsUI) form() Form {
 		HotkeyScreen:    s.hkScreen.Text(),
 		HotkeyRecArea:   s.hkRecArea.Text(),
 		HotkeyRecScreen: s.hkRecScreen.Text(),
+		HotkeyOCR:       s.hkOCR.Text(),
+		OCRLanguages:    s.ocrLangs.Text(),
+		AutoBeautify:    s.autoBeautify.Value,
+		BgString:        s.bgString.Text(),
+		Padding:         s.padding.Text(),
+		CornerRadius:    s.radius.Text(),
+		Shadow:          s.shadow.Value,
+		Aspect:          s.aspect.Value,
 		RecordFormat:    s.recFormat.Value,
 		CountdownSecs:   s.countdown.Text(),
+		SystemAudio:     s.systemAudio.Value,
+		Microphone:      s.mic.Value,
 		Backend:         s.backend.Value,
 		StartAtLogin:    s.login.Value,
 	}
@@ -178,15 +201,26 @@ func (s *settingsUI) layout(gtx layout.Context) {
 		s.check(&s.save, "Save to the folder"),
 		s.check(&s.copy, "Copy to the clipboard"),
 		s.check(&s.popup, "Show the Quick Access popup"),
+		s.check(&s.autoBeautify, "Beautify area captures (background below)"),
 		s.field("Popup timeout (seconds)", "", s.editor(&s.popupSecs, "10", "")),
 		s.heading("Hotkeys"),
 		s.field("Capture area", "e.g. Print or Ctrl+Shift+4; empty disables", s.editor(&s.hkArea, "Print", hotkeyError(s.hkArea.Text()))),
 		s.field("Capture screen", "", s.editor(&s.hkScreen, "Shift+Print", hotkeyError(s.hkScreen.Text()))),
 		s.field("Record area", "press again while recording to stop", s.editor(&s.hkRecArea, "Ctrl+Print", hotkeyError(s.hkRecArea.Text()))),
 		s.field("Record screen", "", s.editor(&s.hkRecScreen, "", hotkeyError(s.hkRecScreen.Text()))),
+		s.field("Capture text (OCR)", "", s.editor(&s.hkOCR, "", hotkeyError(s.hkOCR.Text()))),
 		s.heading("Recording"),
 		s.field("Format", "GIFs are converted from the MP4 when you stop", s.radios(&s.recFormat, [][2]string{{"mp4", "MP4"}, {"gif", "GIF"}})),
 		s.field("Countdown (seconds)", "0 starts immediately", s.editor(&s.countdown, "3", "")),
+		s.audioChecks(),
+		s.heading("Text recognition (OCR)"),
+		s.field("Languages", "tesseract codes, e.g. eng deu; each must be installed", s.editor(&s.ocrLangs, "eng", "")),
+		s.heading("Beautify"),
+		s.field("Background", "solid:#RRGGBB, gradient:#from,#to,angle or image:/path", s.editor(&s.bgString, "gradient:#5b8def,#a855f7,135", "")),
+		s.field("Padding (px)", "", s.editor(&s.padding, "64", "")),
+		s.field("Corner radius (px)", "", s.editor(&s.radius, "12", "")),
+		s.check(&s.shadow, "Drop shadow"),
+		s.field("Aspect ratio", "", s.radios(&s.aspect, [][2]string{{"auto", "Auto"}, {"16:9", "16:9"}, {"4:3", "4:3"}, {"1:1", "1:1"}})),
 		s.heading("General"),
 		s.check(&s.login, "Start goshot when I log in"),
 		s.field("Capture backend", "auto picks the best one for your desktop", s.radios(&s.backend, backendChoices())),
@@ -330,4 +364,17 @@ func (s *settingsUI) footer(gtx layout.Context) layout.Dimensions {
 			}),
 		)
 	})
+}
+
+// audioChecks are the default audio sources for recordings; the capture
+// screen's toggles change them. Windows cannot record system audio.
+func (s *settingsUI) audioChecks() layout.Widget {
+	mic := s.check(&s.mic, "Record the microphone")
+	if runtime.GOOS == "windows" {
+		return mic
+	}
+	system := s.check(&s.systemAudio, "Record system audio")
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(system), layout.Rigid(mic))
+	}
 }

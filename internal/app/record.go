@@ -33,34 +33,59 @@ type RecordOptions struct {
 	Stop <-chan struct{}
 }
 
-// Record lets the user pick an area (unless FullScreen), records it with
-// the recording bar, and then saves, copies and shows the recording as the
-// after-capture settings say. It returns the saved path, if any. It must
-// run inside ui.Run.
+// Record records every screen (FullScreen) or opens the capture screen in
+// Record mode, then records with the recording bar and saves, copies and
+// shows the recording as the after-capture settings say. It returns the
+// saved path, if any. It must run inside ui.Run.
 func Record(ctx context.Context, opts RecordOptions) (string, error) {
 	cfg := opts.Config
-	frozen, err := grab(ctx, cfg.Backend, !opts.FullScreen)
+	if !opts.FullScreen {
+		res, err := Interactive(ctx, InteractiveOptions{
+			CaptureAreaOptions: CaptureAreaOptions{Config: cfg, NoSave: opts.NoSave},
+			Mode:               overlay.ModeRecord,
+			BeginRecording:     func() (<-chan struct{}, func()) { return opts.Stop, func() {} },
+		})
+		return res.Path, err
+	}
+	frozen, err := grab(ctx, cfg.Backend, false)
 	if err != nil {
 		return "", err
 	}
 	stop := startPopupPlacement()
 	defer stop()
+	audio := configAudio(cfg)
+	return recordRegion(ctx, recordRequest{
+		cfg:    cfg,
+		frozen: frozen,
+		region: frozen.image.Rect,
+		audio:  record.Audio{System: audio.System, Mic: audio.Mic},
+		stop:   opts.Stop,
+		noSave: opts.NoSave,
+	})
+}
 
-	region := frozen.image.Rect
-	if !opts.FullScreen {
-		res, err := overlay.Capture(ctx, overlay.Input{Image: frozen.image, Windows: frozen.windowRects(), SelectOnly: true})
-		if err != nil {
-			return "", err
-		}
-		region = res.Rect
-	}
-	global, ok := record.EvenRect(region.Add(frozen.origin))
+// recordRequest is a recording of a region of a frozen screen.
+type recordRequest struct {
+	cfg    config.Config
+	frozen frozenScreen
+	region image.Rectangle // image pixels of frozen
+	audio  record.Audio
+	stop   <-chan struct{} // stop requests from outside the recording bar
+	noSave bool
+}
+
+// recordRegion records req.region with the recording bar, then finishes the
+// recording. It returns the saved path, if any.
+func recordRegion(ctx context.Context, req recordRequest) (string, error) {
+	cfg := req.cfg
+	global, ok := record.EvenRect(req.region.Add(req.frozen.origin))
 	if !ok {
 		return "", errors.New("the selected area is too small to record")
 	}
-	screen := frozen.image.Rect.Add(frozen.origin)
+	screen := req.frozen.image.Rect.Add(req.frozen.origin)
 
-	backend, err := record.Open(ctx, record.Settings{Region: global, FPS: cfg.Recording.FPS, Cursor: cfg.Recording.Cursor}, screen)
+	settings := record.Settings{Region: global, FPS: cfg.Recording.FPS, Cursor: cfg.Recording.Cursor, Audio: req.audio}
+	backend, err := record.Open(ctx, settings, screen)
 	if err != nil {
 		return "", err
 	}
@@ -77,14 +102,14 @@ func Record(ctx context.Context, opts RecordOptions) (string, error) {
 		}
 	}()
 
-	mp4, err := recordhud.Run(ctx, ctrl, recordhud.Options{Countdown: cfg.Recording.Countdown.Duration, Stop: opts.Stop})
+	mp4, err := recordhud.Run(ctx, ctrl, recordhud.Options{Countdown: cfg.Recording.Countdown.Duration, Stop: req.stop})
 	if errors.Is(err, recordhud.ErrCancelled) {
 		return "", ErrCancelled
 	}
 	if err != nil {
 		return "", err
 	}
-	return finishRecording(ctx, cfg, mp4, opts.NoSave)
+	return finishRecording(ctx, cfg, mp4, req.noSave)
 }
 
 // finishRecording converts (to GIF if configured), saves, copies and shows

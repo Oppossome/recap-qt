@@ -23,7 +23,7 @@ func Trim(ctx context.Context, src, dst string, in, out time.Duration) error {
 	}
 	return runFFmpeg(ctx, "-ss", seconds(in), "-to", seconds(out), "-i", src,
 		"-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-		"-movflags", "+faststart", "-an", "-y", dst)
+		"-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-y", dst)
 }
 
 // Filmstrip returns n frames spread evenly over the video, each scaled to

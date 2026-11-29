@@ -136,3 +136,28 @@ func WriteFile(ctx context.Context, path string) error {
 	}
 	return setData(cfHDROP, dropFiles([]string{path}))
 }
+
+const cfUnicodeText = 13
+
+// WriteText puts s on the clipboard as CF_UNICODETEXT (NUL-terminated
+// UTF-16).
+func WriteText(ctx context.Context, s string) error {
+	u16, err := windows.UTF16FromString(s)
+	if err != nil {
+		return fmt.Errorf("clipboard: text contains NUL: %w", err)
+	}
+	data := make([]byte, 2*len(u16))
+	for i, c := range u16 {
+		data[2*i], data[2*i+1] = byte(c), byte(c>>8)
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := openClipboard(ctx); err != nil {
+		return err
+	}
+	defer func() { _, _, _ = procCloseClipboard.Call() }()
+	if r, _, err := procEmptyClipboard.Call(); r == 0 {
+		return fmt.Errorf("clipboard: EmptyClipboard: %w", err)
+	}
+	return setData(cfUnicodeText, data)
+}

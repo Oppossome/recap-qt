@@ -7,8 +7,10 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/Oppossome/goshot/internal/config"
+	"github.com/Oppossome/goshot/internal/gui/overlay"
 	"github.com/Oppossome/goshot/internal/ipc"
 	"github.com/Oppossome/goshot/internal/platform/capture"
 	"github.com/Oppossome/goshot/internal/platform/hotkey"
@@ -34,6 +36,8 @@ type Daemon struct {
 
 	recMu   sync.Mutex
 	recStop chan struct{} // non-nil while recording
+
+	pins pinSet
 
 	hotkeysMu sync.Mutex
 	hotkeys   hotkey.Manager
@@ -61,10 +65,12 @@ func RunDaemon(ctx context.Context, cfgPath string) error {
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- ipc.Serve(ctx, ln, d.handle) }()
 	stopTray := tray.Start(tray.Menu{
-		CaptureArea:   func() { d.Trigger(ipc.CmdCaptureArea) },
-		CaptureScreen: func() { d.Trigger(ipc.CmdCaptureScreen) },
-		RecordArea:    func() { d.Trigger(ipc.CmdRecordArea) },
-		RecordScreen:  func() { d.Trigger(ipc.CmdRecordScreen) },
+		CaptureArea:   func() { d.triggerFromTray(ipc.CmdCaptureArea) },
+		CaptureScreen: func() { d.triggerFromTray(ipc.CmdCaptureScreen) },
+		RecordArea:    func() { d.triggerFromTray(ipc.CmdRecordArea) },
+		RecordScreen:  func() { d.triggerFromTray(ipc.CmdRecordScreen) },
+		CaptureText:   func() { d.triggerFromTray(ipc.CmdOCR) },
+		CloseAllPins:  d.pins.closeAll,
 		StopRecording: func() { d.stopRecording() },
 		OpenFolder:    d.openSaveFolder,
 		Settings:      d.OpenSettings,
@@ -80,22 +86,41 @@ func RunDaemon(ctx context.Context, cfgPath string) error {
 	case <-d.quit:
 		slog.Info("quit requested")
 	case err := <-serveErr:
+		d.pins.closeAll()
 		return err
 	}
 	cancel()
+	d.pins.closeAll()
 	return <-serveErr
 }
 
 // Quit asks the daemon to exit.
 func (d *Daemon) Quit() { d.quitOnce.Do(func() { close(d.quit) }) }
 
+// trayMenuCloseDelay is how long a capture started from the tray menu
+// waits, so the menu has closed before the screen is frozen.
+const trayMenuCloseDelay = 400 * time.Millisecond
+
 // Trigger starts a capture from a hotkey or tray click. Errors are shown as
 // notifications since there is no terminal to report to.
-func (d *Daemon) Trigger(cmd ipc.Command) {
+func (d *Daemon) Trigger(cmd ipc.Command) { d.triggerAfter(cmd, 0) }
+
+// triggerFromTray starts a capture once the tray menu has closed.
+func (d *Daemon) triggerFromTray(cmd ipc.Command) { d.triggerAfter(cmd, trayMenuCloseDelay) }
+
+// triggerAfter starts a capture after delay, unless the daemon stops first.
+func (d *Daemon) triggerAfter(cmd ipc.Command, delay time.Duration) {
 	go func() {
+		if delay > 0 {
+			select {
+			case <-time.After(delay):
+			case <-d.ctx.Done():
+				return
+			}
+		}
 		_, err := d.capture(ipc.Request{Command: cmd})
 		switch {
-		case err == nil, errors.Is(err, ErrCancelled):
+		case err == nil, errors.Is(err, ErrCancelled), errors.Is(err, ErrNoText):
 		case errors.Is(err, ErrBusy):
 			slog.Info("ignoring capture request: capture already in progress")
 		default:
@@ -116,33 +141,39 @@ func (d *Daemon) handle(_ context.Context, req ipc.Request) ipc.Response {
 	case ipc.CmdQuit:
 		d.Quit()
 		return ipc.Response{}
-	case ipc.CmdCaptureArea, ipc.CmdCaptureScreen, ipc.CmdRecordArea, ipc.CmdRecordScreen, ipc.CmdRecordStop:
-		path, err := d.capture(req)
+	case ipc.CmdPin:
+		if err := PinFile(d.ctx, req.Path, d.pin(d.reloadConfig())); err != nil {
+			return ipc.Response{Error: err.Error()}
+		}
+		return ipc.Response{}
+	case ipc.CmdCaptureArea, ipc.CmdCaptureScreen, ipc.CmdRecordArea, ipc.CmdRecordScreen, ipc.CmdRecordStop, ipc.CmdOCR:
+		res, err := d.capture(req)
 		switch {
 		case errors.Is(err, ErrCancelled):
 			return ipc.Response{Cancelled: true}
 		case err != nil:
 			return ipc.Response{Error: err.Error()}
 		}
-		return ipc.Response{Path: path}
+		return ipc.Response{Path: res.Path, Text: res.Text}
 	default:
 		return ipc.Response{Error: fmt.Sprintf("command %q is not supported yet", req.Command)}
 	}
 }
 
 // capture runs one capture with the current config and the request's
-// overrides.
-func (d *Daemon) capture(req ipc.Request) (string, error) {
+// overrides. Capture area, record area and OCR open the capture screen in
+// the matching mode. It returns the saved path and, for text, the text.
+func (d *Daemon) capture(req ipc.Request) (InteractiveResult, error) {
 	recordCmd := req.Command == ipc.CmdRecordArea || req.Command == ipc.CmdRecordScreen
 	// A record command during a recording stops it (hotkey toggle).
 	if req.Command == ipc.CmdRecordStop || (recordCmd && d.recording()) {
 		if !d.stopRecording() {
-			return "", errors.New("nothing is being recorded")
+			return InteractiveResult{}, errors.New("nothing is being recorded")
 		}
-		return "", nil
+		return InteractiveResult{}, nil
 	}
 	if !d.busy.CompareAndSwap(false, true) {
-		return "", ErrBusy
+		return InteractiveResult{}, ErrBusy
 	}
 	defer d.busy.Store(false)
 
@@ -150,22 +181,42 @@ func (d *Daemon) capture(req ipc.Request) (string, error) {
 	if req.Backend != "" {
 		b, err := capture.ParseBackend(req.Backend)
 		if err != nil {
-			return "", err
+			return InteractiveResult{}, err
 		}
 		cfg.Backend = b
 	}
 	switch req.Command {
-	case ipc.CmdRecordArea, ipc.CmdRecordScreen:
+	case ipc.CmdRecordScreen:
 		stop := d.beginRecording()
 		defer d.endRecording()
-		return Record(d.ctx, RecordOptions{Config: cfg, FullScreen: req.Command == ipc.CmdRecordScreen, NoSave: req.NoSave, Stop: stop})
+		path, err := Record(d.ctx, RecordOptions{Config: cfg, FullScreen: true, NoSave: req.NoSave, Stop: stop})
+		return InteractiveResult{Path: path}, err
 	case ipc.CmdCaptureScreen:
-		res, err := CaptureFullScreen(d.ctx, CaptureAreaOptions{Config: cfg, NoSave: req.NoSave})
-		return res.Path, err
+		res, err := CaptureFullScreen(d.ctx, d.captureOptions(cfg, req))
+		return InteractiveResult{Path: res.Path, Rect: res.Rect}, err
+	case ipc.CmdOCR:
+		// Fail before the capture screen, not after the user selected.
+		if _, err := ocrLanguages(d.ctx, cfg); err != nil {
+			return InteractiveResult{}, err
+		}
+		return d.interactive(cfg, req, overlay.ModeText)
+	case ipc.CmdRecordArea:
+		return d.interactive(cfg, req, overlay.ModeRecord)
 	default:
-		res, err := CaptureArea(d.ctx, CaptureAreaOptions{Config: cfg, NoSave: req.NoSave})
-		return res.Path, err
+		return d.interactive(cfg, req, overlay.ModeScreenshot)
 	}
+}
+
+// interactive opens the capture screen in mode. A recording started from
+// it is marked as running, so the record hotkey and tray item stop it.
+func (d *Daemon) interactive(cfg config.Config, req ipc.Request, mode overlay.Mode) (InteractiveResult, error) {
+	return Interactive(d.ctx, InteractiveOptions{
+		CaptureAreaOptions: d.captureOptions(cfg, req),
+		Mode:               mode,
+		BeginRecording: func() (<-chan struct{}, func()) {
+			return d.beginRecording(), d.endRecording
+		},
+	})
 }
 
 // beginRecording marks a recording as running and returns the channel
@@ -251,6 +302,7 @@ func hotkeyBindings(cfg config.Config) []hotkey.Binding {
 		{ID: string(ipc.CmdCaptureScreen), Description: "Capture all screens", Key: parse(cfg.Hotkeys.CaptureScreen)},
 		{ID: string(ipc.CmdRecordArea), Description: "Record an area (press again to stop)", Key: parse(cfg.Hotkeys.RecordArea)},
 		{ID: string(ipc.CmdRecordScreen), Description: "Record all screens (press again to stop)", Key: parse(cfg.Hotkeys.RecordScreen)},
+		{ID: string(ipc.CmdOCR), Description: "Select an area and copy its text", Key: parse(cfg.Hotkeys.OCR)},
 	}
 }
 

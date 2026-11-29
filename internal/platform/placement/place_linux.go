@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"math"
+	"os"
 
 	"gioui.org/app"
 	"github.com/jezek/xgb"
@@ -127,4 +129,87 @@ func internAtom(conn *xgb.Conn, name string) (xproto.Atom, error) {
 		return 0, fmt.Errorf("intern atom %s: %w", name, err)
 	}
 	return r.Atom, nil
+}
+
+// PlacePin moves a pin window to position (global screen pixels) and keeps
+// it above other windows. On Wayland the KWin script does this from the
+// title, so it returns ErrCompositorPlaced.
+func PlacePin(ev app.ViewEvent, position Position) error {
+	return Place(ev, position)
+}
+
+// SetOpacity makes a window translucent (alpha 0–1). On KDE Wayland the
+// KWin script applies the opacity in the pin's title, so it returns
+// ErrCompositorPlaced; other Wayland compositors return ErrUnsupported.
+func SetOpacity(ev app.ViewEvent, alpha float64) error {
+	switch e := ev.(type) {
+	case app.X11ViewEvent:
+		return setOpacityX11(xproto.Window(e.Window), alpha)
+	case app.WaylandViewEvent:
+		if detectPlacement(os.Getenv) == placementKWinScript {
+			return ErrCompositorPlaced
+		}
+		return fmt.Errorf("window opacity: %w", ErrUnsupported)
+	default:
+		return fmt.Errorf("unsupported view event %T", ev)
+	}
+}
+
+func setOpacityX11(win xproto.Window, alpha float64) error {
+	conn, err := xgb.NewConn()
+	if err != nil {
+		return fmt.Errorf("connect to X server: %w", err)
+	}
+	defer conn.Close()
+	atom, err := internAtom(conn, "_NET_WM_WINDOW_OPACITY")
+	if err != nil {
+		return err
+	}
+	v := uint32(math.Round(math.Max(0, math.Min(1, alpha)) * math.MaxUint32))
+	data := make([]byte, 4)
+	xgb.Put32(data, v)
+	if err := xproto.ChangePropertyChecked(conn, xproto.PropModeReplace, win, atom, xproto.AtomCardinal, 32, 1, data).Check(); err != nil {
+		return fmt.Errorf("set _NET_WM_WINDOW_OPACITY: %w", err)
+	}
+	return nil
+}
+
+// MoveBy moves a window by d pixels. Gio moves undecorated windows itself
+// on Wayland and Windows (system.ActionInputOp) but not on X11, so this is
+// for X11; on Wayland it returns ErrCompositorPlaced.
+func MoveBy(ev app.ViewEvent, d image.Point) error {
+	e, ok := ev.(app.X11ViewEvent)
+	if !ok {
+		return ErrCompositorPlaced
+	}
+	win := xproto.Window(e.Window)
+	conn, err := xgb.NewConn()
+	if err != nil {
+		return fmt.Errorf("connect to X server: %w", err)
+	}
+	defer conn.Close()
+	root := xproto.Setup(conn).DefaultScreen(conn).Root
+	pos, err := xproto.TranslateCoordinates(conn, win, root, 0, 0).Reply()
+	if err != nil {
+		return fmt.Errorf("window position: %w", err)
+	}
+	x, y := int32(pos.DstX)+int32(d.X), int32(pos.DstY)+int32(d.Y)
+	if err := xproto.ConfigureWindowChecked(conn, win, xproto.ConfigWindowX|xproto.ConfigWindowY,
+		[]uint32{uint32(x), uint32(y)}).Check(); err != nil {
+		return fmt.Errorf("move window: %w", err)
+	}
+	return nil
+}
+
+// CanSetOpacity reports whether SetOpacity can work for this window: on
+// X11 and on KDE Wayland (through the KWin script).
+func CanSetOpacity(ev app.ViewEvent) bool {
+	switch ev.(type) {
+	case app.X11ViewEvent:
+		return true
+	case app.WaylandViewEvent:
+		return detectPlacement(os.Getenv) == placementKWinScript
+	default:
+		return false
+	}
 }

@@ -104,6 +104,7 @@ func TestInvalidRequestsGetErrors(t *testing.T) {
 		"old version":     `{"version":0,"command":"ping"}`,
 		"unknown command": `{"version":1,"command":"explode"}`,
 		"not json":        `hello`,
+		"relative pin":    `{"version":1,"command":"pin","path":"shot.png"}`,
 	} {
 		conn, err := net.Dial("unix", path)
 		if err != nil {

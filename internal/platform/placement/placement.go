@@ -3,8 +3,11 @@
 package placement
 
 import (
+	"errors"
 	"fmt"
 	"image"
+	"regexp"
+	"strconv"
 )
 
 // Popup layout constants in device pixels at scale 1; callers scale them.
@@ -72,3 +75,67 @@ func TopCenter(margin int) Position {
 // RecordingTitle is the recording bar's window title; the KWin placement
 // script recognises it.
 const RecordingTitle = "goshot recording"
+
+// ErrUnsupported means this desktop offers no way to do what was asked
+// (e.g. window opacity on Wayland compositors other than KWin).
+var ErrUnsupported = errors.New("not supported on this desktop")
+
+// pinPrefix starts every pin window title; the KWin script matches it.
+const pinPrefix = "goshot pin "
+
+// Pin describes a pin window to the KWin script through its title, the
+// only channel a Wayland client has to it.
+type Pin struct {
+	// Slot numbers pins so their titles are unique.
+	Slot int
+	// HasOrigin is set when the pin goes over the pixels it was captured
+	// from; otherwise the desktop places it.
+	HasOrigin bool
+	// Origin is where the pin's top-left corner goes, in compositor
+	// (logical) coordinates.
+	Origin image.Point
+	// Opacity is 10–100 percent.
+	Opacity int
+}
+
+// PinTitle is the window title of a pin, following the PopupTitle
+// convention: "goshot pin <slot> [at <x>,<y>] opacity <percent>".
+func PinTitle(p Pin) string {
+	at := ""
+	if p.HasOrigin {
+		at = fmt.Sprintf(" at %d,%d", p.Origin.X, p.Origin.Y)
+	}
+	return fmt.Sprintf("%s%d%s opacity %d", pinPrefix, p.Slot, at, p.Opacity)
+}
+
+// pinTitlePattern matches PinTitle; kwin/placement.js uses the same one.
+var pinTitlePattern = regexp.MustCompile(`^goshot pin (\d+)(?: at (-?\d+),(-?\d+))? opacity (\d+)$`)
+
+// ParsePinTitle reverses PinTitle. ok is false for other titles.
+func ParsePinTitle(title string) (p Pin, ok bool) {
+	m := pinTitlePattern.FindStringSubmatch(title)
+	if m == nil {
+		return Pin{}, false
+	}
+	num := func(s string) int { v, _ := strconv.Atoi(s); return v } //nolint:errcheck // digits matched above
+	p = Pin{Slot: num(m[1]), Opacity: num(m[4])}
+	if m[2] != "" {
+		p.HasOrigin, p.Origin = true, image.Pt(num(m[2]), num(m[3]))
+	}
+	return p, true
+}
+
+// At returns a Position that puts a window's top-left corner at p,
+// ignoring the work area.
+func At(p image.Point) Position {
+	return func(image.Rectangle, image.Point) image.Point { return p }
+}
+
+// Center returns a Position that centres a window in the work area.
+func Center() Position {
+	return func(work image.Rectangle, size image.Point) image.Point {
+		x := work.Min.X + (work.Dx()-size.X)/2
+		y := work.Min.Y + (work.Dy()-size.Y)/2
+		return image.Pt(max(work.Min.X, x), max(work.Min.Y, y))
+	}
+}

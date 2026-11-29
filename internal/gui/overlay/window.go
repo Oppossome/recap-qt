@@ -34,9 +34,12 @@ type Input struct {
 	Image *image.RGBA
 	// Windows are snappable window rectangles in image pixels, topmost first.
 	Windows []image.Rectangle
-	// SelectOnly finishes as soon as an area is chosen, skipping annotation
-	// (used to pick a region to record). Result.Image is then nil.
-	SelectOnly bool
+	// Mode is the initially selected mode; the mode bar changes it.
+	Mode Mode
+	// Audio is the initial choice of recording audio sources.
+	Audio AudioChoice
+	// SystemAudioAvailable enables the system audio toggle.
+	SystemAudioAvailable bool
 }
 
 // Action is how the user finished an annotated capture.
@@ -50,10 +53,17 @@ const (
 	CopyOnly
 	// SaveOnly saves to a file (Ctrl+S).
 	SaveOnly
+	// PinOnly pins the capture without saving or copying (Ctrl+P).
+	PinOnly
 )
 
 // Result is a finished capture.
 type Result struct {
+	// Mode is the mode the user captured with. Only ModeScreenshot
+	// annotates; for the other modes Image is nil.
+	Mode Mode
+	// Audio is the recording audio choice (ModeRecord).
+	Audio AudioChoice
 	// Image is the selected area with annotations rendered.
 	Image *image.RGBA
 	// Rect is the selection in image pixels.
@@ -128,8 +138,8 @@ type overlayUI struct {
 	th        *material.Theme
 	focused   bool
 
+	bar        modeBar
 	annotation annotationState
-	selectOnly bool
 	result     Result
 	resultErr  error
 }
@@ -138,13 +148,13 @@ func newOverlayUI(in Input) *overlayUI {
 	loupe := paint.NewImageOp(in.Image)
 	loupe.Filter = paint.FilterNearest
 	return &overlayUI{
-		model:      NewModel(in.Image.Rect, in.Windows),
-		selectOnly: in.SelectOnly,
-		imgSize:    in.Image.Rect.Size(),
-		img:        paint.NewImageOp(in.Image),
-		imgPixels:  in.Image,
-		loupeImg:   loupe,
-		th:         ui.NewTheme(),
+		model:     NewModel(in.Image.Rect, in.Windows),
+		bar:       newModeBar(in),
+		imgSize:   in.Image.Rect.Size(),
+		img:       paint.NewImageOp(in.Image),
+		imgPixels: in.Image,
+		loupeImg:  loupe,
+		th:        ui.NewTheme(),
 	}
 }
 
@@ -172,13 +182,14 @@ func (o *overlayUI) layout(gtx layout.Context) outcome {
 	if o.annotation.active {
 		return o.layoutAnnotating(gtx, v)
 	}
+	o.bar.update(gtx)
 	switch o.handleInput(gtx, full, v) {
 	case outcomeCancelled:
 		return outcomeCancelled
 	case outcomeFinished: // a selection was made
 		sel, _ := o.model.Done()
-		if o.selectOnly {
-			o.result = Result{Rect: sel}
+		if o.bar.mode != ModeScreenshot {
+			o.result = Result{Rect: sel, Mode: o.bar.mode, Audio: o.bar.audio}
 			return outcomeFinished
 		}
 		// Annotate it from the next frame.
@@ -195,7 +206,8 @@ func (o *overlayUI) layout(gtx layout.Context) outcome {
 
 	border := max(1, gtx.Dp(1.5))
 	cursor, haveCursor := o.model.Cursor()
-	if r, isDrag, ok := o.model.Highlight(); ok {
+	r, isDrag, ok := o.model.Highlight()
+	if ok {
 		wr := v.toWindow(r)
 		ui.DimOutside(gtx.Ops, full, wr, ui.Dim)
 		ui.StrokeRect(gtx.Ops, wr, border, ui.Accent)
@@ -212,6 +224,10 @@ func (o *overlayUI) layout(gtx layout.Context) outcome {
 	if haveCursor {
 		o.loupe(gtx, v, cursor, size)
 	}
+	// The bar hides while dragging so it does not cover the selection.
+	if !isDrag {
+		o.bar.layout(gtx, o.th)
+	}
 	return outcomePending
 }
 
@@ -225,14 +241,15 @@ func (o *overlayUI) handleInput(gtx layout.Context, full image.Rectangle, v view
 		o.focused = true
 	}
 
+	filters := append([]event.Filter{
+		pointer.Filter{Target: o, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Move | pointer.Cancel},
+		key.FocusFilter{Target: o}, // required for o to keep keyboard focus
+		key.Filter{Focus: o, Name: key.NameEscape},
+		key.Filter{Focus: o, Name: key.NameReturn},
+		key.Filter{Focus: o, Name: key.NameEnter},
+	}, modeBarKeyFilters(o)...)
 	for {
-		ev, ok := gtx.Event(
-			pointer.Filter{Target: o, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Move | pointer.Cancel},
-			key.FocusFilter{Target: o}, // required for o to keep keyboard focus
-			key.Filter{Focus: o, Name: key.NameEscape},
-			key.Filter{Focus: o, Name: key.NameReturn},
-			key.Filter{Focus: o, Name: key.NameEnter},
-		)
+		ev, ok := gtx.Event(filters...)
 		if !ok {
 			return outcomePending
 		}
@@ -266,6 +283,8 @@ func (o *overlayUI) handleInput(gtx layout.Context, full image.Rectangle, v view
 			case key.NameReturn, key.NameEnter:
 				o.model.Confirm()
 				return outcomeFinished
+			default:
+				o.bar.handleKey(e.Name)
 			}
 		}
 	}

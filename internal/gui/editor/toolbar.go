@@ -82,6 +82,8 @@ const (
 	ActionCopy
 	// ActionSave saves only (Ctrl+S).
 	ActionSave
+	// ActionPin pins the capture without saving or copying (Ctrl+P).
+	ActionPin
 	// ActionCancel abandons the capture.
 	ActionCancel
 )
@@ -154,29 +156,15 @@ func (t *Toolbar) Update(gtx layout.Context, ctrl *Controller) Action {
 			ctrl.SetTool(info.tool)
 		}
 	}
-	if t.fgBtn.Clicked(gtx) {
-		t.selectTarget(targetForeground)
-	}
-	if t.bgBtn.Clicked(gtx) && ctrl.FillApplies() {
-		t.selectTarget(targetBackground)
-	}
-	for i, c := range Palette {
-		if t.swatches[i].Clicked(gtx) {
-			t.setTarget(ctrl, c)
-		}
-	}
-	if t.noFillSwatch.Clicked(gtx) && t.target == targetBackground {
-		ctrl.SetBackground(NoFill)
-	}
-	for i, w := range Widths {
-		if t.widths[i].Clicked(gtx) {
-			ctrl.SetWidth(w)
+	t.updateColors(gtx, ctrl)
+	if ctrl.WidthApplies() {
+		for i, w := range Widths {
+			if t.widths[i].Clicked(gtx) {
+				ctrl.SetWidth(w)
+			}
 		}
 	}
 	t.updateSizes(gtx, ctrl)
-	if t.open == popoverPicker {
-		t.picker.Update(gtx, ctrl)
-	}
 	if t.undo.Clicked(gtx) {
 		ctrl.Undo()
 	}
@@ -194,6 +182,34 @@ func (t *Toolbar) Update(gtx layout.Context, ctrl *Controller) Action {
 		return ActionCancel
 	}
 	return ActionNone
+}
+
+// updateColors applies colour button, swatch and picker changes. When no
+// colour applies the controls are hidden, so an open picker is closed.
+func (t *Toolbar) updateColors(gtx layout.Context, ctrl *Controller) {
+	if !ctrl.ColorApplies() {
+		if t.open == popoverPicker {
+			t.ClosePopover()
+		}
+		return
+	}
+	if t.fgBtn.Clicked(gtx) {
+		t.selectTarget(targetForeground)
+	}
+	if t.bgBtn.Clicked(gtx) && ctrl.FillApplies() {
+		t.selectTarget(targetBackground)
+	}
+	for i, c := range Palette {
+		if t.swatches[i].Clicked(gtx) {
+			t.setTarget(ctrl, c)
+		}
+	}
+	if t.noFillSwatch.Clicked(gtx) && t.target == targetBackground {
+		ctrl.SetBackground(NoFill)
+	}
+	if t.open == popoverPicker {
+		t.picker.Update(gtx, controllerColor{ctrl, t.picker.target})
+	}
 }
 
 // selectTarget makes target the swatch target; clicking the current target
@@ -335,6 +351,9 @@ func (t *Toolbar) toolGroup(ctrl *Controller) []rowItem {
 			return iconButton(gtx, &t.tools[i], info.icon, ctrl.Tool() == info.tool, true)
 		}})
 	}
+	if !ctrl.ColorApplies() {
+		return items
+	}
 	items = append(items, sepItem(),
 		rowItem{w: func(gtx layout.Context) layout.Dimensions { return t.colorButtons(gtx, ctrl) }, anchor: &t.colorAnchor})
 	for i, c := range Palette {
@@ -351,13 +370,18 @@ func (t *Toolbar) toolGroup(ctrl *Controller) []rowItem {
 func (t *Toolbar) actionGroup(ctrl *Controller) []rowItem {
 	hist := ctrl.History()
 	var items []rowItem
-	for i, w := range Widths {
-		items = append(items, rowItem{w: func(gtx layout.Context) layout.Dimensions {
-			return widthButton(gtx, &t.widths[i], i, ctrl.Width() == w)
-		}})
+	if ctrl.WidthApplies() {
+		for i, w := range Widths {
+			items = append(items, rowItem{w: func(gtx layout.Context) layout.Dimensions {
+				return widthButton(gtx, &t.widths[i], i, ctrl.Width() == w)
+			}})
+		}
 	}
 	if ctrl.TextOptionsVisible() {
-		items = append(items, sepItem(),
+		if len(items) > 0 {
+			items = append(items, sepItem())
+		}
+		items = append(items,
 			rowItem{w: func(gtx layout.Context) layout.Dimensions { return t.sizeControl(gtx, ctrl) }, anchor: &t.sizeAnchor})
 	}
 	icon := func(c *widget.Clickable, ic *widget.Icon, active, enabled bool) rowItem {
@@ -365,7 +389,10 @@ func (t *Toolbar) actionGroup(ctrl *Controller) []rowItem {
 			return iconButton(gtx, c, ic, active, enabled)
 		}}
 	}
-	return append(items, sepItem(),
+	if len(items) > 0 {
+		items = append(items, sepItem())
+	}
+	return append(items,
 		icon(&t.undo, undoIcon, false, hist.CanUndo()),
 		icon(&t.redo, redoIcon, false, hist.CanRedo()),
 		sepItem(),

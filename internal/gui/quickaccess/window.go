@@ -59,6 +59,9 @@ type Actions struct {
 	SaveFile func(path string) (string, error)
 	// CanTrim offers Trim… for recordings; Show then returns Trim.
 	CanTrim bool
+	// CanOCR offers Copy Text for images; Show then returns OCR. It is
+	// false when tesseract is missing.
+	CanOCR bool
 }
 
 // Options configures the popup.
@@ -74,7 +77,9 @@ const (
 	popupMinHeightDp = 110
 	popupMaxHeightDp = 300
 	thumbPixelsMax   = 900 // pre-scaled thumbnail width cap (covers 3x HiDPI)
-	framePadDp       = 5   // dark mat around the image
+	menuItemDp       = 26
+	menuButtonDp     = 26
+	framePadDp       = 5 // dark mat around the image
 	imageRadiusDp    = 6
 	toastDuration    = 2500 * time.Millisecond
 )
@@ -101,14 +106,21 @@ func mustIcon(data []byte) *widget.Icon {
 // popupHeightDp sizes the popup so the image, inside its mat, keeps its
 // aspect ratio at a fixed
 // width, clamped so very wide or tall captures stay usable.
-func popupHeightDp(imgW, imgH int) int {
+func popupHeightDp(imgW, imgH, menuItems int) int {
+	minH := max(popupMinHeightDp, menuBottomDp(menuItems)+framePadDp)
 	if imgW <= 0 || imgH <= 0 {
-		return popupMinHeightDp
+		return minH
 	}
 	inner := float64(popupWidthDp - 2*framePadDp)
 	h := int(inner*float64(imgH)/float64(imgW)+0.5) + 2*framePadDp
-	return max(popupMinHeightDp, min(h, popupMaxHeightDp))
+	return max(minH, min(h, popupMaxHeightDp))
 }
+
+// menuTopDp is where the dropdown menu starts, below the menu button.
+const menuTopDp = framePadDp + 6 + menuButtonDp + 4
+
+// menuBottomDp is where a menu of n items ends (rows plus padding).
+func menuBottomDp(n int) int { return menuTopDp + n*menuItemDp + 2*4 }
 
 // Outcome is how the popup closed.
 type Outcome int
@@ -119,15 +131,21 @@ const (
 	Dismissed Outcome = iota
 	// Trim means the user chose Trim… on a recording.
 	Trim
+	// OCR means the user chose Copy Text on an image.
+	OCR
+	// Pin means the user chose Pin on an image.
+	Pin
+	// Beautify means the user chose Beautify… on an image.
+	Beautify
 )
 
-// Show displays the popup and blocks until it is dismissed or the user asks
-// to trim a recording.
+// Show displays the popup and blocks until it is dismissed or the user picks
+// an action that needs another window (Trim, OCR, Pin, Beautify).
 func Show(ctx context.Context, item Item, opts Options, actions Actions) (Outcome, error) {
 	if item.Image == nil || item.Image.Rect.Empty() {
 		return Dismissed, errors.New("quickaccess: no image")
 	}
-	height := unit.Dp(popupHeightDp(item.Image.Rect.Dx(), item.Image.Rect.Dy()))
+	height := unit.Dp(popupHeightDp(item.Image.Rect.Dx(), item.Image.Rect.Dy(), menuItemCount(item, actions)))
 	w := new(app.Window)
 	w.Option(
 		app.Title(placement.PopupTitle(opts.Slot)),
@@ -154,10 +172,7 @@ func Show(ctx context.Context, item Item, opts Options, actions Actions) (Outcom
 			if e.Err != nil {
 				return Dismissed, fmt.Errorf("quick access window: %w", e.Err)
 			}
-			if p.trim {
-				return Trim, nil
-			}
-			return Dismissed, nil
+			return p.outcome, nil
 		case app.ViewEvent:
 			view = e
 		case app.FrameEvent:
@@ -201,7 +216,8 @@ type popup struct {
 	menuOpen                     bool
 	menuBtn, closeBtn            widget.Clickable
 	copyItem, saveItem, trimItem widget.Clickable
-	trim                         bool // closing to open the trim window
+	ocrItem, pinItem, beautyItem widget.Clickable
+	outcome                      Outcome // why the popup is closing
 	invalidate                   func()
 	tasks                        sync.WaitGroup
 	mu                           sync.Mutex
@@ -331,9 +347,14 @@ func (p *popup) layout(gtx layout.Context) bool {
 		p.menuOpen = false
 		p.copy()
 	}
-	if p.trimItem.Clicked(gtx) && p.canTrim() {
-		p.trim = true
-		return true
+	for _, it := range []struct {
+		btn     *widget.Clickable
+		outcome Outcome
+	}{{&p.trimItem, Trim}, {&p.ocrItem, OCR}, {&p.pinItem, Pin}, {&p.beautyItem, Beautify}} {
+		if it.btn.Clicked(gtx) && p.offers(it.outcome) {
+			p.outcome = it.outcome
+			return true
+		}
 	}
 	if p.saveItem.Clicked(gtx) {
 		p.menuOpen = false
@@ -421,8 +442,8 @@ func (p *popup) handleInput(gtx layout.Context, full image.Rectangle) bool {
 			case "C":
 				p.copy()
 			case "T":
-				if p.canTrim() {
-					p.trim = true
+				if p.offers(Trim) {
+					p.outcome = Trim
 					return true
 				}
 			case "S":
@@ -491,7 +512,7 @@ func (p *popup) layoutToast(gtx layout.Context, full image.Rectangle, now time.T
 // layoutControls draws the menu and close buttons in the top-right corner,
 // and the dropdown menu when open.
 func (p *popup) layoutControls(gtx layout.Context, full image.Rectangle) {
-	size := gtx.Dp(26)
+	size := gtx.Dp(menuButtonDp)
 	margin := gtx.Dp(framePadDp + 6)
 	closeAt := image.Pt(full.Max.X-margin-size, margin)
 	menuAt := image.Pt(closeAt.X-gtx.Dp(4)-size, margin)
@@ -518,11 +539,23 @@ func (p *popup) layoutControls(gtx layout.Context, full image.Rectangle) {
 		{&p.copyItem, "Copy", "Ctrl+C", !busy},
 		{&p.saveItem, saveLabel, "Ctrl+S", !busy && !saved},
 	}
-	if p.canTrim() {
-		items = append(items, menuEntry{&p.trimItem, "Trim…", "Ctrl+T", !busy})
+	for _, extra := range []struct {
+		outcome  Outcome
+		btn      *widget.Clickable
+		label    string
+		shortcut string
+	}{
+		{Trim, &p.trimItem, "Trim…", "Ctrl+T"},
+		{OCR, &p.ocrItem, "Copy Text", ""},
+		{Pin, &p.pinItem, "Pin", ""},
+		{Beautify, &p.beautyItem, "Beautify…", ""},
+	} {
+		if offers(p.item, p.actions, extra.outcome) {
+			items = append(items, menuEntry{extra.btn, extra.label, extra.shortcut, !busy})
+		}
 	}
 
-	itemH, menuW := gtx.Dp(30), gtx.Dp(150)
+	itemH, menuW := gtx.Dp(menuItemDp), gtx.Dp(150)
 	pad := gtx.Dp(4)
 	menu := image.Rectangle{
 		Min: image.Pt(full.Max.X-margin-menuW, margin+size+gtx.Dp(4)),
@@ -629,5 +662,31 @@ func (p *popup) layoutVideoBadge(gtx layout.Context, full image.Rectangle) {
 	st.Pop()
 }
 
-// canTrim reports whether Trim… applies to this item.
-func (p *popup) canTrim() bool { return p.item.Video != nil && p.actions.CanTrim }
+// offers reports whether the menu offers the action that closes the popup
+// with outcome.
+func (p *popup) offers(o Outcome) bool { return offers(p.item, p.actions, o) }
+
+func offers(item Item, a Actions, o Outcome) bool {
+	video := item.Video != nil
+	switch o {
+	case Trim:
+		return video && a.CanTrim
+	case OCR:
+		return !video && a.CanOCR
+	case Pin, Beautify:
+		return !video
+	default:
+		return false
+	}
+}
+
+// menuItemCount is the number of rows in the dropdown menu.
+func menuItemCount(item Item, a Actions) int {
+	n := 2 // Copy, Save
+	for _, o := range []Outcome{Trim, OCR, Pin, Beautify} {
+		if offers(item, a, o) {
+			n++
+		}
+	}
+	return n
+}

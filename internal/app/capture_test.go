@@ -73,7 +73,7 @@ func TestHotkeyBindingsFromConfig(t *testing.T) {
 	cfg := config.Default()
 	cfg.Hotkeys.CaptureScreen = ""
 	bs := hotkeyBindings(cfg)
-	if len(bs) != 4 || bs[0].ID != "capture-area" || bs[0].Key.String() != "Print" || !bs[1].Key.IsZero() {
+	if len(bs) != 5 || bs[4].ID != "ocr" || !bs[4].Key.IsZero() || bs[0].ID != "capture-area" || bs[0].Key.String() != "Print" || !bs[1].Key.IsZero() {
 		t.Fatalf("bindings = %+v", bs)
 	}
 }

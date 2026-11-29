@@ -143,10 +143,12 @@ func cropFor(region, screen image.Rectangle, stream image.Point) cropBox {
 	return cropBox{Left: left, Top: top, Right: stream.X - left - w, Bottom: stream.Y - top - h}
 }
 
-// gstArgs is the gst-launch pipeline recording node from fd 3 into path.
-func gstArgs(node uint32, c cropBox, fps int, path string) []string {
-	return []string{
+// gstArgs is the gst-launch pipeline recording node from fd 3 into path,
+// with the selected PulseAudio sources mixed into an Opus track.
+func gstArgs(node uint32, c cropBox, fps int, audio Audio, path string) []string {
+	args := []string{
 		"-e", "-q",
+		"matroskamux", "name=mux", "!", "filesink", "location=" + path,
 		"pipewiresrc", "fd=3", "path=" + strconv.FormatUint(uint64(node), 10), "do-timestamp=true", "keepalive-time=1000",
 		"!", "videoconvert",
 		"!", "videocrop", fmt.Sprintf("left=%d", c.Left), fmt.Sprintf("top=%d", c.Top),
@@ -154,8 +156,29 @@ func gstArgs(node uint32, c cropBox, fps int, path string) []string {
 		"!", "videorate", "!", fmt.Sprintf("video/x-raw,framerate=%d/1", fps),
 		"!", "x264enc", "speed-preset=veryfast", "tune=zerolatency",
 		"!", "video/x-h264,profile=high",
-		"!", "h264parse", "!", "matroskamux", "!", "filesink", "location=" + path,
+		"!", "h264parse", "!", "queue", "!", "mux.",
 	}
+	var sources []string
+	if audio.System {
+		sources = append(sources, pulseMonitor)
+	}
+	if audio.Mic {
+		sources = append(sources, pulseMic)
+	}
+	encode := []string{"audioconvert", "!", "audioresample", "!", "opusenc", "!", "queue", "!", "mux."}
+	switch len(sources) {
+	case 0:
+	case 1:
+		args = append(args, "pulsesrc", "device="+sources[0], "!")
+		args = append(args, encode...)
+	default:
+		args = append(args, "audiomixer", "name=amix", "!")
+		args = append(args, encode...)
+		for _, src := range sources {
+			args = append(args, "pulsesrc", "device="+src, "!", "audioconvert", "!", "audioresample", "!", "queue", "!", "amix.")
+		}
+	}
+	return args
 }
 
 func (b *portalBackend) StartSegment(ctx context.Context, path string) (Segment, error) {
@@ -167,7 +190,7 @@ func (b *portalBackend) StartSegment(ctx context.Context, path string) (Segment,
 	remote := os.NewFile(uintptr(fd), "pipewire")
 	defer func() { _ = remote.Close() }() // the child keeps its own copy
 
-	cmd := exec.CommandContext(ctx, "gst-launch-1.0", gstArgs(b.node, b.crop, b.settings.FPS, path)...)
+	cmd := exec.CommandContext(ctx, "gst-launch-1.0", gstArgs(b.node, b.crop, b.settings.FPS, b.settings.Audio, path)...)
 	cmd.ExtraFiles = []*os.File{remote} // becomes fd 3 in the child
 	return startProcess(cmd, func(c *exec.Cmd) error {
 		// With -e, SIGINT makes gst-launch send EOS and finish the file.

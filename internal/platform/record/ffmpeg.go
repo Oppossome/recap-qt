@@ -40,12 +40,73 @@ type Settings struct {
 	Region image.Rectangle // global screen pixels, even-sized
 	FPS    int
 	Cursor bool
+	Audio  Audio
 }
 
+// Audio selects the sound sources recorded with the video. Both sources
+// are mixed into one track.
+type Audio struct {
+	// System records what the computer plays (Linux only; see
+	// SystemAudioSupported).
+	System bool
+	// Mic records the default microphone.
+	Mic bool
+}
+
+// Any reports whether any audio is recorded.
+func (a Audio) Any() bool { return a.System || a.Mic }
+
+// PulseAudio/PipeWire source names for the default output monitor and the
+// default microphone.
+const (
+	pulseMonitor = "@DEFAULT_MONITOR@"
+	pulseMic     = "default"
+)
+
 // encodeArgs are the ffmpeg output arguments for segments. Every segment
-// uses identical settings so they can be joined without re-encoding.
-func encodeArgs(path string) []string {
-	return []string{"-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-y", path}
+// uses identical settings so they can be joined without re-encoding the
+// video. audioInputs is how many audio inputs follow the video input.
+func encodeArgs(audioInputs int, path string) []string {
+	var args []string
+	switch audioInputs {
+	case 0:
+	case 1:
+		args = []string{"-map", "0:v", "-map", "1:a"}
+	default:
+		var in strings.Builder
+		for i := 1; i <= audioInputs; i++ {
+			fmt.Fprintf(&in, "[%d:a]", i)
+		}
+		args = []string{
+			"-filter_complex", fmt.Sprintf("%samix=inputs=%d:duration=longest[a]", in.String(), audioInputs),
+			"-map", "0:v", "-map", "[a]",
+		}
+	}
+	if audioInputs > 0 {
+		args = append(args, "-c:a", "aac", "-b:a", "160k")
+	}
+	return append(args, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-y", path)
+}
+
+// pulseInputs are the ffmpeg inputs for the selected PulseAudio sources.
+func pulseInputs(a Audio) [][]string {
+	var inputs [][]string
+	if a.System {
+		inputs = append(inputs, []string{"-thread_queue_size", "1024", "-f", "pulse", "-i", pulseMonitor})
+	}
+	if a.Mic {
+		inputs = append(inputs, []string{"-thread_queue_size", "1024", "-f", "pulse", "-i", pulseMic})
+	}
+	return inputs
+}
+
+// withAudio appends the audio inputs and the output arguments to the video
+// input args.
+func withAudio(args []string, audioInputs [][]string, path string) []string {
+	for _, in := range audioInputs {
+		args = append(args, in...)
+	}
+	return append(args, encodeArgs(len(audioInputs), path)...)
 }
 
 func boolFlag(b bool) string {
@@ -55,29 +116,68 @@ func boolFlag(b bool) string {
 	return "0"
 }
 
-// x11Args records region of X display (e.g. ":0").
+// x11Args records region of X display (e.g. ":0") with the selected
+// PulseAudio sources.
 func x11Args(display string, s Settings, path string) []string {
 	r := s.Region
 	args := []string{
 		"-hide_banner", "-loglevel", "error", "-nostats",
+		"-thread_queue_size", "1024",
 		"-f", "x11grab", "-framerate", strconv.Itoa(s.FPS), "-draw_mouse", boolFlag(s.Cursor),
 		"-video_size", fmt.Sprintf("%dx%d", r.Dx(), r.Dy()),
 		"-i", fmt.Sprintf("%s+%d,%d", display, r.Min.X, r.Min.Y),
 	}
-	return append(args, encodeArgs(path)...)
+	return withAudio(args, pulseInputs(s.Audio), path)
 }
 
-// gdiArgs records region of the Windows desktop.
-func gdiArgs(s Settings, path string) []string {
+// gdiArgs records region of the Windows desktop, plus the DirectShow
+// microphone mic when it is not empty.
+func gdiArgs(s Settings, mic, path string) []string {
 	r := s.Region
 	args := []string{
 		"-hide_banner", "-loglevel", "error", "-nostats",
+		"-thread_queue_size", "1024",
 		"-f", "gdigrab", "-framerate", strconv.Itoa(s.FPS), "-draw_mouse", boolFlag(s.Cursor),
 		"-offset_x", strconv.Itoa(r.Min.X), "-offset_y", strconv.Itoa(r.Min.Y),
 		"-video_size", fmt.Sprintf("%dx%d", r.Dx(), r.Dy()),
 		"-i", "desktop",
 	}
-	return append(args, encodeArgs(path)...)
+	var audio [][]string
+	if mic != "" {
+		audio = append(audio, []string{"-thread_queue_size", "1024", "-f", "dshow", "-i", "audio=" + mic})
+	}
+	return withAudio(args, audio, path)
+}
+
+// parseDShowAudioDevices extracts the audio device names from the output
+// of `ffmpeg -list_devices true -f dshow -i dummy`. It understands both
+// the current format (`"Name" (audio)`) and the older one, where audio
+// devices follow a "DirectShow audio devices" heading.
+func parseDShowAudioDevices(out string) []string {
+	var devices []string
+	inAudio := false
+	for line := range strings.Lines(out) {
+		switch {
+		case strings.Contains(line, "DirectShow audio devices"):
+			inAudio = true
+			continue
+		case strings.Contains(line, "DirectShow video devices"):
+			inAudio = false
+			continue
+		case strings.Contains(line, "Alternative name"):
+			continue
+		}
+		start := strings.Index(line, `"`)
+		end := strings.LastIndex(line, `"`)
+		if start < 0 || end <= start {
+			continue
+		}
+		rest := line[end+1:]
+		if strings.Contains(rest, "(audio)") || (inAudio && strings.TrimSpace(rest) == "") {
+			devices = append(devices, line[start+1:end])
+		}
+	}
+	return devices
 }
 
 // processSegment is a recording subprocess. stop asks it to finish (q on
@@ -205,7 +305,7 @@ func concatList(pieces []Piece) string {
 	return b.String()
 }
 
-// Join combines pieces into an MP4 without re-encoding.
+// Join combines pieces into an MP4 without re-encoding the video.
 func Join(ctx context.Context, pieces []Piece, out string) error {
 	if len(pieces) == 0 {
 		return errors.New("nothing was recorded")
@@ -215,7 +315,9 @@ func Join(ctx context.Context, pieces []Piece, out string) error {
 		return fmt.Errorf("write segment list: %w", err)
 	}
 	defer func() { _ = os.Remove(list) }()
-	return runFFmpeg(ctx, "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", "-movflags", "+faststart", "-y", out)
+	// Audio is re-encoded so Opus (Wayland) and AAC (ffmpeg) segments both
+	// end up as AAC, which every MP4 player supports.
+	return runFFmpeg(ctx, "-f", "concat", "-safe", "0", "-i", list, "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-y", out)
 }
 
 // Duration returns a media file's length using ffprobe.

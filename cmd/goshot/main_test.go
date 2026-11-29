@@ -5,6 +5,10 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"image"
+	stdpng "image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -104,5 +108,38 @@ func TestRecordCommands(t *testing.T) {
 	}
 	if err := cmd.run(context.Background()); err == nil || !strings.Contains(err.Error(), "not running") {
 		t.Fatalf("record stop without daemon: %v", err)
+	}
+}
+
+func TestOCRAndPinCommands(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if cmd, err := parse([]string{"ocr", "--local", "--backend", "x11"}, &out, &errOut); err != nil || !cmd.gui {
+		t.Fatalf("ocr: %v gui=%v", err, cmd.gui)
+	}
+	dir := t.TempDir()
+	png := filepath.Join(dir, "shot.png")
+	f, err := os.Create(png)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stdpng.Encode(f, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	if cmd, err := parse([]string{"pin", png}, &out, &errOut); err != nil || !cmd.gui {
+		t.Fatalf("pin: %v gui=%v", err, cmd.gui)
+	}
+	notImage := filepath.Join(dir, "notes.txt")
+	_ = os.WriteFile(notImage, []byte("hi"), 0o644)
+	for _, args := range [][]string{
+		{"ocr", "extra"},
+		{"pin"},
+		{"pin", "a.png", "b.png"},
+		{"pin", filepath.Join(dir, "missing.png")},
+		{"pin", notImage},
+	} {
+		if _, err := parse(args, &out, &errOut); err == nil {
+			t.Errorf("%v: expected error", args)
+		}
 	}
 }

@@ -241,6 +241,37 @@ func (c *Controller) FillApplies() bool {
 	return ok && annotate.SupportsFill(s.Kind())
 }
 
+// activeKind is the kind the style controls act on: the edited text, the
+// selected shape, or what the current tool creates ("" for the hand tool
+// with nothing selected).
+func (c *Controller) activeKind() annotate.Kind {
+	if c.text != nil {
+		return annotate.KindText
+	}
+	if s, ok := c.selectedShape(); ok {
+		return s.Kind()
+	}
+	return toolKind(c.tool)
+}
+
+// ColorApplies reports whether the colour controls affect anything: the
+// edited or selected shape, or shapes the current tool creates. Redactions
+// (blur, pixelate) have no colour.
+func (c *Controller) ColorApplies() bool {
+	switch c.activeKind() {
+	case "", annotate.KindBlur, annotate.KindPixelate:
+		return false
+	default:
+		return true
+	}
+}
+
+// WidthApplies reports whether the stroke width controls affect anything.
+// Text is sized by its font size instead.
+func (c *Controller) WidthApplies() bool {
+	return c.ColorApplies() && c.activeKind() != annotate.KindText
+}
+
 // SetForeground changes the foreground colour for new shapes and recolours
 // the edited or selected shape.
 func (c *Controller) SetForeground(col color.NRGBA) {

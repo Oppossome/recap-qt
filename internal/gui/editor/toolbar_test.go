@@ -136,3 +136,32 @@ func TestFontSizeShortcuts(t *testing.T) {
 		t.Fatalf("font size = %v, want 24", c.FontSize())
 	}
 }
+
+func TestColorPickerClosesWhenColourStopsApplying(t *testing.T) {
+	var tb Toolbar
+	c := newTestController()
+	c.SetTool(ToolRect)
+	tb.selectTarget(targetForeground)
+	if !tb.PopoverOpen() {
+		t.Fatal("picker should open")
+	}
+	c.SetTool(ToolBlur)
+	tb.Update(layout.Context{}, c)
+	if tb.PopoverOpen() {
+		t.Fatal("picker should close for the blur tool")
+	}
+}
+
+func TestToolbarHidesInapplicableControls(t *testing.T) {
+	var tb Toolbar
+	c := newTestController()
+	c.SetTool(ToolPen)
+	full := len(tb.toolGroup(c)) + len(tb.actionGroup(c))
+	c.SetTool(ToolBlur)
+	if got := len(tb.toolGroup(c)); got != len(tools) {
+		t.Errorf("blur tool group has %d items, want only the %d tools", got, len(tools))
+	}
+	if got := len(tb.toolGroup(c)) + len(tb.actionGroup(c)); got >= full {
+		t.Errorf("blur toolbar has %d items, want fewer than pen's %d", got, full)
+	}
+}

@@ -22,3 +22,12 @@ func TestSelectTool(t *testing.T) {
 		t.Error("headless: expected error")
 	}
 }
+
+func TestTextMIME(t *testing.T) {
+	if got := textMIME(wlCopy); got != "text/plain;charset=utf-8" {
+		t.Errorf("wl-copy: %q", got)
+	}
+	if got := textMIME(xclip); got != "UTF8_STRING" {
+		t.Errorf("xclip: %q", got)
+	}
+}

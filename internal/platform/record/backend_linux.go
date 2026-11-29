@@ -39,3 +39,7 @@ func (b *x11Backend) StartSegment(ctx context.Context, path string) (Segment, er
 }
 
 func (b *x11Backend) Close() error { return nil }
+
+// SystemAudioSupported reports whether Audio.System can be recorded: on
+// Linux, through the PulseAudio (or pipewire-pulse) default monitor.
+func SystemAudioSupported() bool { return true }

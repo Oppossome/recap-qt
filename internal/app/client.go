@@ -53,3 +53,23 @@ func callDaemon(ctx context.Context, req ipc.Request) (resp ipc.Response, ok boo
 	}
 	return resp, true, nil
 }
+
+// ForwardOCR asks a running daemon to capture text and waits for it. ok is
+// false (with a nil error) when no daemon is running.
+func ForwardOCR(ctx context.Context, backend string) (text string, ok bool, err error) {
+	resp, ok, err := callDaemon(ctx, ipc.Request{Command: ipc.CmdOCR, Backend: backend})
+	switch {
+	case !ok || err != nil:
+		return "", ok, err
+	case resp.Cancelled:
+		return "", true, ErrCancelled
+	}
+	return resp.Text, true, nil
+}
+
+// ForwardPin asks a running daemon to pin the image file at path (an
+// absolute path). ok is false when no daemon is running.
+func ForwardPin(ctx context.Context, path string) (ok bool, err error) {
+	_, ok, err = callDaemon(ctx, ipc.Request{Command: ipc.CmdPin, Path: path})
+	return ok, err
+}

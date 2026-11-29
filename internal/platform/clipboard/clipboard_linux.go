@@ -77,6 +77,23 @@ func run(ctx context.Context, t tool, mime string, stdin io.Reader) error {
 	return nil
 }
 
+// WriteText puts s on the clipboard as UTF-8 text.
+func WriteText(ctx context.Context, s string) error {
+	t, err := selectTool(os.Getenv)
+	if err != nil {
+		return err
+	}
+	return run(ctx, t, textMIME(t), strings.NewReader(s))
+}
+
+// textMIME is the target name each tool uses for UTF-8 text.
+func textMIME(t tool) string {
+	if t.name == xclip.name {
+		return "UTF8_STRING"
+	}
+	return "text/plain;charset=utf-8"
+}
+
 // WriteFile puts a file on the clipboard as text/uri-list, which file
 // managers and chat apps paste as the file itself.
 func WriteFile(ctx context.Context, path string) error {

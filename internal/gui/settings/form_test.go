@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,7 @@ func TestFormRoundTrip(t *testing.T) {
 		t.Fatalf("form = %+v", f)
 	}
 	got, err := f.ToConfig(config.Default())
-	if err != nil || got != cfg {
+	if err != nil || !reflect.DeepEqual(got, cfg) {
 		t.Fatalf("round trip: %+v, %v", got, err)
 	}
 }
@@ -75,5 +76,51 @@ func TestFormRecordingSettings(t *testing.T) {
 	f.RecordFormat = "avi"
 	if _, err := f.ToConfig(config.Default()); err == nil {
 		t.Fatal("bad recording format: expected error")
+	}
+}
+
+func TestFormOCRAndBeautifySettings(t *testing.T) {
+	f := FormFromConfig(config.Default(), false)
+	if f.OCRLanguages != "eng" || f.Padding != "64" || f.Aspect != "auto" || !f.Shadow {
+		t.Fatalf("form = %+v", f)
+	}
+	f.OCRLanguages = "eng, deu  chi_sim"
+	f.HotkeyOCR = "alt+print"
+	f.AutoBeautify = true
+	f.BgString, f.Padding, f.CornerRadius, f.Shadow, f.Aspect = "solid:#101010", "32", "0", false, "1:1"
+	cfg, err := f.ToConfig(config.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := config.Beautify{Background: "solid:#101010", Padding: 32, CornerRadius: 0, Shadow: false, Aspect: "1:1"}
+	if !reflect.DeepEqual(cfg.OCR.Languages, []string{"eng", "deu", "chi_sim"}) || cfg.Hotkeys.OCR != "Alt+Print" ||
+		!cfg.AfterCapture.Beautify || cfg.Beautify != want {
+		t.Fatalf("cfg = %+v", cfg)
+	}
+	f.Padding = "lots"
+	if _, err := f.ToConfig(config.Default()); err == nil || !strings.Contains(err.Error(), "beautify padding") {
+		t.Errorf("bad padding: %v", err)
+	}
+	f.Padding, f.BgString, f.OCRLanguages = "8", "plaid", ""
+	_, err = f.ToConfig(config.Default())
+	for _, w := range []string{"background", "ocr.languages"} {
+		if err == nil || !strings.Contains(err.Error(), w) {
+			t.Errorf("error %v should mention %q", err, w)
+		}
+	}
+}
+
+func TestFormAudioSettings(t *testing.T) {
+	f := FormFromConfig(config.Default(), false)
+	if f.SystemAudio || f.Microphone {
+		t.Fatalf("audio should be off by default: %+v", f)
+	}
+	f.SystemAudio, f.Microphone = true, true
+	cfg, err := f.ToConfig(config.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Recording.SystemAudio || !cfg.Recording.Microphone {
+		t.Fatalf("recording = %+v", cfg.Recording)
 	}
 }
