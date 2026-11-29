@@ -3,29 +3,28 @@ package quickaccess
 import (
 	"testing"
 
-	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	qt "github.com/mappu/miqt/qt6"
 
 	"github.com/Oppossome/goshot/internal/gui/ui"
 )
 
 func TestPopupKey(t *testing.T) {
 	for _, tc := range []struct {
-		keyval   uint
-		mods     gdk.ModifierType
+		code     qt.Key
+		mods     qt.KeyboardModifier
 		menuOpen bool
 		want     keyAction
 	}{
-		{gdk.KEY_Escape, 0, true, keyCloseMenu},
-		{gdk.KEY_Escape, 0, false, keyClose},
-		{gdk.KEY_c, gdk.ControlMask, false, keyCopy},
-		{gdk.KEY_S, gdk.ControlMask | gdk.ShiftMask, false, keySave},
-		{gdk.KEY_t, gdk.ControlMask, true, keyTrim},
-		{gdk.KEY_c, 0, false, keyNone},
-		{gdk.KEY_x, gdk.ControlMask, false, keyNone},
+		{qt.Key_Escape, 0, true, keyCloseMenu},
+		{qt.Key_Escape, 0, false, keyClose},
+		{qt.Key_C, qt.ControlModifier, false, keyCopy},
+		{qt.Key_S, qt.ControlModifier | qt.ShiftModifier, false, keySave},
+		{qt.Key_T, qt.ControlModifier, true, keyTrim},
+		{qt.Key_C, 0, false, keyNone},
+		{qt.Key_X, qt.ControlModifier, false, keyNone},
 	} {
-		if got := popupKey(ui.NewKey(tc.keyval, tc.mods), tc.menuOpen); got != tc.want {
-			t.Errorf("popupKey(%s, %v, menu=%v) = %v, want %v",
-				gdk.KeyvalName(tc.keyval), tc.mods, tc.menuOpen, got, tc.want)
+		if got := popupKey(ui.NewKey(tc.code, tc.mods), tc.menuOpen); got != tc.want {
+			t.Errorf("popupKey(%#x, %#x, menu=%v) = %v, want %v", int(tc.code), int(tc.mods), tc.menuOpen, got, tc.want)
 		}
 	}
 }

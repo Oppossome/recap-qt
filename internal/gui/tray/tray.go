@@ -1,15 +1,18 @@
-// Package tray shows goshot's system tray icon and menu.
+// Package tray shows goshot's system tray icon and menu (QSystemTrayIcon:
+// a StatusNotifierItem on Linux desktops, the notification area on
+// Windows).
 package tray
 
 import (
 	"log/slog"
-	"runtime"
-	"sync"
 
-	"fyne.io/systray"
+	qt "github.com/mappu/miqt/qt6"
+
+	"github.com/Oppossome/goshot/internal/gui/ui"
 )
 
-// Menu holds the actions behind the tray menu items.
+// Menu holds the actions behind the tray menu items. They run on their own
+// goroutines, so they may block.
 type Menu struct {
 	CaptureArea   func()
 	CaptureScreen func()
@@ -23,31 +26,36 @@ type Menu struct {
 	Quit          func()
 }
 
-// Start shows the tray icon and returns a function that removes it. The
-// tray runs its own event loop on a dedicated OS thread (Windows delivers
-// window messages only to the thread that created the window).
+// iconSizes are the pixmaps the tray picks from.
+var iconSizes = []int{16, 22, 24, 32, 48, 64}
+
+// Start shows the tray icon and returns a function that removes it. It
+// must not be called on the main thread.
 func Start(m Menu) (stop func()) {
-	var once sync.Once
-	go func() {
-		runtime.LockOSThread()
-		systray.Run(func() { onReady(m) }, nil)
-	}()
+	icon := ui.Call(func() *qt.QSystemTrayIcon {
+		if !qt.QSystemTrayIcon_IsSystemTrayAvailable() {
+			slog.Warn("no system tray; goshot runs without a tray icon")
+		}
+		qi := qt.NewQIcon()
+		for _, s := range iconSizes {
+			qi.AddPixmap(ui.Pixmap(iconImage(s)))
+		}
+		icon := qt.NewQSystemTrayIcon2(qi)
+		icon.SetToolTip("goshot")
+		icon.SetContextMenu(menu(m))
+		icon.Show()
+		return icon
+	})
 	return func() {
-		once.Do(func() {
-			systray.Quit()
+		ui.Invoke(func() {
+			icon.Hide()
+			icon.DeleteLater()
 		})
 	}
 }
 
-func onReady(m Menu) {
-	if icon, err := platformIcon(); err != nil {
-		slog.Warn("tray icon unavailable", "err", err)
-	} else {
-		systray.SetIcon(icon)
-	}
-	systray.SetTitle("goshot")
-	systray.SetTooltip("goshot")
-
+// menu builds the tray's context menu.
+func menu(m Menu) *qt.QMenu {
 	items := []struct {
 		title, tip string
 		action     func()
@@ -68,20 +76,20 @@ func onReady(m Menu) {
 		{separator: true},
 		{title: "Quit goshot", action: m.Quit},
 	}
+	menu := qt.NewQMenu2()
+	menu.SetToolTipsVisible(true)
 	for _, it := range items {
 		if it.separator {
-			systray.AddSeparator()
+			menu.AddSeparator()
 			continue
 		}
-		item := systray.AddMenuItem(it.title, it.tip)
+		act := menu.AddActionWithText(it.title)
+		act.SetToolTip(it.tip)
 		if it.action == nil {
-			item.Disable()
+			act.SetEnabled(false)
 			continue
 		}
-		go func() {
-			for range item.ClickedCh {
-				it.action()
-			}
-		}()
+		act.OnTriggered(func() { go it.action() })
 	}
+	return menu
 }

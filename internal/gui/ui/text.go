@@ -4,33 +4,34 @@ import (
 	"image"
 	"image/color"
 
-	"github.com/diamondburned/gotk4/pkg/cairo"
-	"github.com/diamondburned/gotk4/pkg/pango"
-	"github.com/diamondburned/gotk4/pkg/pangocairo"
+	qt "github.com/mappu/miqt/qt6"
 )
 
-// TextLayout prepares text in the UI font at sizePx logical pixels for
-// measuring and drawing with cairo.
-func TextLayout(cr *cairo.Context, text string, sizePx int) *pango.Layout {
-	l := pangocairo.CreateLayout(cr)
-	desc := pango.NewFontDescription()
-	desc.SetFamily("sans-serif")
-	desc.SetAbsoluteSize(float64(sizePx * pango.SCALE))
-	l.SetFontDescription(desc)
-	l.SetText(text)
-	return l
+// Font returns the application font at px pixels. Go's garbage collector
+// frees it.
+func Font(px int, bold bool) *qt.QFont {
+	f := qt.NewQFont()
+	f.GoGC()
+	f.SetPixelSize(px)
+	f.SetBold(bold)
+	return f
 }
 
-// DrawBadge draws text on a dark rounded background. place receives the
-// badge size and returns its top-left corner.
-func DrawBadge(cr *cairo.Context, text string, sizePx int, bg color.NRGBA, place func(size image.Point) image.Point) {
-	l := TextLayout(cr, text, sizePx)
-	w, h := l.PixelSize()
-	pad := image.Pt(8, 4)
-	size := image.Pt(w, h).Add(pad.Mul(2))
-	pos := place(size)
-	FillRRect(cr, image.Rectangle{Min: pos, Max: pos.Add(size)}, 4, bg)
-	SetColor(cr, Colors().Fg)
-	cr.MoveTo(float64(pos.X+pad.X), float64(pos.Y+pad.Y))
-	pangocairo.ShowLayout(cr, l)
+// DrawBadge draws text in a rounded pill of colour bg, with the theme's
+// text colour. place receives the pill's size and returns its top-left
+// corner, so callers can keep it on screen.
+func DrawBadge(p *qt.QPainter, text string, px int, bg color.NRGBA, place func(size image.Point) image.Point) {
+	font := Font(px, false)
+	m := qt.NewQFontMetrics(font)
+	defer m.Delete()
+	const padX, padY = 8, 4
+	size := image.Pt(m.HorizontalAdvance(text)+2*padX, m.Height()+2*padY)
+	at := place(size)
+	r := image.Rectangle{Min: at, Max: at.Add(size)}
+	FillRRect(p, r, size.Y/2, bg)
+	p.Save()
+	p.SetFont(font)
+	p.SetPen(QColor(Colors().Fg))
+	p.DrawText7(r.Min.X, r.Min.Y, r.Dx(), r.Dy(), int(qt.AlignCenter), text)
+	p.Restore()
 }

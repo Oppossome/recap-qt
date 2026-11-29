@@ -1,47 +1,76 @@
 package ui
 
 import (
-	"github.com/diamondburned/gotk4/pkg/gdk/v4"
-	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	qt "github.com/mappu/miqt/qt6"
 )
 
-// Key is a key press reduced to what goshot's shortcuts look at: the
-// lower-cased keyval and the Shift, Ctrl and Alt modifiers.
+// Key is a key press reduced to what goshot's shortcuts look at: Qt's key
+// code (which is the same for a letter with and without Shift) and the
+// Shift, Ctrl and Alt modifiers.
 type Key struct {
-	Val  uint
-	Mods gdk.ModifierType
+	Code qt.Key
+	Mods qt.KeyboardModifier
 }
 
 // keyMods are the modifiers shortcuts distinguish.
-const keyMods = gdk.ShiftMask | gdk.ControlMask | gdk.AltMask
+const keyMods = qt.ShiftModifier | qt.ControlModifier | qt.AltModifier
 
-// NewKey normalises a key press from GTK.
-func NewKey(keyval uint, state gdk.ModifierType) Key {
-	return Key{Val: gdk.KeyvalToLower(keyval), Mods: state & keyMods}
+// NewKey normalises a key press.
+func NewKey(code qt.Key, mods qt.KeyboardModifier) Key {
+	return Key{Code: code, Mods: mods & keyMods}
+}
+
+// KeyOf reads a key press from a Qt key event.
+func KeyOf(ev *qt.QKeyEvent) Key {
+	return NewKey(qt.Key(ev.Key()), ev.Modifiers())
 }
 
 // Ctrl reports whether Control is held.
-func (k Key) Ctrl() bool { return k.Mods&gdk.ControlMask != 0 }
+func (k Key) Ctrl() bool { return k.Mods&qt.ControlModifier != 0 }
 
 // Shift reports whether Shift is held.
-func (k Key) Shift() bool { return k.Mods&gdk.ShiftMask != 0 }
+func (k Key) Shift() bool { return k.Mods&qt.ShiftModifier != 0 }
 
 // Plain reports whether neither Control nor Alt is held.
-func (k Key) Plain() bool { return k.Mods&(gdk.ControlMask|gdk.AltMask) == 0 }
+func (k Key) Plain() bool { return k.Mods&(qt.ControlModifier|qt.AltModifier) == 0 }
 
 // IsEnter reports whether k is Return or keypad Enter.
-func (k Key) IsEnter() bool { return k.Val == gdk.KEY_Return || k.Val == gdk.KEY_KP_Enter }
+func (k Key) IsEnter() bool { return k.Code == qt.Key_Return || k.Code == qt.Key_Enter }
 
-// OnKey calls f for key presses reaching w; f returns true when it handled
-// the key. capture runs f before focused children (such as text fields)
-// see the key.
-func OnKey(w *gtk.Widget, capture bool, f func(Key) bool) {
-	ctrl := gtk.NewEventControllerKey()
-	if capture {
-		ctrl.SetPropagationPhase(gtk.PhaseCapture)
-	}
-	ctrl.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool {
-		return f(NewKey(keyval, state))
+// OnKey calls f for key presses that reach w after its focused children
+// have had them; f returns true when it handled the key. w must have been
+// constructed from Go.
+func OnKey(w *qt.QWidget, f func(Key) bool) {
+	w.OnKeyPressEvent(func(super func(*qt.QKeyEvent), ev *qt.QKeyEvent) {
+		if !f(KeyOf(ev)) {
+			super(ev)
+		}
 	})
-	w.AddController(ctrl)
+}
+
+// OnKeyCapture calls f for key presses anywhere in the window w before
+// its focused children (such as text fields) see them; f returns true to
+// stop the key there. The returned function removes the hook; call it
+// when the window closes.
+func OnKeyCapture(w *qt.QWidget, f func(Key) bool) (remove func()) {
+	filter := qt.NewQObject()
+	filter.OnEventFilter(func(super func(*qt.QObject, *qt.QEvent) bool, watched *qt.QObject, ev *qt.QEvent) bool {
+		if ev.Type() != qt.QEvent__KeyPress || !watched.IsWidgetType() {
+			return super(watched, ev)
+		}
+		target := qt.UnsafeNewQWidget(watched.UnsafePointer())
+		if target.Window().UnsafePointer() != w.UnsafePointer() {
+			return super(watched, ev)
+		}
+		if f(KeyOf(qt.UnsafeNewQKeyEvent(ev.UnsafePointer()))) {
+			return true
+		}
+		return super(watched, ev)
+	})
+	app := qt.QCoreApplication_Instance()
+	app.InstallEventFilter(filter)
+	return func() {
+		app.RemoveEventFilter(filter)
+		filter.DeleteLater()
+	}
 }

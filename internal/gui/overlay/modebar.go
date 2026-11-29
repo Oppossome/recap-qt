@@ -1,10 +1,12 @@
 package overlay
 
 import (
-	"github.com/diamondburned/gotk4/pkg/gdk/v4"
-	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"image"
+
+	qt "github.com/mappu/miqt/qt6"
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
+	"github.com/Oppossome/goshot/internal/gui/kit"
 	"github.com/Oppossome/goshot/internal/gui/ui"
 )
 
@@ -29,21 +31,23 @@ type AudioChoice struct {
 }
 
 var modeInfo = [modeCount]struct {
-	label  string
-	icon   []byte
-	keyval uint // shortcut on the main row
-	keypad uint // the same digit on the keypad
+	label string
+	icon  []byte
+	key   qt.Key // shortcut, on the main row or the keypad
 }{
-	ModeScreenshot: {"Screenshot", icons.ImagePhotoCamera, gdk.KEY_1, gdk.KEY_KP_1},
-	ModeText:       {"Text", icons.EditorTextFields, gdk.KEY_2, gdk.KEY_KP_2},
-	ModeRecord:     {"Record", icons.AVVideocam, gdk.KEY_3, gdk.KEY_KP_3},
+	ModeScreenshot: {"Screenshot", icons.ImagePhotoCamera, qt.Key_1},
+	ModeText:       {"Text", icons.EditorTextFields, qt.Key_2},
+	ModeRecord:     {"Record", icons.AVVideocam, qt.Key_3},
 }
 
 // Audio toggle shortcuts (Record mode only).
 const (
-	keySystemAudio = gdk.KEY_a
-	keyMic         = gdk.KEY_m
+	keySystemAudio = qt.Key_A
+	keyMic         = qt.Key_M
 )
+
+// modeBarTop is the bar's distance from the top of the screen.
+const modeBarTop = 16
 
 // modeBar is the floating bar at the top of the capture screen that picks
 // the mode and, for recordings, the audio sources.
@@ -52,11 +56,11 @@ type modeBar struct {
 	audio           AudioChoice
 	systemAvailable bool
 
-	// GTK widgets, nil until build is called.
-	box         *gtk.Box
-	modes       [modeCount]*gtk.ToggleButton
-	audioSep    *gtk.Separator
-	system, mic *gtk.ToggleButton
+	// Qt widgets, nil until build is called.
+	box         *kit.ToolPill
+	modes       [modeCount]*qt.QToolButton
+	audioSep    *qt.QWidget
+	system, mic *qt.QToolButton
 	onChange    func()
 }
 
@@ -88,7 +92,7 @@ func (b *modeBar) handleKey(k ui.Key) {
 		return
 	}
 	for i, info := range modeInfo {
-		if k.Val == info.keyval || k.Val == info.keypad {
+		if k.Code == info.key {
 			b.setMode(Mode(i))
 			return
 		}
@@ -96,7 +100,7 @@ func (b *modeBar) handleKey(k ui.Key) {
 	if b.mode != ModeRecord {
 		return
 	}
-	switch k.Val {
+	switch k.Code {
 	case keySystemAudio:
 		b.toggleSystem()
 	case keyMic:
@@ -104,55 +108,55 @@ func (b *modeBar) handleKey(k ui.Key) {
 	}
 }
 
-// build creates the bar's widgets: centred at the top of the screen, with
-// a chip per mode and, in Record mode, the audio toggles. onChange runs
-// after a click changed the bar.
-func (b *modeBar) build(onChange func()) *gtk.Box {
+// build creates the bar's widgets inside parent: a chip per mode and, in
+// Record mode, the audio toggles. onChange runs after a click changed the
+// bar.
+func (b *modeBar) build(parent *qt.QWidget, onChange func()) *qt.QWidget {
 	b.onChange = onChange
-	b.box = ui.NewToolbar()
-	b.box.SetHAlign(gtk.AlignCenter)
-	b.box.SetVAlign(gtk.AlignStart)
-	b.box.SetMarginTop(16)
-	b.box.SetCursor(ui.Cursor("default"))
+	b.box = kit.NewToolPill()
+	b.box.SetParent(parent)
+	ui.SetCursor(b.box.QWidget, qt.ArrowCursor)
 	// The bar swallows clicks so they never start a selection.
-	b.box.AddController(gtk.NewGestureClick())
+	b.box.OnMousePressEvent(func(_ func(*qt.QMouseEvent), _ *qt.QMouseEvent) {})
 
 	for i, info := range modeInfo {
-		btn := chip(info.icon, info.label)
-		if i > 0 {
-			btn.SetGroup(b.modes[0]) // GTK keeps exactly one mode active
-		}
-		btn.ConnectToggled(func() {
-			if btn.Active() && b.mode != Mode(i) {
+		btn := b.chip(info.icon, info.label, true)
+		btn.OnClicked(func() {
+			if b.mode != Mode(i) {
 				b.setMode(Mode(i))
 				b.changed()
 			}
 		})
 		b.modes[i] = btn
-		b.box.Append(btn)
 	}
-	b.audioSep = ui.NewSeparator()
-	b.box.Append(b.audioSep)
-	// The toggles set the choice from their state, so sync setting them is
-	// a no-op.
-	b.system = chip(icons.AVVolumeUp, "System audio")
-	b.system.ConnectToggled(func() {
-		if on := b.system.Active() && b.systemAvailable; on != b.audio.System {
-			b.audio.System = on
-			b.changed()
-		}
+	b.audioSep = b.box.AddSeparator()
+	b.system = b.chip(icons.AVVolumeUp, "System audio", false)
+	b.system.SetCheckable(true)
+	b.system.OnClicked(func() {
+		b.toggleSystem()
+		b.changed()
 	})
-	b.mic = chip(icons.AVMic, "Mic")
-	b.mic.ConnectToggled(func() {
-		if on := b.mic.Active(); on != b.audio.Mic {
-			b.audio.Mic = on
-			b.changed()
-		}
+	b.mic = b.chip(icons.AVMic, "Mic", false)
+	b.mic.SetCheckable(true)
+	b.mic.OnClicked(func() {
+		b.toggleMic()
+		b.changed()
 	})
-	b.box.Append(b.system)
-	b.box.Append(b.mic)
 	b.sync()
-	return b.box
+	return b.box.QWidget
+}
+
+// chip is an icon-and-label button for a mode or an audio source.
+func (b *modeBar) chip(icon []byte, label string, exclusive bool) *qt.QToolButton {
+	btn := b.box.AddTool(icon, label, exclusive)
+	btn.SetText(label)
+	btn.SetToolButtonStyle(qt.ToolButtonTextBesideIcon)
+	btn.SetFixedSize2(0, 32)
+	btn.SetMinimumWidth(0)
+	btn.SetMaximumWidth(1 << 16)
+	btn.SetSizePolicy2(qt.QSizePolicy__Preferred, qt.QSizePolicy__Fixed)
+	kit.Name(btn.QObject, "kitChip")
+	return btn
 }
 
 func (b *modeBar) changed() {
@@ -167,24 +171,23 @@ func (b *modeBar) sync() {
 	if b.box == nil {
 		return
 	}
-	b.modes[b.mode].SetActive(true)
+	b.modes[b.mode].SetChecked(true)
 	record := b.mode == ModeRecord
 	b.audioSep.SetVisible(record)
 	b.system.SetVisible(record)
 	b.mic.SetVisible(record)
-	b.system.SetSensitive(b.systemAvailable)
-	b.system.SetActive(b.audio.System)
-	b.mic.SetActive(b.audio.Mic)
+	b.system.SetEnabled(b.systemAvailable)
+	b.system.SetChecked(b.audio.System)
+	b.mic.SetChecked(b.audio.Mic)
+	b.box.AdjustSize()
 }
 
-// chip is an icon-and-label toggle for a mode or an audio source.
-func chip(icon []byte, label string) *gtk.ToggleButton {
-	row := gtk.NewBox(gtk.OrientationHorizontal, 6)
-	row.Append(ui.NewIcon(icon, 18, ui.Colors().Fg))
-	row.Append(gtk.NewLabel(label))
-	btn := gtk.NewToggleButton()
-	btn.SetChild(row)
-	btn.SetFocusOnClick(false)
-	btn.SetCursor(ui.Cursor("pointer"))
-	return btn
+// place centres the bar at the top of a window of size win.
+func (b *modeBar) place(win image.Point) {
+	if b.box == nil {
+		return
+	}
+	b.box.AdjustSize()
+	b.box.Move((win.X-b.box.Width())/2, modeBarTop)
+	b.box.Raise()
 }

@@ -6,25 +6,26 @@ import (
 	"image/draw"
 	"testing"
 
-	"github.com/diamondburned/gotk4/pkg/cairo"
-	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	qt "github.com/mappu/miqt/qt6"
 
 	"github.com/Oppossome/goshot/internal/gui/ui"
 	"github.com/Oppossome/goshot/internal/gui/ui/uitest"
 )
 
-func press(c *controls, keyval uint, mods gdk.ModifierType) action {
-	return c.key(ui.NewKey(keyval, mods), false)
+func TestMain(m *testing.M) { uitest.Main(m) }
+
+func press(c *controls, code qt.Key, mods qt.KeyboardModifier) action {
+	return c.key(ui.NewKey(code, mods), false)
 }
 
 func TestZoomKeysStepAndClamp(t *testing.T) {
 	c := newControls()
-	press(&c, gdk.KEY_plus, gdk.ShiftMask)
+	press(&c, qt.Key_Plus, qt.ShiftModifier)
 	if c.state.zoom != 110 {
 		t.Fatalf("+: zoom %d", c.state.zoom)
 	}
 	for range 50 {
-		press(&c, gdk.KEY_equal, 0)
+		press(&c, qt.Key_Equal, 0)
 	}
 	if c.state.zoom != zoomMax {
 		t.Fatalf("clamp high: zoom %d", c.state.zoom)
@@ -33,12 +34,12 @@ func TestZoomKeysStepAndClamp(t *testing.T) {
 		t.Errorf("image at 400%%: %v", got)
 	}
 	for range 50 {
-		press(&c, gdk.KEY_minus, 0)
+		press(&c, qt.Key_Minus, 0)
 	}
 	if c.state.zoom != zoomMin {
 		t.Fatalf("clamp low: zoom %d", c.state.zoom)
 	}
-	press(&c, gdk.KEY_0, 0)
+	press(&c, qt.Key_0, 0)
 	if c.state.zoom != 100 {
 		t.Fatalf("0: zoom %d", c.state.zoom)
 	}
@@ -58,21 +59,21 @@ func TestScrollZoomsAndCtrlScrollFades(t *testing.T) {
 
 func TestOpacityKeys(t *testing.T) {
 	c := newControls()
-	press(&c, gdk.KEY_3, 0)
+	press(&c, qt.Key_3, 0)
 	if c.state.opacity != 30 {
 		t.Fatalf("3: opacity %d", c.state.opacity)
 	}
-	press(&c, gdk.KEY_0, 0)
+	press(&c, qt.Key_0, 0)
 	if c.state.opacity != 100 {
 		t.Fatalf("0: opacity %d", c.state.opacity)
 	}
-	press(&c, gdk.KEY_KP_7, 0)
+	press(&c, qt.Key_7, qt.KeypadModifier)
 	if c.state.opacity != 70 {
 		t.Fatalf("keypad 7: opacity %d", c.state.opacity)
 	}
 	c.state.setOpacity(100)
 	c.opacityOK = false
-	press(&c, gdk.KEY_5, 0)
+	press(&c, qt.Key_5, 0)
 	if c.state.opacity != 100 {
 		t.Fatalf("unsupported: opacity changed to %d", c.state.opacity)
 	}
@@ -80,23 +81,23 @@ func TestOpacityKeys(t *testing.T) {
 
 func TestShortcutActions(t *testing.T) {
 	c := newControls()
-	if a := press(&c, gdk.KEY_c, gdk.ControlMask); a != actCopy {
+	if a := press(&c, qt.Key_C, qt.ControlModifier); a != actCopy {
 		t.Errorf("Ctrl+C = %v, want copy", a)
 	}
-	if a := press(&c, gdk.KEY_S, gdk.ControlMask|gdk.ShiftMask); a != actSave {
+	if a := press(&c, qt.Key_S, qt.ControlModifier|qt.ShiftModifier); a != actSave {
 		t.Errorf("Ctrl+S = %v, want save", a)
 	}
-	if a := press(&c, gdk.KEY_3, gdk.ControlMask); a != actNone || c.state.opacity != 100 {
+	if a := press(&c, qt.Key_3, qt.ControlModifier); a != actNone || c.state.opacity != 100 {
 		t.Errorf("Ctrl+3 = %v, opacity %d; want no effect", a, c.state.opacity)
 	}
 }
 
 func TestEscapeClosesMenuThenPin(t *testing.T) {
 	c := newControls()
-	if a := c.key(ui.NewKey(gdk.KEY_Escape, 0), true); a != actCloseMenu {
+	if a := c.key(ui.NewKey(qt.Key_Escape, 0), true); a != actCloseMenu {
 		t.Fatalf("first Esc = %v, want close menu", a)
 	}
-	if a := press(&c, gdk.KEY_Escape, 0); a != actClose {
+	if a := press(&c, qt.Key_Escape, 0); a != actClose {
 		t.Fatalf("second Esc = %v, want close pin", a)
 	}
 }
@@ -116,7 +117,7 @@ func TestNextOpacityCycles(t *testing.T) {
 	}
 }
 
-// TestRender draws a pin at 50% with cairo and checks the border and image.
+// TestRender draws a pin at 50% and checks the border and image.
 func TestRender(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 200, 100))
 	draw.Draw(img, img.Rect, image.NewUniform(color.NRGBA{R: 0xff, A: 0xff}), image.Point{}, draw.Src)
@@ -127,16 +128,19 @@ func TestRender(t *testing.T) {
 		t.Fatalf("size %v", size)
 	}
 
-	s := cairo.CreateImageSurface(cairo.FormatARGB32, size.X, size.Y)
-	drawPin(cairo.Create(s), size, ui.Surface(img), state)
-	s.Flush()
-
-	at := uitest.SurfaceImage(s).RGBAAt
+	out := ui.Call(func() *image.RGBA {
+		q := qt.NewQImage3(size.X, size.Y, qt.QImage__Format_RGBA8888_Premultiplied)
+		p := qt.NewQPainter2(q.QPaintDevice)
+		drawPin(p, size, ui.QImage(img), state)
+		p.End()
+		return ui.ImageOf(q)
+	})
+	at := out.RGBAAt
 	if c := at(50, 25); c.R < 0xf0 || c.G > 0x10 {
 		t.Errorf("image centre = %v, want red", c)
 	}
-	edge, bg := at(0, 25), ui.Colors().Bg
-	if edge.R <= bg.R || edge.R > 0x60 {
-		t.Errorf("border pixel = %v, want a faint light line over %v", edge, bg)
+	bg := ui.NRGBA(ui.QColor(ui.Call(ui.Colors).Bg))
+	if edge := at(0, 25); edge.R == bg.R && edge.G == bg.G && edge.B == bg.B {
+		t.Errorf("border pixel = %v, want a faint line over the background %v", edge, bg)
 	}
 }

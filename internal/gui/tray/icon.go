@@ -1,12 +1,8 @@
 package tray
 
 import (
-	"bytes"
-	"encoding/binary"
-	"fmt"
 	"image"
 	"image/color"
-	"image/png"
 	"math"
 
 	"golang.org/x/image/vector"
@@ -67,49 +63,4 @@ func circle(r *vector.Rasterizer, cx, cy, rad float32, reverse bool) {
 		}
 	}
 	r.ClosePath()
-}
-
-// iconPNG returns the icon as PNG bytes (Linux trays).
-func iconPNG(size int) ([]byte, error) {
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, iconImage(size)); err != nil {
-		return nil, fmt.Errorf("encode tray icon: %w", err)
-	}
-	return buf.Bytes(), nil
-}
-
-// iconICO wraps PNG-encoded icons of the given sizes in an .ico container
-// (Windows trays; PNG entries are supported since Windows Vista).
-func iconICO(sizes ...int) ([]byte, error) {
-	pngs := make([][]byte, len(sizes))
-	for i, s := range sizes {
-		data, err := iconPNG(s)
-		if err != nil {
-			return nil, err
-		}
-		pngs[i] = data
-	}
-	var buf bytes.Buffer
-	le := binary.LittleEndian
-	header := make([]byte, 6)
-	le.PutUint16(header[2:], 1) // type: icon
-	le.PutUint16(header[4:], uint16(len(sizes)))
-	buf.Write(header)
-	offset := 6 + 16*len(sizes)
-	for i, s := range sizes {
-		entry := make([]byte, 16)
-		if s < 256 { // 0 means 256
-			entry[0], entry[1] = byte(s), byte(s)
-		}
-		le.PutUint16(entry[4:], 1)  // colour planes
-		le.PutUint16(entry[6:], 32) // bits per pixel
-		le.PutUint32(entry[8:], uint32(len(pngs[i])))
-		le.PutUint32(entry[12:], uint32(offset))
-		buf.Write(entry)
-		offset += len(pngs[i])
-	}
-	for _, p := range pngs {
-		buf.Write(p)
-	}
-	return buf.Bytes(), nil
 }

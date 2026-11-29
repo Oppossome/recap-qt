@@ -2,80 +2,111 @@
 // filmstrip timeline and in/out handles.
 package trim
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
-// MinLength is the shortest clip that can be kept.
-const MinLength = 100 * time.Millisecond
-
-// Range is the part of a recording to keep, and the playhead.
+// Range is the part of a recording to keep and the playhead, in whole
+// frames, so cuts land exactly on frame boundaries.
 type Range struct {
-	Duration time.Duration // total length of the recording
-	In, Out  time.Duration // kept range, In < Out
-	Playhead time.Duration
+	Frames int // total frames in the recording
+	FPS    int
+	// In and Out are the first and last kept frames (both inclusive).
+	In, Out  int
+	Playhead int
 }
 
-// NewRange keeps the whole recording.
-func NewRange(d time.Duration) Range {
-	return Range{Duration: d, Out: d}
+// NewRange keeps all frames of a recording at fps.
+func NewRange(frames, fps int) Range {
+	return Range{Frames: frames, FPS: fps, Out: frames - 1}
 }
 
-func clampDur(v, lo, hi time.Duration) time.Duration {
-	return max(lo, min(v, hi))
+// minFrames is the shortest clip that can be kept: about 100ms, and at
+// least two frames.
+func (r Range) minFrames() int { return min(r.Frames, max(2, r.FPS/10)) }
+
+func clampInt(v, lo, hi int) int { return max(lo, min(v, hi)) }
+
+// FrameTime is when frame i starts.
+func (r Range) FrameTime(i int) time.Duration {
+	return time.Duration(i) * time.Second / time.Duration(r.FPS)
 }
 
-// SetIn moves the in point, keeping at least MinLength before Out. The
-// playhead follows so the preview shows the new start.
-func (r Range) SetIn(t time.Duration) Range {
-	r.In = clampDur(t, 0, r.Out-MinLength)
+// SeekTime is half a frame before frame i starts. ffmpeg's -ss yields the
+// first frame at or after the seek time, so this decodes exactly frame i
+// whatever rounding the timestamps went through.
+func (r Range) SeekTime(i int) time.Duration {
+	return max(0, time.Duration(2*i-1)*time.Second/time.Duration(2*r.FPS))
+}
+
+// CutTimes are the -ss/-to times that keep exactly frames In..Out: half a
+// frame either side of the kept range (-to excludes frames at or after it).
+func (r Range) CutTimes() (start, end time.Duration) {
+	return r.SeekTime(r.In), r.SeekTime(r.Out + 1)
+}
+
+// SetIn moves the first kept frame, keeping at least minFrames. The
+// playhead follows so the preview shows the new first frame.
+func (r Range) SetIn(i int) Range {
+	r.In = clampInt(i, 0, r.Out-r.minFrames()+1)
 	r.Playhead = r.In
 	return r
 }
 
-// SetOut moves the out point, keeping at least MinLength after In.
-func (r Range) SetOut(t time.Duration) Range {
-	r.Out = clampDur(t, r.In+MinLength, r.Duration)
+// SetOut moves the last kept frame, keeping at least minFrames. The
+// playhead follows so the preview shows the new last frame.
+func (r Range) SetOut(i int) Range {
+	r.Out = clampInt(i, r.In+r.minFrames()-1, r.Frames-1)
 	r.Playhead = r.Out
 	return r
 }
 
 // Seek moves the playhead within the kept range.
-func (r Range) Seek(t time.Duration) Range {
-	r.Playhead = clampDur(t, r.In, r.Out)
+func (r Range) Seek(i int) Range {
+	r.Playhead = clampInt(i, r.In, r.Out)
 	return r
 }
 
-// Step moves the playhead by n frames at fps.
-func (r Range) Step(n, fps int) Range {
-	if fps <= 0 {
-		fps = 30
-	}
-	return r.Seek(r.Playhead + time.Duration(n)*time.Second/time.Duration(fps))
-}
+// Step moves the playhead by n frames.
+func (r Range) Step(n int) Range { return r.Seek(r.Playhead + n) }
 
 // Changed reports whether anything would be cut.
-func (r Range) Changed() bool { return r.In > 0 || r.Out < r.Duration }
+func (r Range) Changed() bool { return r.In > 0 || r.Out < r.Frames-1 }
 
-// Kept is the length of the kept range.
-func (r Range) Kept() time.Duration { return r.Out - r.In }
+// Kept is the number of kept frames.
+func (r Range) Kept() int { return r.Out - r.In + 1 }
 
-// timeline maps between times and x positions on a timeline of width
-// pixels.
+// KeptTime is the length of the kept range.
+func (r Range) KeptTime() time.Duration { return r.FrameTime(r.Kept()) }
+
+// timeline maps between frames and x positions on a timeline of width
+// pixels. Frame i covers [x(i), x(i+1)).
 type timeline struct {
-	duration time.Duration
-	width    int
+	frames int
+	width  int
 }
 
-func (tl timeline) x(t time.Duration) int {
-	if tl.duration <= 0 {
+// x is the left edge of frame i (x(frames) is the right end).
+func (tl timeline) x(i int) int {
+	if tl.frames <= 0 {
 		return 0
 	}
-	return int(float64(t) / float64(tl.duration) * float64(tl.width))
+	return int(float64(i) / float64(tl.frames) * float64(tl.width))
 }
 
-func (tl timeline) time(x int) time.Duration {
-	if tl.width <= 0 {
+// frame is the frame under x.
+func (tl timeline) frame(x float64) int {
+	if tl.width <= 0 || tl.frames <= 0 {
 		return 0
 	}
-	f := float64(max(0, min(x, tl.width))) / float64(tl.width)
-	return time.Duration(f * float64(tl.duration))
+	return clampInt(int(math.Floor(x/float64(tl.width)*float64(tl.frames))), 0, tl.frames-1)
+}
+
+// boundary is the frame boundary nearest x, from 0 to frames.
+func (tl timeline) boundary(x float64) int {
+	if tl.width <= 0 || tl.frames <= 0 {
+		return 0
+	}
+	return clampInt(int(math.Round(x/float64(tl.width)*float64(tl.frames))), 0, tl.frames)
 }

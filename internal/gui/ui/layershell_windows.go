@@ -3,17 +3,19 @@ package ui
 import (
 	"image"
 
-	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	qt "github.com/mappu/miqt/qt6"
 )
 
-// LayerShellSupported is always false on Windows.
+// LayerShellSupported reports false: Windows has no layer shell.
 func LayerShellSupported() bool { return false }
 
-// MakeLayer is unavailable on Windows; callers check LayerShellSupported.
-func MakeLayer(*gtk.Window, LayerOptions) { panic("layer shell is not supported on Windows") }
+// MakeLayer panics: callers must check LayerShellSupported first.
+func MakeLayer(*qt.QWidget, LayerOptions) { panic("ui: layer shell is not supported on Windows") }
 
-// SetLayerKeyboard is unavailable on Windows; callers check LayerShellSupported.
-func SetLayerKeyboard(*gtk.Window, Keyboard) { panic("layer shell is not supported on Windows") }
+// SetLayerKeyboard panics: callers must check LayerShellSupported first.
+func SetLayerKeyboard(*qt.QWidget, Keyboard) {
+	panic("ui: layer shell is not supported on Windows")
+}
 
-// PlaceLayerAt is unavailable on Windows; callers check LayerShellSupported.
-func PlaceLayerAt(*gtk.Window, image.Point) { panic("layer shell is not supported on Windows") }
+// PlaceLayerAt panics: callers must check LayerShellSupported first.
+func PlaceLayerAt(*qt.QWidget, image.Point) { panic("ui: layer shell is not supported on Windows") }

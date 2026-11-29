@@ -1,23 +1,24 @@
-// Package uitest helps tests check what cairo drew.
+// Package uitest runs a package's tests with a headless QApplication, so
+// widgets and painting work without a display.
 package uitest
 
 import (
-	"image"
-	"image/color"
+	"os"
+	"testing"
 
-	"github.com/diamondburned/gotk4/pkg/cairo"
+	"github.com/Oppossome/goshot/internal/gui/ui"
 )
 
-// SurfaceImage copies an ARGB32 image surface into an RGBA image. Call
-// s.Flush first.
-func SurfaceImage(s *cairo.Surface) *image.RGBA {
-	img := image.NewRGBA(image.Rect(0, 0, s.Width(), s.Height()))
-	data, stride := s.Data(), s.Stride()
-	for y := range s.Height() {
-		for x := range s.Width() {
-			p := data[y*stride+x*4:]
-			img.SetRGBA(x, y, color.RGBA{R: p[2], G: p[1], B: p[0], A: p[3]})
-		}
+// Main runs m under an offscreen QApplication and exits with its result.
+// Call it from TestMain. Tests touch Qt objects through ui.Invoke or
+// ui.Call, which run on the main thread.
+func Main(m *testing.M) {
+	if err := os.Setenv("QT_QPA_PLATFORM", "offscreen"); err != nil {
+		panic(err)
 	}
-	return img
+	code := 0
+	ui.Run(func() error {
+		code = m.Run()
+		return nil
+	}, func(error) int { return code })
 }

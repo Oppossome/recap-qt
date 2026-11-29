@@ -137,3 +137,28 @@ func TestBeautifyStyle(t *testing.T) {
 		t.Errorf("round trip: %+v", got)
 	}
 }
+
+func TestBeautifyEnabledDefaultsOn(t *testing.T) {
+	dir := t.TempDir()
+	without := filepath.Join(dir, "without.toml")
+	if err := os.WriteFile(without, []byte("[beautify]\npadding = 10\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(without)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Beautify.Enabled {
+		t.Error("a [beautify] table without enabled turned Beautify off")
+	}
+	off := filepath.Join(dir, "off.toml")
+	if err := os.WriteFile(off, []byte("[beautify]\nenabled = false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err = Load(off); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Beautify.Enabled {
+		t.Error("enabled = false was not loaded")
+	}
+}

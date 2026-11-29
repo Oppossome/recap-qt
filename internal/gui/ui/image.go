@@ -1,92 +1,60 @@
 package ui
 
 import (
-	"fmt"
 	"image"
-	"image/color"
+	"unsafe"
 
-	"github.com/diamondburned/gotk4/pkg/cairo"
-	"github.com/diamondburned/gotk4/pkg/gdk/v4"
-	"github.com/diamondburned/gotk4/pkg/glib/v2"
+	qt "github.com/mappu/miqt/qt6"
 )
 
-// Surface copies img into a new cairo ARGB32 image surface. image.RGBA is
-// already alpha-premultiplied, so only the byte order changes.
-func Surface(img *image.RGBA) *cairo.Surface {
-	b := img.Bounds()
-	s := cairo.CreateImageSurface(cairo.FormatARGB32, b.Dx(), b.Dy())
-	s.Flush()
-	rgbaToBGRA(s.Data(), s.Stride(), img)
-	s.MarkDirty()
-	return s
+// QImage copies src into a new QImage. image.RGBA is premultiplied RGBA,
+// which matches Qt's RGBA8888_Premultiplied byte for byte. Go's garbage
+// collector frees it.
+func QImage(src *image.RGBA) *qt.QImage {
+	img := newQImage(src)
+	img.GoGC()
+	return img
 }
 
-// rgbaToBGRA writes img into dst, a native-endian ARGB32 buffer (B, G, R, A
-// in memory on little-endian machines) with the given row stride.
-func rgbaToBGRA(dst []byte, stride int, img *image.RGBA) {
-	b := img.Bounds()
+// newQImage is QImage for callers that delete the result themselves.
+func newQImage(src *image.RGBA) *qt.QImage {
+	b := src.Bounds()
+	img := qt.NewQImage3(b.Dx(), b.Dy(), qt.QImage__Format_RGBA8888_Premultiplied)
+	if b.Empty() {
+		return img
+	}
+	dst := unsafe.Slice(img.Bits(), img.SizeInBytes())
+	stride := int(img.BytesPerLine())
+	row := b.Dx() * 4
 	for y := range b.Dy() {
-		src := img.Pix[img.PixOffset(b.Min.X, b.Min.Y+y):]
-		row := dst[y*stride:]
-		for x := range b.Dx() {
-			i := x * 4
-			row[i+0] = src[i+2]
-			row[i+1] = src[i+1]
-			row[i+2] = src[i+0]
-			row[i+3] = src[i+3]
-		}
+		off := src.PixOffset(b.Min.X, b.Min.Y+y)
+		copy(dst[y*stride:y*stride+row], src.Pix[off:off+row])
 	}
+	return img
 }
 
-// SurfacePattern returns a pattern for s that samples with filter, for
-// example cairo.FilterNearest for a pixel-exact magnifier.
-func SurfacePattern(s *cairo.Surface, filter cairo.Filter) *cairo.Pattern {
-	p, err := cairo.NewPatternForSurface(s)
-	if err != nil {
-		// Only fails when cairo is out of memory.
-		panic(err)
-	}
-	p.PatternSetFilter(filter)
-	return p
+// Pixmap converts src to a QPixmap for drawing on screen: the screen's
+// native format, so drawing it needs no conversion. It must be called on
+// the main thread. Go's garbage collector frees it.
+func Pixmap(src *image.RGBA) *qt.QPixmap {
+	img := newQImage(src)
+	defer img.Delete()
+	// miqt frees returned values with a finalizer.
+	return qt.QPixmap_FromImage(img)
 }
 
-// Texture copies img into a GDK texture for gtk.Picture, gtk.Image and
-// snapshots.
-func Texture(img *image.RGBA) *gdk.MemoryTexture {
-	b := img.Bounds()
-	stride := b.Dx() * 4
-	pix := img.Pix
-	if img.Stride != stride || b.Min != (image.Point{}) {
-		pix = make([]byte, stride*b.Dy())
-		for y := range b.Dy() {
-			copy(pix[y*stride:(y+1)*stride], img.Pix[img.PixOffset(b.Min.X, b.Min.Y+y):])
-		}
+// ImageOf copies a QImage into a new image.RGBA.
+func ImageOf(img *qt.QImage) *image.RGBA {
+	conv := img.ConvertToFormat(qt.QImage__Format_RGBA8888_Premultiplied)
+	w, h := conv.Width(), conv.Height()
+	out := image.NewRGBA(image.Rect(0, 0, w, h))
+	if w == 0 || h == 0 {
+		return out
 	}
-	return gdk.NewMemoryTexture(b.Dx(), b.Dy(), gdk.MemoryR8G8B8A8Premultiplied, glib.NewBytes(pix), uint(stride))
-}
-
-// LinearGradient returns a pattern blending from at (x0, y0) to to at
-// (x1, y1).
-func LinearGradient(x0, y0, x1, y1 float64, from, to color.NRGBA) (*cairo.Pattern, error) {
-	p, err := cairo.NewPatternLinear(x0, y0, x1, y1)
-	if err != nil {
-		return nil, fmt.Errorf("create gradient: %w", err)
+	src := unsafe.Slice(conv.Bits(), conv.SizeInBytes())
+	stride := int(conv.BytesPerLine())
+	for y := range h {
+		copy(out.Pix[y*out.Stride:y*out.Stride+w*4], src[y*stride:])
 	}
-	for i, c := range []color.NRGBA{from, to} {
-		if err := p.AddColorStopRGBA(float64(i), float64(c.R)/255, float64(c.G)/255, float64(c.B)/255, float64(c.A)/255); err != nil {
-			return nil, fmt.Errorf("gradient stop: %w", err)
-		}
-	}
-	return p, nil
-}
-
-// PaintSurfaceIn draws s stretched over r, clipped to rounded corners,
-// sampling with filter.
-func PaintSurfaceIn(cr *cairo.Context, s *cairo.Surface, r image.Rectangle, radius float64, filter cairo.Filter) {
-	ClipRRect(cr, r, radius)
-	cr.Translate(float64(r.Min.X), float64(r.Min.Y))
-	cr.Scale(float64(r.Dx())/float64(s.Width()), float64(r.Dy())/float64(s.Height()))
-	cr.SetSource(SurfacePattern(s, filter))
-	cr.Paint()
-	cr.Restore()
+	return out
 }

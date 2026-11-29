@@ -1,7 +1,7 @@
 package pin
 
 import (
-	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	qt "github.com/mappu/miqt/qt6"
 
 	"github.com/Oppossome/goshot/internal/gui/ui"
 )
@@ -17,8 +17,8 @@ const (
 	actSave
 )
 
-// controls is the pin's input state, independent of GTK so key and scroll
-// handling can be tested without a display.
+// controls is the pin's input state, independent of Qt widgets so key and
+// scroll handling can be tested without a display.
 type controls struct {
 	state model
 	// opacityOK is false once the desktop reported it cannot change
@@ -31,47 +31,36 @@ func newControls() controls {
 }
 
 // key applies a key press; menuOpen tells whether the context menu shows.
+// Keypad keys arrive with the main-row codes.
 func (c *controls) key(k ui.Key, menuOpen bool) action {
 	if k.Ctrl() {
-		switch k.Val {
-		case gdk.KEY_c:
+		switch k.Code {
+		case qt.Key_C:
 			return actCopy
-		case gdk.KEY_s:
+		case qt.Key_S:
 			return actSave
 		}
 		return actNone
 	}
-	switch k.Val {
-	case gdk.KEY_Escape:
+	switch k.Code {
+	case qt.Key_Escape:
 		if menuOpen {
 			return actCloseMenu
 		}
 		return actClose
-	case gdk.KEY_plus, gdk.KEY_equal, gdk.KEY_KP_Add:
+	case qt.Key_Plus, qt.Key_Equal:
 		c.state.zoomBy(1)
-	case gdk.KEY_minus, gdk.KEY_KP_Subtract:
+	case qt.Key_Minus:
 		c.state.zoomBy(-1)
-	case gdk.KEY_0, gdk.KEY_KP_0:
+	case qt.Key_0:
 		c.state.resetZoom()
 		c.state.setOpacity(100)
 	default:
-		if d, ok := digit(k.Val); ok && d > 0 && c.opacityOK {
-			c.state.setOpacity(d * 10)
+		if k.Code > qt.Key_0 && k.Code <= qt.Key_9 && c.opacityOK {
+			c.state.setOpacity(int(k.Code-qt.Key_0) * 10)
 		}
 	}
 	return actNone
-}
-
-// digit returns the value of a 0–9 key on the main row or keypad.
-func digit(keyval uint) (int, bool) {
-	switch {
-	case keyval >= gdk.KEY_0 && keyval <= gdk.KEY_9:
-		return int(keyval - gdk.KEY_0), true
-	case keyval >= gdk.KEY_KP_0 && keyval <= gdk.KEY_KP_9:
-		return int(keyval - gdk.KEY_KP_0), true
-	default:
-		return 0, false
-	}
 }
 
 // scroll zooms, or fades with Ctrl held. dy < 0 is scrolling up.

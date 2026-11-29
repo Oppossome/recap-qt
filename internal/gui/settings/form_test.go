@@ -92,7 +92,8 @@ func TestFormOCRAndBeautifySettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := config.Beautify{Background: "solid:#101010", Padding: 32, CornerRadius: 0, Shadow: false, Aspect: "1:1"}
+	// The settings window does not show the editor's Beautify switch; it keeps the stored state.
+	want := config.Beautify{Enabled: true, Background: "solid:#101010", Padding: 32, CornerRadius: 0, Shadow: false, Aspect: "1:1"}
 	if !reflect.DeepEqual(cfg.OCR.Languages, []string{"eng", "deu", "chi_sim"}) || cfg.Hotkeys.OCR != "Alt+Print" ||
 		!cfg.AfterCapture.Beautify || cfg.Beautify != want {
 		t.Fatalf("cfg = %+v", cfg)

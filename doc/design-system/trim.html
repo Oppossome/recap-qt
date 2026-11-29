@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>goshot Trim Design</title>
+<link rel="stylesheet" href="system.css">
+<style>
+  .trim { width: 1040px; height: 680px; }
+  .trim .stage { flex: 1; min-height: 0; }
+  /* Mock recording: a desktop with a window and a moving cursor. */
+  .video { position: relative; aspect-ratio: 16 / 9; height: calc(100% - 48px); max-width: calc(100% - 48px); border-radius: var(--r-md); overflow: hidden; background: linear-gradient(135deg, #1d3557, #457b9d 60%, #a8dadc); box-shadow: 0 8px 30px rgba(0,0,0,.35); }
+  .video .app { position: absolute; left: 14%; top: 14%; width: 62%; height: 64%; background: #f4f5f7; border-radius: 1.2% / 2%; box-shadow: 0 10px 30px rgba(0,0,0,.3); overflow: hidden; }
+  .video .app::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 9%; background: #e3e5e9; }
+  .video .app b { position: absolute; left: 6%; height: 5%; border-radius: 3px; background: #c9cdd4; }
+  .video .btnx { position: absolute; right: 8%; bottom: 10%; width: 22%; height: 11%; border-radius: 6px; background: #3d8bff; transition: filter .1s; }
+  .video .btnx.down { filter: brightness(.8); }
+  .video .cursor { position: absolute; width: 2.2%; aspect-ratio: 1; border-radius: 99px; background: #fff; box-shadow: 0 0 0 2px rgba(0,0,0,.4), 0 0 0 8px rgba(255,255,255,.25); transform: translate(-50%, -50%); }
+
+  /* Transport: step, play, step, timecode … in/out readouts. */
+  .transport { display: flex; align-items: center; gap: var(--s2); padding: var(--s3) var(--s4) var(--s2); }
+  .transport .tc { font-family: var(--mono); font-size: 13px; font-variant-numeric: tabular-nums; margin-left: var(--s2); }
+  .transport .tc span { color: var(--fg-muted); }
+  .transport .grow { flex: 1; }
+  .io { font: inherit; color: var(--fg); display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border); font-size: var(--t-small); cursor: pointer; }
+  .io b { font-weight: 600; color: var(--accent); }
+  .io span { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .kept { font-size: var(--t-small); color: var(--fg-muted); font-variant-numeric: tabular-nums; margin-left: var(--s2); }
+  .kept strong { color: var(--fg); font-weight: 600; }
+
+  /* Timeline */
+  .timeline { padding: 0 var(--s4) var(--s4); }
+  .ruler { position: relative; height: 18px; margin: 0 14px; font: 500 10px/1 var(--font); color: var(--fg-faint); font-variant-numeric: tabular-nums; }
+  .ruler i { position: absolute; bottom: 0; width: 1px; height: 4px; background: var(--border-strong); }
+  .ruler i.major { height: 7px; }
+  .ruler span { position: absolute; top: 0; transform: translateX(-50%); }
+  .track { position: relative; height: 64px; margin: 0 14px; cursor: pointer; touch-action: none; }
+  .film { position: absolute; inset: 0; display: flex; border-radius: var(--r-sm); overflow: hidden; background: var(--base); }
+  .film div { flex: 1; position: relative; background: linear-gradient(135deg, #1d3557, #457b9d 60%, #a8dadc); border-right: 1px solid rgba(0,0,0,.35); }
+  .film div::before { content: ""; position: absolute; left: 14%; top: 14%; width: 62%; height: 64%; background: #f4f5f7; border-radius: 2px; }
+  .film div::after { content: ""; position: absolute; left: var(--cx); top: var(--cy); width: 6px; height: 6px; margin: -3px; border-radius: 99px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.5); }
+  .shade { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--bg) 72%, transparent); backdrop-filter: grayscale(1); }
+  .sel { position: absolute; top: -2px; bottom: -2px; border-top: 2px solid var(--accent); border-bottom: 2px solid var(--accent); pointer-events: none; }
+  .handle { position: absolute; top: -2px; bottom: -2px; width: 14px; background: var(--accent); cursor: ew-resize; display: grid; place-items: center; z-index: 2; }
+  .handle::after { content: ""; width: 4px; height: 18px; border-left: 1.5px solid var(--accent-fg); border-right: 1.5px solid var(--accent-fg); opacity: .8; }
+  .handle.in { border-radius: var(--r-sm) 0 0 var(--r-sm); transform: translateX(-100%); }
+  .handle.out { border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+  .handle:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
+  .playhead { position: absolute; top: -10px; bottom: -6px; width: 2px; margin-left: -1px; background: var(--fg); pointer-events: none; z-index: 3; box-shadow: 0 0 0 1px rgba(0,0,0,.3); }
+  .playhead::before { content: ""; position: absolute; top: 0; left: -5px; width: 12px; height: 10px; background: var(--fg); clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 100%, 0 50%); }
+  .ab .status { gap: var(--s4); }
+</style>
+</head>
+<body>
+<nav class="doc-nav">
+  <div class="brand">goshot <span>design system</span></div>
+  <a href="settings.html">Settings</a>
+  <a href="editor.html">Editor</a>
+  <a href="trim.html" aria-current="page">Trim</a>
+  <button data-theme-toggle>Theme</button>
+</nav>
+
+<main>
+  <header class="lede">
+    <h1>Trim</h1>
+    <p>A video editor in the same language as the screenshot editor: the stage on top, a transport row, a timeline, and the shared footer bar. The yellow frame becomes the theme accent, and the single status sentence splits into a timecode, In/Out readouts and the kept length.</p>
+  </header>
+
+  <section class="doc-section">
+    <h2>Proposed window</h2>
+    <p class="sub">The mockup works: drag the handles or the playhead, click the strip to seek, press <kbd>Space</kbd>, <kbd>I</kbd>, <kbd>O</kbd>, <kbd>←</kbd> <kbd>→</kbd> (with <kbd>Shift</kbd> for a second). Click In or Out to jump there.</p>
+    <div class="stage-wrap">
+      <div class="win trim" id="trim" tabindex="0">
+        <div class="hb">
+          <div class="spacer"></div>
+          <div class="titles"><div class="title">Trim recording</div><div class="subtitle">recording-2026-11-29 14-02.gif · 1280 × 720 · 30 fps</div></div>
+          <div class="wc"><i>–</i><i>✕</i></div>
+        </div>
+        <div class="stage">
+          <div class="video"><div class="app"><b style="top:18%;width:40%"></b><b style="top:30%;width:70%"></b><b style="top:40%;width:56%"></b><b style="top:50%;width:62%"></b><div class="btnx" id="btnx"></div></div><div class="cursor" id="cursor"></div></div>
+          <div class="badge" id="badge">Frame 1 of 180</div>
+        </div>
+        <div class="transport">
+          <button class="btn icon ghost" id="prev" title="Previous frame (←)"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M3 3h2v10H3zM13 3v10L6 8z"/></svg></button>
+          <button class="btn icon primary round" id="play" title="Play (Space)"><svg viewBox="0 0 16 16" fill="currentColor" id="play-ico"><path d="M5 3l8 5-8 5z"/></svg></button>
+          <button class="btn icon ghost" id="next" title="Next frame (→)"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M11 3h2v10h-2zM3 3v10l7-5z"/></svg></button>
+          <div class="tc" id="tc">0:00.000 <span>/ 0:06.000</span></div>
+          <div class="grow"></div>
+          <button class="io" id="go-in" title="Go to In (set with I)"><b>In</b><span id="in-t">0:00.000</span></button>
+          <button class="io" id="go-out" title="Go to Out (set with O)"><b>Out</b><span id="out-t">0:06.000</span></button>
+          <div class="kept" id="kept"><strong>6.00 s</strong> · 180 frames</div>
+        </div>
+        <div class="timeline">
+          <div class="ruler" id="ruler"></div>
+          <div class="track" id="track">
+            <div class="film" id="film"></div>
+            <div class="shade" id="shade-l"></div><div class="shade" id="shade-r"></div>
+            <div class="sel" id="sel"></div>
+            <div class="handle in" id="h-in" tabindex="0" title="In (I)"></div>
+            <div class="handle out" id="h-out" tabindex="0" title="Out (O)"></div>
+            <div class="playhead" id="ph"></div>
+          </div>
+        </div>
+        <div class="ab">
+          <div class="status">
+            <span class="hint"><kbd>Space</kbd> Play</span>
+            <span class="hint"><kbd>I</kbd><kbd>O</kbd> Set in / out</span>
+            <span class="hint"><kbd>←</kbd><kbd>→</kbd> Frame</span>
+            <span class="hint"><kbd>Shift</kbd> Second</span>
+          </div>
+          <button class="btn">Cancel</button>
+          <button class="btn primary" id="save" disabled>Save trimmed</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="doc-section">
+    <h2>What changes</h2>
+    <p class="sub">Compared with today's window.</p>
+    <div class="compare">
+      <figure><img src="img/current-trim.png" alt="Current goshot trim window: a video preview, a large round play button next to one long status line, a filmstrip outlined in yellow and a long keyboard hint sentence." width="872" height="676"><figcaption>Today: one status sentence and one hint sentence carry everything.</figcaption></figure>
+      <ol class="changes">
+        <li><b>Accent instead of yellow</b><span>Handles and the selection outline use the theme accent, so Trim matches Settings and the editor and follows the system colour.</span></li>
+        <li><b>Real handles</b><span>14 px grips outside the kept range with grip lines, an ew-resize cursor and keyboard focus. The trimmed-off parts dim and desaturate.</span></li>
+        <li><b>A visible playhead</b><span>A line with a marker above the strip, plus a seconds ruler. Clicking or dragging the strip seeks.</span></li>
+        <li><b>Status split into parts</b><span>Monospace timecode next to the transport; In, Out and Kept are separate readouts. In and Out are buttons that jump there.</span></li>
+        <li><b>Transport row</b><span>Step back, play, step forward at normal button size. Play is the only accent-filled control above the footer.</span></li>
+        <li><b>Hints as keycaps</b><span>The 120-character hint sentence becomes four keycap hints in the footer bar, like the editor.</span></li>
+        <li><b>Frame counter on the stage</b><span>"Frame 61 of 180" moves into the same overlay badge the editor uses for its size.</span></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="doc-section">
+    <h2>Implementation</h2>
+    <p class="sub">Built in Qt 6 through miqt. <code>internal/gui/trim/window.go</code> builds this window: a <code>kit.NewStage</code> preview with a <code>kit.Badge</code>, the transport row, a custom-painted timeline (ruler, filmstrip, accent handles, playhead) and <code>kit.ActionBar</code> with <code>kit.Hint</code> keycaps.</p>
+  </section>
+</main>
+
+<script src="system.js"></script>
+<script>
+(function () {
+  const N = 180, FPS = 30, TILES = 14;
+  const $ = (id) => document.getElementById(id);
+  const s = { in: 0, out: N - 1, ph: 0, playing: false };
+  const fmt = (f) => { const t = f / FPS; const m = Math.floor(t / 60); return m + ":" + (t - m * 60).toFixed(3).padStart(6, "0"); };
+  // cursor path: across the app window, then down to the button and "click"
+  const cur = (f) => { const t = f / (N - 1); return t < .7 ? { x: 20 + 50 * (t / .7), y: 30 + 20 * Math.sin(t * 6) } : { x: 70 - 4 * ((t - .7) / .3), y: 50 + 22 * ((t - .7) / .3) }; };
+
+  const film = $("film");
+  for (let i = 0; i < TILES; i++) {
+    const d = document.createElement("div"); const c = cur(Math.round(i / (TILES - 1) * (N - 1)));
+    d.style.setProperty("--cx", c.x + "%"); d.style.setProperty("--cy", c.y + "%"); film.appendChild(d);
+  }
+  const ruler = $("ruler");
+  for (let h = 0; h <= N / FPS * 2; h++) {
+    const x = (h / 2 * FPS) / (N - 1) * 100;
+    const t = document.createElement("i"); t.style.left = Math.min(x, 100) + "%"; if (h % 2 === 0) t.className = "major"; ruler.appendChild(t);
+    if (h % 2 === 0) { const l = document.createElement("span"); l.style.left = Math.min(x, 100) + "%"; l.textContent = h / 2 + "s"; ruler.appendChild(l); }
+  }
+
+  const pct = (f) => f / (N - 1) * 100;
+  function draw() {
+    $("shade-l").style.cssText = `left:0;width:${pct(s.in)}%`;
+    $("shade-r").style.cssText = `left:${pct(s.out)}%;right:0`;
+    $("sel").style.cssText = `left:${pct(s.in)}%;width:${pct(s.out) - pct(s.in)}%`;
+    $("h-in").style.left = pct(s.in) + "%";
+    $("h-out").style.left = pct(s.out) + "%";
+    $("ph").style.left = pct(s.ph) + "%";
+    $("tc").innerHTML = fmt(s.ph) + " <span>/ " + fmt(N) + "</span>";
+    $("in-t").textContent = fmt(s.in);
+    $("out-t").textContent = fmt(s.out + 1);
+    const k = s.out - s.in + 1;
+    $("kept").innerHTML = `<strong>${(k / FPS).toFixed(2)} s</strong> · ${k} frames`;
+    $("badge").textContent = `Frame ${s.ph + 1} of ${N}`;
+    $("save").disabled = s.in === 0 && s.out === N - 1;
+    const c = cur(s.ph); $("cursor").style.left = c.x + "%"; $("cursor").style.top = c.y + "%";
+    $("btnx").classList.toggle("down", s.ph > N * .96);
+    $("play-ico").innerHTML = s.playing ? '<path d="M4 3h3v10H4zM9 3h3v10H9z"/>' : '<path d="M5 3l8 5-8 5z"/>';
+  }
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const MIN = 2;
+  const setIn = (f) => { s.in = clamp(f, 0, s.out - MIN); s.ph = s.in; };
+  const setOut = (f) => { s.out = clamp(f, s.in + MIN, N - 1); s.ph = s.out; };
+  const seek = (f) => { s.ph = clamp(f, s.in, s.out); };
+
+  const track = $("track");
+  const frameAt = (e) => { const r = track.getBoundingClientRect(); return Math.round(clamp((e.clientX - r.left) / r.width, 0, 1) * (N - 1)); };
+  let drag = null;
+  track.addEventListener("pointerdown", (e) => {
+    drag = e.target.id === "h-in" ? "in" : e.target.id === "h-out" ? "out" : "ph";
+    track.setPointerCapture(e.pointerId); move(e);
+  });
+  const move = (e) => { if (!drag) return; const f = frameAt(e); if (drag === "in") setIn(f); else if (drag === "out") setOut(f); else seek(f); draw(); };
+  track.addEventListener("pointermove", move);
+  track.addEventListener("pointerup", () => { drag = null; });
+
+  let timer = null;
+  const toggle = () => {
+    s.playing = !s.playing;
+    clearInterval(timer);
+    if (s.playing) timer = setInterval(() => { s.ph = s.ph >= s.out ? s.in : s.ph + 1; draw(); }, 1000 / FPS);
+    draw();
+  };
+  $("play").addEventListener("click", toggle);
+  $("prev").addEventListener("click", () => { seek(s.ph - 1); draw(); });
+  $("next").addEventListener("click", () => { seek(s.ph + 1); draw(); });
+  $("go-in").addEventListener("click", () => { s.ph = s.in; draw(); });
+  $("go-out").addEventListener("click", () => { s.ph = s.out; draw(); });
+
+  const win = $("trim");
+  win.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? FPS : 1;
+    const focused = document.activeElement.id;
+    if (e.key === " ") toggle();
+    else if (e.key === "i" || e.key === "I") setIn(s.ph);
+    else if (e.key === "o" || e.key === "O") setOut(s.ph);
+    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      const d = e.key === "ArrowLeft" ? -step : step;
+      if (focused === "h-in") setIn(s.in + d); else if (focused === "h-out") setOut(s.out + d); else seek(s.ph + d);
+    } else return;
+    e.preventDefault(); draw();
+  });
+  draw();
+})();
+</script>
+</body>
+</html>

@@ -3,32 +3,41 @@ package trim
 import (
 	"testing"
 
-	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	qt "github.com/mappu/miqt/qt6"
 
 	"github.com/Oppossome/goshot/internal/gui/ui"
 )
 
 func TestTrimKey(t *testing.T) {
 	for _, tc := range []struct {
-		keyval uint
-		mods   gdk.ModifierType
-		want   keyCommand
+		code qt.Key
+		mods qt.KeyboardModifier
+		want keyCommand
 	}{
-		{gdk.KEY_space, 0, keyTogglePlay},
-		{gdk.KEY_Left, 0, keyStepBack},
-		{gdk.KEY_Left, gdk.ShiftMask, keyStepBack},
-		{gdk.KEY_Right, gdk.ShiftMask, keyStepForward},
-		{gdk.KEY_i, 0, keySetIn},
-		{gdk.KEY_I, gdk.ShiftMask, keySetIn},
-		{gdk.KEY_o, 0, keySetOut},
-		{gdk.KEY_Return, 0, keySave},
-		{gdk.KEY_KP_Enter, 0, keySave},
-		{gdk.KEY_Escape, 0, keyCancel},
-		{gdk.KEY_i, gdk.ControlMask, keyNone},
-		{gdk.KEY_x, 0, keyNone},
+		{qt.Key_Space, 0, keyTogglePlay},
+		{qt.Key_Left, 0, keyStepBack},
+		{qt.Key_Left, qt.ShiftModifier, keyStepBack},
+		{qt.Key_Right, qt.ShiftModifier, keyStepForward},
+		{qt.Key_I, 0, keySetIn},
+		{qt.Key_I, qt.ShiftModifier, keySetIn},
+		{qt.Key_O, 0, keySetOut},
+		{qt.Key_Return, 0, keySave},
+		{qt.Key_Enter, qt.KeypadModifier, keySave},
+		{qt.Key_Escape, 0, keyCancel},
+		{qt.Key_I, qt.ControlModifier, keyNone},
+		{qt.Key_X, 0, keyNone},
 	} {
-		if got := trimKey(ui.NewKey(tc.keyval, tc.mods)); got != tc.want {
-			t.Errorf("trimKey(%s, %v) = %v, want %v", gdk.KeyvalName(tc.keyval), tc.mods, got, tc.want)
+		if got := trimKey(ui.NewKey(tc.code, tc.mods)); got != tc.want {
+			t.Errorf("trimKey(%#x, %#x) = %v, want %v", int(tc.code), int(tc.mods), got, tc.want)
 		}
+	}
+}
+
+func TestRulerStep(t *testing.T) {
+	if got := rulerStep(160); got != 1 {
+		t.Errorf("160px/s step = %v, want 1", got)
+	}
+	if got := rulerStep(10); got != 5 {
+		t.Errorf("10px/s step = %v, want 5", got)
 	}
 }

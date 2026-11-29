@@ -80,7 +80,7 @@ func TestPopupHeightDp(t *testing.T) {
 
 func TestPopupHeightFitsMenu(t *testing.T) {
 	// A very wide image with the full image menu (Copy, Save, Copy Text,
-	// Pin, Beautify) grows to fit the dropdown.
+	// Pin, Edit) grows to fit the dropdown.
 	if got, want := popupHeightDp(3000, 200, 5), menuBottomDp(5)+framePadDp; got != want {
 		t.Errorf("got %d, want %d", got, want)
 	}

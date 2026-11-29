@@ -8,10 +8,9 @@ import (
 	"image/color"
 	"time"
 
-	"github.com/diamondburned/gotk4/pkg/cairo"
-	"github.com/diamondburned/gotk4/pkg/gdk/v4"
-	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	qt "github.com/mappu/miqt/qt6"
 
+	"github.com/Oppossome/goshot/internal/annotate"
 	"github.com/Oppossome/goshot/internal/gui/ui"
 )
 
@@ -54,6 +53,10 @@ type Result struct {
 	Audio AudioChoice
 	// Image is the selected area with annotations rendered.
 	Image *image.RGBA
+	// Base is the selected area without annotations, and Shapes the
+	// annotations in its pixels, so they can be edited later.
+	Base   *image.RGBA
+	Shapes annotate.State
 	// Rect is the selection in image pixels.
 	Rect   image.Rectangle
 	Action Action
@@ -91,7 +94,7 @@ const (
 
 // overlayUI is the capture screen. Its input methods take window
 // coordinates and return what happened, so they can be tested without a
-// display; the GTK widgets (nil in tests) only forward events to them.
+// display; the Qt widgets (nil in tests) only forward events to them.
 type overlayUI struct {
 	model     *Model
 	imgPixels *image.RGBA
@@ -103,14 +106,9 @@ type overlayUI struct {
 	resultErr  error
 	ended      outcome
 
-	win     *ui.Window
-	overlay *gtk.Overlay
-	canvas  *gtk.DrawingArea
-	imgSurf *cairo.Surface
-	// loupePat samples imgSurf pixel-exact for the loupe; made once, as the
-	// loupe redraws on every pointer motion.
-	loupePat *cairo.Pattern
-	barBox   *gtk.Box
+	win    *ui.Window
+	frame  *qt.QImage
+	barBox *qt.QWidget
 }
 
 func newOverlayUI(in Input) *overlayUI {
@@ -206,20 +204,13 @@ func (o *overlayUI) release(x, y float64, shift bool) outcome {
 	return outcomePending
 }
 
-// cancelPointer handles a pointer grab taken away mid-gesture.
-func (o *overlayUI) cancelPointer() {
-	if o.annotation.active {
-		o.annotationCancel()
-	}
-}
-
 // key handles a key press.
 func (o *overlayUI) key(k ui.Key) outcome {
 	if o.annotation.active {
 		return o.annotationKey(k)
 	}
 	switch {
-	case k.Val == gdk.KEY_Escape:
+	case k.Code == qt.Key_Escape:
 		return outcomeCancelled
 	case k.IsEnter():
 		if !o.model.Confirm() {
@@ -245,94 +236,88 @@ func (o *overlayUI) selected() outcome {
 	return outcomePending
 }
 
-// --- GTK -------------------------------------------------------------------
+// --- Qt --------------------------------------------------------------------
 
 // build creates the overlay window. It must run on the main thread.
 func (o *overlayUI) build() {
 	o.win = ui.NewWindow(ui.WindowOptions{Title: WindowTitle, Undecorated: true})
+	o.win.SetWindowFlags(o.win.WindowFlags() | qt.WindowStaysOnTopHint)
+	o.win.SetMouseTracking(true)
+	o.win.SetFocusPolicy(qt.StrongFocus)
+	o.frame = ui.QImage(o.imgPixels)
+
+	o.win.OnPaintEvent(func(_ func(*qt.QPaintEvent), _ *qt.QPaintEvent) {
+		p := ui.NewPainter(o.win.QWidget)
+		defer p.End()
+		o.draw(p, o.win.Width(), o.win.Height())
+	})
+	o.win.OnResizeEvent(func(super func(*qt.QResizeEvent), ev *qt.QResizeEvent) {
+		super(ev)
+		o.resize(o.win.Width(), o.win.Height())
+		o.sync()
+	})
+	o.connectPointer()
+	ui.OnKey(o.win.QWidget, func(k ui.Key) bool {
+		o.after(o.key(k))
+		return true
+	})
+	o.barBox = o.bar.build(o.win.QWidget, o.sync)
+	o.sync()
 	if ui.LayerShellSupported() {
-		ui.MakeLayer(o.win.Window, ui.LayerOptions{
+		ui.MakeLayer(o.win.QWidget, ui.LayerOptions{
 			Namespace:     "goshot-capture",
 			Anchor:        ui.AllEdges,
 			Keyboard:      ui.KeyboardExclusive,
 			ExclusiveZone: -1,
 		})
+		o.win.Show()
 	} else {
-		o.win.Fullscreen()
+		o.win.ShowFullScreen()
 	}
-	o.imgSurf = ui.Surface(o.imgPixels)
-	o.loupePat = ui.SurfacePattern(o.imgSurf, cairo.FilterNearest)
-
-	o.canvas = gtk.NewDrawingArea()
-	o.canvas.SetFocusable(true)
-	o.canvas.SetHExpand(true)
-	o.canvas.SetVExpand(true)
-	o.canvas.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) { o.draw(cr, w, h) })
-	o.canvas.ConnectResize(func(w, h int) {
-		o.resize(w, h)
-		o.sync()
-	})
-	o.connectPointer()
-
-	o.overlay = gtk.NewOverlay()
-	o.overlay.SetChild(o.canvas)
-	o.overlay.ConnectGetChildPosition(o.childPosition)
-	o.barBox = o.bar.build(o.sync)
-	o.overlay.AddOverlay(o.barBox)
-	o.win.SetChild(o.overlay)
-
-	ui.OnKey(&o.win.Widget, false, func(k ui.Key) bool {
-		o.after(o.key(k))
-		return true
-	})
-	o.win.OnClose(o.annotationDestroy)
-	o.sync()
-	o.win.Present()
-	o.canvas.GrabFocus()
+	o.win.ActivateWindow()
+	o.win.SetFocus()
 }
 
 func (o *overlayUI) connectPointer() {
-	motion := gtk.NewEventControllerMotion()
-	motion.ConnectMotion(func(x, y float64) {
+	pos := func(ev *qt.QMouseEvent) (float64, float64) {
+		p := ev.Position()
+		return p.X(), p.Y()
+	}
+	shift := func(ev *qt.QMouseEvent) bool { return ev.Modifiers()&qt.ShiftModifier != 0 }
+	pressed := false
+	o.win.OnMousePressEvent(func(_ func(*qt.QMouseEvent), ev *qt.QMouseEvent) {
+		x, y := pos(ev)
+		switch ev.Button() {
+		case qt.RightButton:
+			o.after(o.secondaryPress())
+		case qt.LeftButton:
+			pressed = true
+			o.win.SetFocus()
+			o.after(o.press(x, y, time.Now()))
+		}
+	})
+	o.win.OnMouseMoveEvent(func(_ func(*qt.QMouseEvent), ev *qt.QMouseEvent) {
+		x, y := pos(ev)
+		if pressed {
+			o.drag(x, y, shift(ev))
+			o.updateCursor(x, y)
+			o.dragged()
+			return
+		}
 		o.motion(x, y)
 		o.updateCursor(x, y)
 		if !o.annotation.active {
-			o.canvas.QueueDraw()
+			o.win.Update()
 		}
 	})
-	o.canvas.AddController(motion)
-
-	right := gtk.NewGestureClick()
-	right.SetButton(gdk.BUTTON_SECONDARY)
-	right.ConnectPressed(func(int, float64, float64) { o.after(o.secondaryPress()) })
-	o.canvas.AddController(right)
-
-	drag := gtk.NewGestureDrag()
-	drag.SetButton(gdk.BUTTON_PRIMARY)
-	shift := func() bool { return drag.CurrentEventState()&gdk.ShiftMask != 0 }
-	dragPos := func(dx, dy float64) (float64, float64) {
-		x, y, _ := drag.StartPoint()
-		return x + dx, y + dy
-	}
-	drag.ConnectDragBegin(func(x, y float64) {
-		o.canvas.GrabFocus()
-		o.after(o.press(x, y, time.Now()))
+	o.win.OnMouseReleaseEvent(func(_ func(*qt.QMouseEvent), ev *qt.QMouseEvent) {
+		if ev.Button() != qt.LeftButton || !pressed {
+			return
+		}
+		pressed = false
+		x, y := pos(ev)
+		o.after(o.release(x, y, shift(ev)))
 	})
-	drag.ConnectDragUpdate(func(dx, dy float64) {
-		x, y := dragPos(dx, dy)
-		o.drag(x, y, shift())
-		o.updateCursor(x, y)
-		o.dragged()
-	})
-	drag.ConnectDragEnd(func(dx, dy float64) {
-		x, y := dragPos(dx, dy)
-		o.after(o.release(x, y, shift()))
-	})
-	drag.ConnectCancel(func(*gdk.EventSequence) {
-		o.cancelPointer()
-		o.after(outcomePending)
-	})
-	o.canvas.AddController(drag)
 }
 
 // after closes the window once the capture ended, and otherwise brings
@@ -346,7 +331,7 @@ func (o *overlayUI) after(res outcome) {
 	o.sync()
 }
 
-// sync redraws the canvas and updates the widgets over it.
+// sync repaints and updates the widgets over the canvas.
 func (o *overlayUI) sync() {
 	if o.win == nil {
 		return
@@ -361,8 +346,19 @@ func (o *overlayUI) dragged() {
 	_, isDrag, _ := o.model.Highlight()
 	// The bar hides while dragging so it does not cover the selection.
 	o.barBox.SetVisible(!o.annotation.active && !isDrag)
+	o.bar.place(o.winSize)
 	o.annotationLayout()
-	o.canvas.QueueDraw()
+	o.win.Update()
+}
+
+// cursors maps goshot's cursor names to Qt's shapes.
+var cursors = map[string]qt.CursorShape{
+	"crosshair": qt.CrossCursor, "default": qt.ArrowCursor, "text": qt.IBeamCursor,
+	"grab": qt.OpenHandCursor, "grabbing": qt.ClosedHandCursor,
+	"nw-resize": qt.SizeFDiagCursor, "se-resize": qt.SizeFDiagCursor,
+	"ne-resize": qt.SizeBDiagCursor, "sw-resize": qt.SizeBDiagCursor,
+	"n-resize": qt.SizeVerCursor, "s-resize": qt.SizeVerCursor,
+	"e-resize": qt.SizeHorCursor, "w-resize": qt.SizeHorCursor,
 }
 
 // updateCursor shows the cursor for what a press at (x, y) would do.
@@ -371,75 +367,70 @@ func (o *overlayUI) updateCursor(x, y float64) {
 	if o.annotation.active {
 		name = o.annotationCursor(x, y)
 	}
-	o.canvas.SetCursor(ui.Cursor(name))
+	ui.SetCursor(o.win.QWidget, cursors[name])
 }
 
 // --- Drawing ---------------------------------------------------------------
 
-func (o *overlayUI) draw(cr *cairo.Context, w, h int) {
+func (o *overlayUI) draw(p *qt.QPainter, w, h int) {
 	o.resize(w, h)
 	if o.annotation.active {
-		o.drawAnnotating(cr)
+		o.drawAnnotating(p)
 		return
 	}
-	o.drawSelecting(cr)
+	o.drawSelecting(p)
 }
 
 // drawFrozen paints the frozen screen scaled to the window.
-func (o *overlayUI) drawFrozen(cr *cairo.Context) {
-	v := o.view()
-	cr.Save()
-	cr.Scale(v.sx, v.sy)
-	cr.SetSourceSurface(o.imgSurf, 0, 0)
-	cr.Paint()
-	cr.Restore()
+func (o *overlayUI) drawFrozen(p *qt.QPainter) {
+	p.DrawImage6(ui.QRect(image.Rectangle{Max: o.winSize}), o.frame)
 }
 
-func (o *overlayUI) drawSelecting(cr *cairo.Context) {
-	o.drawFrozen(cr)
+func (o *overlayUI) drawSelecting(p *qt.QPainter) {
+	o.drawFrozen(p)
 	v := o.view()
 	full := image.Rectangle{Max: o.winSize}
 	cursor, haveCursor := o.model.Cursor()
 	r, isDrag, ok := o.model.Highlight()
 	if ok {
 		wr := v.toWindow(r)
-		ui.DimOutside(cr, full, wr, ui.Dim)
-		ui.StrokeRect(cr, wr, 2, ui.Colors().Accent)
-		o.sizeBadge(cr, wr, r.Size())
+		ui.DimOutside(p, full, wr, ui.Dim)
+		ui.StrokeRect(p, wr, 2, ui.Colors().Accent)
+		o.sizeBadge(p, wr, r.Size())
 		if !isDrag && haveCursor {
-			o.crosshair(cr, cursor)
+			o.crosshair(p, cursor)
 		}
 	} else {
-		ui.FillRect(cr, full, ui.Dim)
+		ui.FillRect(p, full, ui.Dim)
 		if haveCursor {
-			o.crosshair(cr, cursor)
+			o.crosshair(p, cursor)
 		}
 	}
 	if haveCursor {
-		o.loupe(cr, cursor)
+		o.loupe(p, cursor)
 	}
 }
 
 var crosshairColor = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x50}
 
-func (o *overlayUI) crosshair(cr *cairo.Context, cursor image.Point) {
+func (o *overlayUI) crosshair(p *qt.QPainter, cursor image.Point) {
 	c := o.view().toWindow(image.Rectangle{Min: cursor, Max: cursor.Add(image.Pt(1, 1))})
 	cx, cy := (c.Min.X+c.Max.X)/2, (c.Min.Y+c.Max.Y)/2
-	ui.FillRect(cr, image.Rect(0, cy, o.winSize.X, cy+1), crosshairColor)
-	ui.FillRect(cr, image.Rect(cx, 0, cx+1, o.winSize.Y), crosshairColor)
+	ui.FillRect(p, image.Rect(0, cy, o.winSize.X, cy+1), crosshairColor)
+	ui.FillRect(p, image.Rect(cx, 0, cx+1, o.winSize.Y), crosshairColor)
 }
 
 // sizeBadge shows the selection size in image pixels below the selection,
 // or inside it when there is no room.
-func (o *overlayUI) sizeBadge(cr *cairo.Context, sel image.Rectangle, imgSize image.Point) {
+func (o *overlayUI) sizeBadge(p *qt.QPainter, sel image.Rectangle, imgSize image.Point) {
 	const gap = 6
-	ui.DrawBadge(cr, fmt.Sprintf("%d × %d", imgSize.X, imgSize.Y), 12, ui.Colors().Bg, func(badge image.Point) image.Point {
-		p := image.Pt(sel.Min.X, sel.Max.Y+gap)
-		if p.Y+badge.Y > o.winSize.Y {
-			p.Y = sel.Max.Y - gap - badge.Y
+	ui.DrawBadge(p, fmt.Sprintf("%d × %d", imgSize.X, imgSize.Y), 12, ui.Colors().Bg, func(badge image.Point) image.Point {
+		at := image.Pt(sel.Min.X, sel.Max.Y+gap)
+		if at.Y+badge.Y > o.winSize.Y {
+			at.Y = sel.Max.Y - gap - badge.Y
 		}
-		p.X = max(0, min(p.X, o.winSize.X-badge.X))
-		return p
+		at.X = max(0, min(at.X, o.winSize.X-badge.X))
+		return at
 	})
 }
 
@@ -448,7 +439,7 @@ const (
 	loupePixels = 17 // image pixels across the loupe; odd so the cursor pixel is centred
 )
 
-func (o *overlayUI) loupe(cr *cairo.Context, cursor image.Point) {
+func (o *overlayUI) loupe(p *qt.QPainter, cursor image.Point) {
 	const (
 		side   = loupeDp
 		offset = 24
@@ -467,29 +458,30 @@ func (o *overlayUI) loupe(cr *cairo.Context, cursor image.Point) {
 	zoom := float64(side) / loupePixels
 	cx, cy := float64(box.Min.X+box.Max.X)/2, float64(box.Min.Y+box.Max.Y)/2
 
-	cr.Save()
-	ui.RRectPath(cr, float64(box.Min.X), float64(box.Min.Y), side, side, radius)
-	cr.Clip()
-	ui.FillRect(cr, box, color.NRGBA{A: 0xff})
-	cr.Save()
-	cr.Translate(cx, cy)
-	cr.Scale(zoom, zoom)
-	cr.Translate(-float64(cursor.X)-0.5, -float64(cursor.Y)-0.5)
-	cr.SetSource(o.loupePat)
-	cr.Paint()
-	cr.Restore()
-	half := int(zoom / 2)
-	cell := image.Rect(int(cx)-half, int(cy)-half, int(cx)+half+1, int(cy)+half+1)
-	ui.StrokeRect(cr, cell, 1, ui.Colors().Accent)
-	cr.Restore()
-	ui.SetColor(cr, ui.White)
-	cr.SetLineWidth(1.5)
-	ui.RRectPath(cr, float64(box.Min.X), float64(box.Min.Y), side, side, radius)
-	cr.Stroke()
+	ui.ClipRRect(p, box, radius)
+	ui.FillRect(p, box, color.NRGBA{A: 0xff})
+	// The source square around the cursor, drawn pixel-exact (no smoothing).
+	half := float64(loupePixels) / 2
+	src := qt.NewQRectF4(float64(cursor.X)+0.5-half, float64(cursor.Y)+0.5-half, loupePixels, loupePixels)
+	defer src.Delete()
+	dst := qt.NewQRectF4(float64(box.Min.X), float64(box.Min.Y), side, side)
+	defer dst.Delete()
+	p.DrawImage(dst, o.frame, src)
+	cell := int(zoom / 2)
+	ui.StrokeRect(p, image.Rect(int(cx)-cell, int(cy)-cell, int(cx)+cell+1, int(cy)+cell+1), 1, ui.Colors().Accent)
+	p.Restore()
+	pen := qt.NewQPen3(ui.QColor(ui.White))
+	defer pen.Delete()
+	pen.SetWidthF(1.5)
+	p.Save()
+	p.SetPenWithPen(pen)
+	p.SetBrushWithStyle(qt.NoBrush)
+	p.DrawPath(ui.RRectPath(float64(box.Min.X), float64(box.Min.Y), side, side, radius))
+	p.Restore()
 
 	px := o.imgPixels.RGBAAt(cursor.X, cursor.Y)
 	label := fmt.Sprintf("%d, %d  #%02X%02X%02X", cursor.X, cursor.Y, px.R, px.G, px.B)
-	ui.DrawBadge(cr, label, 12, ui.Colors().Bg, func(badge image.Point) image.Point {
+	ui.DrawBadge(p, label, 12, ui.Colors().Bg, func(badge image.Point) image.Point {
 		return image.Pt(box.Min.X+(side-badge.X)/2, box.Max.Y+6)
 	})
 }

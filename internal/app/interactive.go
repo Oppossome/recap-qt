@@ -70,13 +70,19 @@ func Interactive(ctx context.Context, opts InteractiveOptions) (InteractiveResul
 // capture.
 func finishScreenshot(ctx context.Context, opts CaptureAreaOptions, frozen frozenScreen, capt overlay.Result) (string, error) {
 	img := capt.Image
+	var src *editSource
+	if capt.Base != nil {
+		src = &editSource{base: capt.Base, shapes: capt.Shapes}
+	}
 	if capt.Action != overlay.PinOnly && opts.Config.AfterCapture.Beautify {
 		var err error
 		if img, err = autoBeautify(img, opts.Config); err != nil {
 			return "", err
 		}
+		// The framed image no longer matches the annotations' base.
+		src = nil
 	}
-	return finishCapture(ctx, opts, img, frozen.origin.Add(capt.Rect.Min), capt.Action)
+	return finishCapture(ctx, opts, img, src, frozen.origin.Add(capt.Rect.Min), capt.Action)
 }
 
 func (o InteractiveOptions) record(ctx context.Context, frozen frozenScreen, capt overlay.Result) (string, error) {

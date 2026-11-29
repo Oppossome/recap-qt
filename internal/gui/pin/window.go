@@ -10,10 +10,9 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/diamondburned/gotk4/pkg/cairo"
-	"github.com/diamondburned/gotk4/pkg/gdk/v4"
-	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	qt "github.com/mappu/miqt/qt6"
 
+	"github.com/Oppossome/goshot/internal/gui/kit"
 	"github.com/Oppossome/goshot/internal/gui/ui"
 	"github.com/Oppossome/goshot/internal/platform/placement"
 )
@@ -57,7 +56,7 @@ func Show(ctx context.Context, img *image.RGBA, opts Options) error {
 	return nil
 }
 
-// pinUI is only touched on the GTK main thread; background actions report
+// pinUI is only touched on the main thread; background actions report
 // back through ui.Post.
 type pinUI struct {
 	ctx  context.Context
@@ -66,123 +65,77 @@ type pinUI struct {
 	controls
 
 	win       *ui.Window
-	canvas    *gtk.DrawingArea
-	surface   *cairo.Surface
-	zoomBadge *gtk.Label
-	toast     *ui.Toast
-	menu      *gtk.Popover
+	qimg      *qt.QImage
+	zoomBadge *qt.QLabel
+	toast     *kit.Toast
+	menu      *qt.QMenu
 	opacity   int // opacity last applied to the window
+	mapped    bool
 
 	tasks sync.WaitGroup
 	busy  bool
 }
 
 func newPinUI(ctx context.Context, img *image.RGBA, opts Options) *pinUI {
-	p := &pinUI{ctx: ctx, img: img, opts: opts, controls: newControls(), opacity: 100}
-	p.surface = ui.Surface(img)
+	p := &pinUI{ctx: ctx, img: img, opts: opts, controls: newControls(), opacity: 100, qimg: ui.QImage(img)}
 	p.win = ui.NewWindow(ui.WindowOptions{
-		// Until the window is mapped the scale is unknown, so the title has
+		// Until the window is shown the scale is unknown, so the title has
 		// no position and the KWin script only styles the window.
 		Title:       placement.PinTitle(placement.Pin{Slot: opts.Slot, Opacity: 100}),
 		Undecorated: true,
-		Fixed:       true,
 	})
-	p.win.AddCSSClass("pin")
+	p.win.SetWindowFlags(p.win.WindowFlags() | qt.WindowStaysOnTopHint)
+	p.win.SetFocusPolicy(qt.StrongFocus)
+	p.win.OnPaintEvent(func(_ func(*qt.QPaintEvent), _ *qt.QPaintEvent) {
+		painter := ui.NewPainter(p.win.QWidget)
+		defer painter.End()
+		drawPin(painter, image.Pt(p.win.Width(), p.win.Height()), p.qimg, p.state)
+	})
 
-	p.canvas = gtk.NewDrawingArea()
-	p.canvas.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) { p.draw(cr, w, h) })
-	p.canvas.SetFocusable(true)
-
-	p.zoomBadge = chip(gtk.AlignEnd, gtk.AlignStart)
-	p.toast = ui.NewToast(p.win, false)
-	placeChip(&p.toast.Widget, gtk.AlignStart, gtk.AlignEnd)
-
-	overlay := gtk.NewOverlay()
-	overlay.SetChild(p.canvas)
-	overlay.AddOverlay(p.zoomBadge)
-	overlay.AddOverlay(p.toast)
-	p.win.SetChild(overlay)
-
-	p.menu = gtk.NewPopover()
-	p.menu.SetParent(p.canvas)
-	p.menu.SetHasArrow(false)
+	p.zoomBadge = kit.Badge("")
+	p.zoomBadge.SetParent(p.win.QWidget)
+	p.zoomBadge.SetVisible(false)
+	p.toast = kit.NewToast(p.win.QWidget, 4)
 
 	p.connectInput()
-	p.win.ConnectMap(p.onMap)
-	p.win.OnClose(func() { p.menu.Unparent() })
+	p.win.OnShown(p.onMap)
 	p.sync()
-	p.win.Present()
+	p.win.Show()
 	return p
 }
 
-// chip is a small label on a dark rounded background over the image.
-func chip(h, v gtk.Align) *gtk.Label {
-	l := gtk.NewLabel("")
-	l.AddCSSClass("chip")
-	l.SetVisible(false)
-	l.SetCanTarget(false)
-	placeChip(&l.Widget, h, v)
-	return l
-}
-
-// placeChip puts a chip in a corner of the pin, 4px from the edges.
-func placeChip(w *gtk.Widget, h, v gtk.Align) {
-	w.SetHAlign(h)
-	w.SetVAlign(v)
-	ui.SetMargins(w, 4)
-}
-
 func (p *pinUI) connectInput() {
-	ui.OnKey(&p.win.Widget, false, func(k ui.Key) bool {
-		p.apply(p.key(k, p.menu.Visible()))
+	ui.OnKey(p.win.QWidget, func(k ui.Key) bool {
+		p.apply(p.key(k, p.menu != nil && p.menu.IsVisible()))
 		return true
 	})
-
-	scroll := gtk.NewEventControllerScroll(gtk.EventControllerScrollVertical | gtk.EventControllerScrollDiscrete)
-	scroll.ConnectScroll(func(_, dy float64) bool {
-		p.scroll(dy, scroll.CurrentEventState()&gdk.ControlMask != 0)
+	p.win.OnWheelEvent(func(_ func(*qt.QWheelEvent), ev *qt.QWheelEvent) {
+		p.scroll(-float64(ev.AngleDelta().Y()), ev.Modifiers()&qt.ControlModifier != 0)
 		p.sync()
-		return true
 	})
-	p.canvas.AddController(scroll)
-
-	click := gtk.NewGestureClick()
-	click.SetButton(0) // all buttons
-	click.ConnectPressed(func(n int, x, y float64) {
-		switch click.CurrentButton() {
-		case gdk.BUTTON_SECONDARY:
-			p.openMenu(x, y)
-		case gdk.BUTTON_PRIMARY:
-			if n == 2 {
-				p.win.Close()
-			}
+	var pressAt *qt.QPointF
+	p.win.OnMousePressEvent(func(_ func(*qt.QMouseEvent), ev *qt.QMouseEvent) {
+		switch ev.Button() {
+		case qt.RightButton:
+			p.openMenu(ev.GlobalPosition().ToPoint())
+		case qt.LeftButton:
+			pressAt = ev.Position()
 		}
 	})
-	p.canvas.AddController(click)
-
-	drag := gtk.NewGestureDrag()
-	drag.SetButton(gdk.BUTTON_PRIMARY)
-	drag.ConnectDragUpdate(func(dx, dy float64) {
-		if math.Hypot(dx, dy) < dragThreshold {
+	p.win.OnMouseMoveEvent(func(_ func(*qt.QMouseEvent), ev *qt.QMouseEvent) {
+		if pressAt == nil {
 			return
 		}
-		x, y, _ := drag.StartPoint()
-		device, at := drag.Device(), drag.CurrentEventTime()
-		drag.Reset()
-		p.beginMove(device, x, y, at)
+		pos := ev.Position()
+		if math.Hypot(pos.X()-pressAt.X(), pos.Y()-pressAt.Y()) < dragThreshold {
+			return
+		}
+		pressAt = nil
+		// The compositor moves the window with the pointer.
+		p.win.WindowHandle().StartSystemMove()
 	})
-	p.canvas.AddController(drag)
-}
-
-// beginMove hands the window to the compositor to move with the pointer.
-func (p *pinUI) beginMove(device gdk.Devicer, x, y float64, at uint32) {
-	toplevel, ok := p.win.Surface().(gdk.Topleveller)
-	if !ok {
-		return
-	}
-	// Surface coordinates: the canvas fills the window, so widget
-	// coordinates are the same.
-	toplevel.BeginMove(device, gdk.BUTTON_PRIMARY, x, y, at)
+	p.win.OnMouseReleaseEvent(func(_ func(*qt.QMouseEvent), _ *qt.QMouseEvent) { pressAt = nil })
+	p.win.OnMouseDoubleClickEvent(func(_ func(*qt.QMouseEvent), _ *qt.QMouseEvent) { p.win.Close() })
 }
 
 // apply carries out the window side of an input action.
@@ -190,8 +143,9 @@ func (p *pinUI) apply(a action) {
 	switch a {
 	case actClose:
 		p.win.Close()
+		return
 	case actCloseMenu:
-		p.menu.Popdown()
+		p.menu.Close()
 	case actCopy:
 		p.copy()
 	case actSave:
@@ -201,16 +155,12 @@ func (p *pinUI) apply(a action) {
 	p.sync()
 }
 
-// scale is the surface's device-pixel scale once it is mapped.
-func (p *pinUI) scale() float64 {
-	if s := p.win.Surface(); s != nil {
-		return gdk.BaseSurface(s).Scale()
-	}
-	return 1
-}
+// scale is the window's device-pixel scale.
+func (p *pinUI) scale() float64 { return p.win.DevicePixelRatioF() }
 
 func (p *pinUI) onMap() {
-	h := ui.NativeHandle(p.win.Window)
+	p.mapped = true
+	h := ui.NativeHandle(p.win.QWidget)
 	p.opacityOK = placement.CanSetOpacity(h)
 	scale := p.scale()
 	border := max(1, int(borderDp*scale+0.5))
@@ -227,23 +177,25 @@ func (p *pinUI) onMap() {
 		slog.Warn("could not position pin", "err", err)
 	}
 	p.sync()
-	p.canvas.GrabFocus()
+	p.win.SetFocus()
 }
 
 // sync brings the window in line with the controls: size, title, opacity
 // and the zoom badge.
 func (p *pinUI) sync() {
 	size := p.state.imageSize(p.img.Rect.Size())
-	p.canvas.SetContentWidth(size.X + 2*borderDp)
-	p.canvas.SetContentHeight(size.Y + 2*borderDp)
-	p.win.SetTitle(p.title(p.scale()))
-	if p.state.opacity != p.opacity && p.win.Mapped() {
+	w, h := size.X+2*borderDp, size.Y+2*borderDp
+	p.win.SetFixedSize2(w, h)
+	p.win.SetWindowTitle(p.title(p.scale()))
+	if p.state.opacity != p.opacity && p.mapped {
 		p.opacity = p.state.opacity
 		p.applyOpacity()
 	}
 	p.zoomBadge.SetText(fmt.Sprintf("%d%%", p.state.zoom))
+	p.zoomBadge.AdjustSize()
+	p.zoomBadge.Move(w-p.zoomBadge.Width()-4, 4)
 	p.zoomBadge.SetVisible(p.state.zoom != 100)
-	p.canvas.QueueDraw()
+	p.win.Update()
 }
 
 // title encodes the pin's position (in compositor coordinates) and opacity
@@ -259,7 +211,7 @@ func (p *pinUI) title(scale float64) string {
 }
 
 func (p *pinUI) applyOpacity() {
-	err := placement.SetOpacity(ui.NativeHandle(p.win.Window), float64(p.state.opacity)/100)
+	err := placement.SetOpacity(ui.NativeHandle(p.win.QWidget), float64(p.state.opacity)/100)
 	switch {
 	case err == nil, errors.Is(err, placement.ErrCompositorPlaced):
 	case errors.Is(err, placement.ErrUnsupported):
@@ -273,24 +225,18 @@ func (p *pinUI) applyOpacity() {
 	}
 }
 
-// draw paints the zoomed image inside a 1px border.
-func (p *pinUI) draw(cr *cairo.Context, w, h int) {
-	drawPin(cr, image.Pt(w, h), p.surface, p.state)
-}
-
 // drawPin paints a pin of the given size: background, the image scaled to
 // the model's zoom (nearest-neighbour when enlarged) and the border.
-func drawPin(cr *cairo.Context, size image.Point, img *cairo.Surface, state model) {
-	ui.FillRect(cr, image.Rectangle{Max: size}, ui.Colors().Bg)
+func drawPin(p *qt.QPainter, size image.Point, img *qt.QImage, state model) {
+	ui.FillRect(p, image.Rectangle{Max: size}, ui.Colors().Bg)
 	imgSize := state.imageSize(image.Pt(img.Width(), img.Height()))
 	imgRect := image.Rectangle{Min: image.Pt(borderDp, borderDp)}
 	imgRect.Max = imgRect.Min.Add(imgSize)
-	filter := cairo.FilterGood
-	if state.zoom > 100 {
-		filter = cairo.FilterNearest // keep pixels crisp when enlarged
+	if state.zoom <= 100 {
+		p.SetRenderHint(qt.QPainter__SmoothPixmapTransform) // keep pixels crisp when enlarged
 	}
-	ui.PaintSurfaceIn(cr, img, imgRect, 0, filter)
-	ui.StrokeRect(cr, imgRect.Inset(-borderDp), borderDp, ui.Colors().Border)
+	p.DrawImage6(ui.QRect(imgRect), img)
+	ui.StrokeRect(p, imgRect.Inset(-borderDp), borderDp, ui.Colors().Border)
 }
 
 // run executes an action off the main thread and shows its outcome.
@@ -344,9 +290,7 @@ type menuEntry struct {
 	label   string
 	hint    string
 	enabled bool
-	// keepOpen leaves the menu open after the click.
-	keepOpen bool
-	do       func()
+	do      func()
 }
 
 func (p *pinUI) menuEntries() []menuEntry {
@@ -359,7 +303,7 @@ func (p *pinUI) menuEntries() []menuEntry {
 	}
 	if p.opacityOK {
 		entries = append(entries, menuEntry{
-			label: fmt.Sprintf("Opacity %d%%", p.state.opacity), hint: "1–9", enabled: true, keepOpen: true,
+			label: fmt.Sprintf("Opacity %d%%", p.state.opacity), hint: "1–9", enabled: true,
 			do: p.state.nextOpacity,
 		})
 	} else {
@@ -367,39 +311,30 @@ func (p *pinUI) menuEntries() []menuEntry {
 	}
 	return append(entries,
 		menuEntry{label: fmt.Sprintf("Reset Zoom (%d%%)", p.state.zoom), hint: "0", enabled: p.state.zoom != 100, do: p.state.resetZoom},
-		menuEntry{label: "Close", hint: "Esc", enabled: true, do: p.win.Close},
+		menuEntry{label: "Close", hint: "Esc", enabled: true, do: func() { p.win.Close() }},
 	)
 }
 
-// openMenu shows the context menu at (x, y) in canvas coordinates.
-func (p *pinUI) openMenu(x, y float64) {
-	p.fillMenu()
-	rect := gdk.NewRectangle(int(x), int(y), 1, 1)
-	p.menu.SetPointingTo(&rect)
-	p.menu.Popup()
-}
-
-// fillMenu rebuilds the menu, whose labels show the current state.
-func (p *pinUI) fillMenu() {
-	box := gtk.NewBox(gtk.OrientationVertical, 0)
-	box.SetSizeRequest(170, -1)
-	for _, e := range p.menuEntries() {
-		box.Append(p.menuRow(e))
+// openMenu shows the context menu at at, in global coordinates. Its labels
+// show the current state, so it is rebuilt each time.
+func (p *pinUI) openMenu(at *qt.QPoint) {
+	if p.menu != nil {
+		p.menu.DeleteLater()
 	}
-	p.menu.SetChild(box)
-}
-
-func (p *pinUI) menuRow(e menuEntry) gtk.Widgetter {
-	btn := ui.NewMenuRow(nil, e.label, e.hint, e.enabled)
-	btn.ConnectClicked(func() {
-		if !e.keepOpen {
-			p.menu.Popdown()
+	p.menu = qt.NewQMenu2()
+	for _, e := range p.menuEntries() {
+		// Qt shows the text after a tab as the shortcut column.
+		act := p.menu.AddActionWithText(e.label + "\t" + e.hint)
+		act.SetEnabled(e.enabled)
+		if e.do != nil {
+			do := e.do
+			act.OnTriggered(func() {
+				do()
+				if p.win.IsVisible() {
+					p.sync()
+				}
+			})
 		}
-		e.do()
-		p.sync()
-		if e.keepOpen {
-			p.fillMenu()
-		}
-	})
-	return btn
+	}
+	p.menu.Popup(at)
 }

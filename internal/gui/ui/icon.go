@@ -7,13 +7,12 @@ import (
 	"image/draw"
 	"sync"
 
-	"github.com/diamondburned/gotk4/pkg/gdk/v4"
-	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	qt "github.com/mappu/miqt/qt6"
 	"golang.org/x/exp/shiny/iconvg"
 )
 
 // iconOversample renders icons at twice their logical size so they stay
-// sharp on scaled (HiDPI) outputs; GTK scales them down elsewhere.
+// sharp on scaled (HiDPI) outputs.
 const iconOversample = 2
 
 type iconKey struct {
@@ -24,7 +23,7 @@ type iconKey struct {
 
 var (
 	iconMu    sync.Mutex
-	iconCache = map[iconKey]*gdk.MemoryTexture{}
+	iconCache = map[iconKey]*qt.QIcon{}
 )
 
 // RasterIcon renders IconVG data (such as golang.org/x/exp/shiny material
@@ -42,28 +41,27 @@ func RasterIcon(data []byte, sizePx int, fg color.NRGBA) (*image.RGBA, error) {
 	return dst, nil
 }
 
-// IconTexture returns a cached texture of the icon at sizePx logical
-// pixels. It panics on invalid icon data, which is a programming error:
-// icons are compiled-in constants.
-func IconTexture(data []byte, sizePx int, fg color.NRGBA) *gdk.MemoryTexture {
+// Icon returns a cached QIcon of the IconVG data at sizePx logical pixels,
+// with a 2x pixmap for HiDPI outputs. It must be called on the main thread.
+// It panics on invalid icon data, which is a programming error: icons are
+// compiled-in constants.
+func Icon(data []byte, sizePx int, fg color.NRGBA) *qt.QIcon {
 	key := iconKey{data: &data[0], px: sizePx, fg: fg}
 	iconMu.Lock()
 	defer iconMu.Unlock()
-	if t, ok := iconCache[key]; ok {
-		return t
+	if ic, ok := iconCache[key]; ok {
+		return ic
 	}
-	img, err := RasterIcon(data, sizePx*iconOversample, fg)
-	if err != nil {
-		panic(err)
+	ic := qt.NewQIcon()
+	for _, scale := range []int{1, iconOversample} {
+		img, err := RasterIcon(data, sizePx*scale, fg)
+		if err != nil {
+			panic(err)
+		}
+		pm := Pixmap(img)
+		pm.SetDevicePixelRatio(float64(scale))
+		ic.AddPixmap(pm)
 	}
-	t := Texture(img)
-	iconCache[key] = t
-	return t
-}
-
-// NewIcon returns a gtk.Image showing the icon at sizePx logical pixels.
-func NewIcon(data []byte, sizePx int, fg color.NRGBA) *gtk.Image {
-	img := gtk.NewImageFromPaintable(IconTexture(data, sizePx, fg))
-	img.SetPixelSize(sizePx)
-	return img
+	iconCache[key] = ic
+	return ic
 }

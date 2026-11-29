@@ -303,8 +303,13 @@ func validLanguageCode(s string) bool {
 	return true
 }
 
-// Beautify is the [beautify] table: the style Beautify starts from.
+// Beautify is the [beautify] table: the style Beautify starts from, and
+// whether the editor starts with Beautify switched on.
 type Beautify struct {
+	// Enabled is whether the editor frames the screenshot. It is the
+	// state the user last left the editor's Beautify switch in; a config
+	// without the key keeps the default, on.
+	Enabled bool `toml:"enabled"`
 	// Background is solid:#RRGGBB, gradient:#from,#to,angle or image:/path.
 	Background   string `toml:"background"`
 	Padding      int    `toml:"padding"`
@@ -334,10 +339,12 @@ func (b Beautify) Style() (beautify.Style, error) {
 	return s, nil
 }
 
-// BeautifyFromStyle stores s as a [beautify] table. The table records only
-// whether there is a shadow, so any shadow becomes the default one.
+// BeautifyFromStyle stores s as a [beautify] table with Beautify enabled.
+// The table records only whether there is a shadow, so any shadow becomes
+// the default one.
 func BeautifyFromStyle(s beautify.Style) Beautify {
 	return Beautify{
+		Enabled:      true,
 		Background:   s.Background.String(),
 		Padding:      s.Padding,
 		CornerRadius: s.CornerRadius,

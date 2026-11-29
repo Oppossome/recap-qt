@@ -39,7 +39,7 @@ Run `goshot` (or `goshot daemon`) once, or turn on **Start goshot when I log in*
   - X11 and Windows register them directly.
   - On Wayland they use the desktop's GlobalShortcuts portal, and the desktop may ask you to confirm. If the portal isn't available, goshot shows a notification. Instead, bind `goshot capture area` in your desktop's keyboard shortcut settings; it hands the capture to the running daemon.
 - **Forwarding:** `goshot capture area`, `goshot ocr` and `goshot pin` use the daemon when one is running (`--local` forces an in-process capture). Pins opened through the daemon stay open after the command returns; **Close All Pins** closes them, and so does quitting.
-- **Quick Access menu (☰):** Copy, Save, **Copy Text** (hidden without tesseract), **Pin** and **Beautify…** for screenshots; Copy, Save and Trim… for recordings.
+- **Quick Access menu (☰):** Copy, Save, **Copy Text** (hidden without tesseract), **Pin** and **Edit…** for screenshots; Copy, Save and Trim… for recordings.
 
 ### Settings
 
@@ -75,7 +75,8 @@ countdown = "3s"
 [ocr]
 languages = ["eng"]   # tesseract language codes; each must be installed
 
-[beautify]        # where Beautify… starts; Done stores the style you pick
+[beautify]        # the editor's Beautify section; Done stores the style you pick
+enabled = true    # whether the editor starts with Beautify on (remembered)
 background = "gradient:#5b8def,#a855f7,135"   # solid:#RRGGBB | gradient:from,to,angle | image:/path
 padding = 64
 corner_radius = 12
@@ -95,7 +96,7 @@ Runtime tools: `wl-clipboard` (Wayland) or `xclip` (X11) for copying, `ffmpeg` a
 
 ## Development
 
-On NixOS (or with Nix installed), `shell.nix` provides Go, GTK 4, gtk4-layer-shell and all the runtime tools:
+On NixOS (or with Nix installed), `shell.nix` provides Go, Qt 6, layer-shell-qt and all the runtime tools:
 
 ```sh
 nix-shell
@@ -104,7 +105,9 @@ go tool golangci-lint run
 go build ./cmd/goshot
 ```
 
-The GUI uses GTK 4 through cgo, so the first build compiles the gotk4 bindings (15+ minutes); later builds are cached. Windows builds cannot be cross-compiled: build on Windows under MSYS2 UCRT64 with `mingw-w64-ucrt-x86_64-gtk4` and `mingw-w64-ucrt-x86_64-go` installed.
+The GUI uses Qt 6 through cgo (the miqt bindings), so the first build compiles them (about 5 minutes); later builds are cached. On other Linux distributions install Qt 6 (qtbase, qtwayland) and layer-shell-qt. Windows builds cannot be cross-compiled: build on Windows under MSYS2 UCRT64 with `mingw-w64-ucrt-x86_64-qt6-base` and `mingw-w64-ucrt-x86_64-go` installed, using `go build -ldflags -H=windowsgui ./cmd/goshot`.
+
+The window designs live in `doc/design-system/` (open the HTML pages in a browser); `internal/gui/kit` implements them.
 
 See `AGENTS.md` for project conventions.
 
@@ -194,4 +197,4 @@ goshot uses `tesseract` and the languages in `[ocr] languages`. Small captures a
 
 ## Beautify
 
-**Beautify…** in the Quick Access menu opens a window with a live preview. Pick a background preset or a custom colour, the gradient angle, padding, corner radius, shadow and aspect ratio (Auto, 16:9, 4:3, 1:1; the padding grows to fit). **Copy** and **Save** use the beautified image; **Done** replaces the capture: a saved file is overwritten in place, the clipboard is updated when auto-copy is on, and the popup comes back with the new image. The style you finish with is stored in `[beautify]`, and `after_capture.beautify = true` applies it to every area capture before it is saved, copied and shown.
+**Edit…** in the Quick Access menu opens the editor: the same annotation tools as in-place capture (annotations drawn during capture stay editable), and a **Beautify** section with its own switch. With Beautify on, pick a background preset or a custom colour, the gradient angle, padding, corner radius, shadow and aspect ratio (Auto, 16:9, 4:3, 1:1; the padding grows to fit); with it off, Done saves the annotated screenshot at its own size. **Done** replaces the capture: a saved file is overwritten in place, the clipboard is updated when auto-copy is on, and the popup comes back with the new image. The style you finish with is stored in `[beautify]`, and `after_capture.beautify = true` applies it to every area capture before it is saved, copied and shown.

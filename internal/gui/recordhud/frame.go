@@ -7,8 +7,7 @@ import (
 	"log/slog"
 	"math"
 
-	"github.com/diamondburned/gotk4/pkg/cairo"
-	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	qt "github.com/mappu/miqt/qt6"
 
 	"github.com/Oppossome/goshot/internal/gui/ui"
 	"github.com/Oppossome/goshot/internal/platform/placement"
@@ -80,12 +79,15 @@ func toPx(p image.Point, scale float32) image.Point {
 }
 
 // frame is the set of edge windows drawn around the recorded area. It is
-// only touched on the GTK main thread.
+// only touched on the main thread.
 type frame struct {
 	colour  color.NRGBA
 	windows []*ui.Window
-	areas   []*gtk.DrawingArea
 }
+
+// overlayFlags keep goshot's recording windows above others, out of the
+// task bar and without a frame.
+const overlayFlags = qt.Tool | qt.WindowStaysOnTopHint | qt.FramelessWindowHint
 
 // open shows one window per edge. edges are in compositor units; scale
 // converts them to pixels where windows are placed in pixels (X11).
@@ -99,53 +101,50 @@ func (f *frame) open(edges []image.Rectangle, scale float32) {
 			Undecorated: true,
 			Fixed:       true,
 		})
-		w.AddCSSClass("recording-frame")
-		area := gtk.NewDrawingArea()
-		area.SetContentWidth(size.X)
-		area.SetContentHeight(size.Y)
-		area.SetCanTarget(false)
-		area.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) {
-			ui.FillRect(cr, image.Rect(0, 0, w, h), f.colour)
+		// The frame never takes clicks: the user works inside the area.
+		w.SetWindowFlags(w.WindowFlags() | overlayFlags | qt.WindowTransparentForInput)
+		w.OnPaintEvent(func(_ func(*qt.QPaintEvent), _ *qt.QPaintEvent) {
+			p := ui.NewPainter(w.QWidget)
+			defer p.End()
+			ui.FillRect(p, image.Rect(0, 0, w.Width(), w.Height()), f.colour)
 		})
-		w.SetChild(area)
 		placeWindow(w, r.Min, toPx(r.Min, scale), "recording frame")
 		f.windows = append(f.windows, w)
-		f.areas = append(f.areas, area)
-		w.Present()
+		w.Show()
 	}
 }
 
-// setColour recolours the frame, redrawing it if the colour changed.
+// setColour recolours the frame, repainting it if the colour changed.
 func (f *frame) setColour(c color.NRGBA) {
 	if f.colour == c {
 		return
 	}
 	f.colour = c
-	for _, a := range f.areas {
-		a.QueueDraw()
+	for _, w := range f.windows {
+		w.Update()
 	}
 }
 
-// close destroys every edge window.
+// close closes every edge window.
 func (f *frame) close() {
 	for _, w := range f.windows {
 		w.Close()
 	}
-	f.windows, f.areas = nil, nil
+	f.windows = nil
 }
 
 // placeWindow puts a window's top-left corner at units (compositor
-// coordinates) on layer-shell desktops, or at px (pixels) once it is mapped
+// coordinates) on layer-shell desktops, or at px (pixels) once it is shown
 // elsewhere. Where only the KWin script can move windows, the window title
 // does it.
 func placeWindow(w *ui.Window, units, px image.Point, what string) {
 	if ui.LayerShellSupported() {
-		ui.MakeLayer(w.Window, ui.LayerOptions{Namespace: "goshot-recording"})
-		ui.PlaceLayerAt(w.Window, units)
+		ui.MakeLayer(w.QWidget, ui.LayerOptions{Namespace: "goshot-recording"})
+		ui.PlaceLayerAt(w.QWidget, units)
 		return
 	}
-	w.ConnectMap(func() {
-		err := placement.Place(ui.NativeHandle(w.Window), placement.At(px))
+	w.OnShown(func() {
+		err := placement.Place(ui.NativeHandle(w.QWidget), placement.At(px))
 		if err != nil && !errors.Is(err, placement.ErrCompositorPlaced) {
 			slog.Warn("could not position the "+what, "err", err)
 		}

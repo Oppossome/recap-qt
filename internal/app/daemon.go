@@ -11,11 +11,11 @@ import (
 
 	"github.com/Oppossome/goshot/internal/config"
 	"github.com/Oppossome/goshot/internal/gui/overlay"
+	"github.com/Oppossome/goshot/internal/gui/tray"
 	"github.com/Oppossome/goshot/internal/ipc"
 	"github.com/Oppossome/goshot/internal/platform/capture"
 	"github.com/Oppossome/goshot/internal/platform/hotkey"
 	"github.com/Oppossome/goshot/internal/platform/notify"
-	"github.com/Oppossome/goshot/internal/platform/tray"
 )
 
 // ErrBusy is returned when a capture is requested while one is running.

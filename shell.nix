@@ -2,21 +2,24 @@
 { pkgs ? import <nixpkgs> { } }:
 
 let
-  # GTK4 stack the gotk4 bindings link against, plus gtk4-layer-shell for
-  # Wayland overlay and popup placement.
-  guiLibs = with pkgs; [
-    gtk4
-    gtk4-layer-shell
-    glib
-    cairo
-    pango
-    graphene
-    gdk-pixbuf
-    gobject-introspection
+  # Qt 6 for the miqt bindings, plus layer-shell-qt for Wayland overlay and
+  # popup placement.
+  qtLibs = with pkgs; [
+    qt6.qtbase
+    qt6.qtwayland
+    kdePackages.layer-shell-qt
+  ];
+
+  guiLibs = qtLibs ++ (with pkgs; [
     wayland
     libx11
     libxcb
-  ];
+  ]);
+
+  # Qt finds its platform plugins (wayland, xcb, offscreen) through these.
+  # nixpkgs normally wraps Qt programs to set them; `go run` binaries are not
+  # wrapped.
+  qtPluginPath = pkgs.lib.makeSearchPath pkgs.qt6.qtbase.qtPluginPrefix qtLibs;
 in
 pkgs.mkShell {
   nativeBuildInputs = with pkgs; [
@@ -27,8 +30,6 @@ pkgs.mkShell {
   ];
 
   buildInputs = guiLibs ++ (with pkgs; [
-    libffi
-
     # Runtime tools goshot shells out to.
     ffmpeg-full # the default ffmpeg lacks x11grab (no libxcb)
     tesseract
@@ -46,6 +47,7 @@ pkgs.mkShell {
 
   CGO_ENABLED = "1";
   LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath guiLibs;
+  QT_PLUGIN_PATH = qtPluginPath;
 
   # nix-shell points TMPDIR at a per-shell /tmp/nix-shell-* dir that it deletes
   # on exit. Tools that capture this env (e.g. the VS Code Nix Env Selector)

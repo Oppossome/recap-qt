@@ -44,14 +44,14 @@ func TestStoreBeautifyStyleKeepsOtherSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	style := beautify.Style{Background: beautify.Solid{Color: color.NRGBA{R: 0x11, G: 0x22, B: 0x33, A: 0xff}}, Padding: 8, Aspect: beautify.Aspect1x1}
-	if err := storeBeautifyStyle(path, style); err != nil {
+	if err := storeBeautify(path, style, false); err != nil {
 		t.Fatal(err)
 	}
 	got, err := config.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := config.Beautify{Background: "solid:#112233", Padding: 8, Aspect: "1:1"}
+	want := config.Beautify{Enabled: false, Background: "solid:#112233", Padding: 8, Aspect: "1:1"}
 	if got.Beautify != want || got.Format != "jpeg" {
 		t.Errorf("stored %+v, format %s", got.Beautify, got.Format)
 	}

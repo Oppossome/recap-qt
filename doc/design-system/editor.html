@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>goshot Editor Design</title>
+<link rel="stylesheet" href="system.css">
+<style>
+  .editor { width: 1100px; height: 860px; }
+  .editor .body { flex: 1; display: flex; min-height: 0; }
+  .editor .stage { flex: 1; }
+  .editor .toolbar { position: absolute; top: var(--s3); left: 50%; transform: translateX(-50%); z-index: 5; }
+  #canvas { position: relative; display: grid; place-items: center; transition: background .2s var(--ease); }
+  #canvas.framed::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); pointer-events: none; }
+  /* The sample screenshot: a fake editor window drawn with CSS so it scales. */
+  .shot { position: relative; background: #1e1f24; overflow: hidden; display: grid; grid-template-rows: 7% 1fr; transition: border-radius .2s var(--ease), box-shadow .2s var(--ease); }
+  .shot .bar { background: #2a2c33; display: flex; align-items: center; gap: 1.2%; padding-left: 2%; }
+  .shot .bar i { width: 1.3%; aspect-ratio: 1; border-radius: 99px; background: #ff5f57; }
+  .shot .bar i:nth-child(2) { background: #febc2e; } .shot .bar i:nth-child(3) { background: #28c840; }
+  .shot .main { display: grid; grid-template-columns: 26% 1fr; }
+  .shot .side { background: #24262c; padding: 6% 8%; display: flex; flex-direction: column; gap: 7%; }
+  .shot .side b { height: 4.5%; border-radius: 2px; background: #3a3d46; }
+  .shot .side b:nth-child(2) { background: #3d8bff; width: 80%; }
+  .shot .code { padding: 4% 5%; display: flex; flex-direction: column; gap: 3.6%; }
+  .shot .code b { height: 3.2%; border-radius: 2px; background: #c678dd; opacity: .85; }
+  .shot .code b:nth-child(3n) { background: #61afef; } .shot .code b:nth-child(3n+1) { background: #98c379; }
+  .shot .code b:nth-child(4n) { background: #5c6370; }
+  /* Annotation layers, in image pixels: effects (blur/pixelate) under ink. */
+  #fx, #ink { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #fx div { position: absolute; }
+  #fx .blur { backdrop-filter: blur(7px); background: rgba(128,128,140,.28); border-radius: 4px; }
+  #fx .pixelate { backdrop-filter: blur(4px) contrast(1.1); background-image: linear-gradient(rgba(0,0,0,.18) 1px, transparent 1px), linear-gradient(90deg, rgba(0,0,0,.18) 1px, transparent 1px); background-size: 9px 9px; }
+  #ink { cursor: crosshair; touch-action: none; }
+  #ink.select { cursor: default; }
+  #ink .hl { mix-blend-mode: screen; }
+  #ink .picked { stroke: var(--accent); stroke-width: 2; fill: none; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+  .text-edit { position: absolute; z-index: 4; background: transparent; border: 1px dashed var(--accent); outline: none; font-weight: 600; padding: 0 2px; font-family: var(--font); }
+
+  .inspector .row.col { gap: var(--s1); }
+  .inspector .group-title:first-child { margin-top: 0; }
+  .ctx-empty { color: var(--fg-muted); font-size: var(--t-small); }
+  #angle-row.dim, .ctx-row.hidden { display: none; }
+  .row.first { border-top: 0; }
+  .off-note { font-size: var(--t-small); color: var(--fg-muted); margin: 0 var(--s1); }
+  .off-note.hidden { display: none; }
+  .ab .status .sep { width: 1px; height: 14px; background: var(--border-strong); }
+  .flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: var(--s3); }
+  .flow div { background: var(--page-card); border: 1px solid var(--border); border-radius: var(--r-lg); padding: var(--s4); font-size: 14px; }
+  .flow b { display: block; margin-bottom: 4px; }
+  .flow span { color: var(--page-muted); }
+</style>
+</head>
+<body>
+<nav class="doc-nav">
+  <div class="brand">goshot <span>design system</span></div>
+  <a href="settings.html">Settings</a>
+  <a href="editor.html" aria-current="page">Editor</a>
+  <a href="trim.html">Trim</a>
+  <button data-theme-toggle>Theme</button>
+</nav>
+
+<main>
+  <header class="lede">
+    <h1>Editor</h1>
+    <p>Beautify grows into the screenshot editor. It has the same annotation tools as in-place capture (arrows, shapes, pen, highlighter, text, counters, blur, pixelate) in a floating toolbar. Beautify becomes an optional section of the inspector with its own switch. Turn it off and Done saves the annotated screenshot as it is.</p>
+  </header>
+
+  <section class="doc-section">
+    <h2>Proposed window</h2>
+    <p class="sub">The mockup works. Pick a tool and drag on the screenshot. The keys are the in-place editor's: <kbd>V</kbd> <kbd>A</kbd> <kbd>L</kbd> <kbd>R</kbd> <kbd>O</kbd> <kbd>P</kbd> <kbd>H</kbd> <kbd>T</kbd> <kbd>N</kbd> <kbd>B</kbd> <kbd>X</kbd>, plus <kbd>Ctrl</kbd><kbd>Z</kbd> to undo and <kbd>Delete</kbd> to remove the selected shape. Flip the <b>Beautify</b> switch to see the plain screenshot.</p>
+    <div class="stage-wrap">
+      <div class="win editor" id="editor">
+        <div class="hb">
+          <div class="spacer"></div>
+          <div class="titles"><div class="title">Edit screenshot</div><div class="subtitle">Area capture · 1128 × 748</div></div>
+          <div class="wc"><i>–</i><i>✕</i></div>
+        </div>
+        <div class="body">
+          <div class="stage" id="stage">
+            <div class="toolbar" id="toolbar" role="toolbar" aria-label="Annotation tools">
+              <button class="tool" data-tool="select" data-key="v" title="Select (V)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3.5 2.5l9 5-4.2 1.1-2 4z"/></svg></button>
+              <span class="tsep"></span>
+              <button class="tool" data-tool="arrow" data-key="a" title="Arrow (A)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13L13 3M7 3h6v6"/></svg></button>
+              <button class="tool" data-tool="line" data-key="l" title="Line (L)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 13L13 3"/></svg></button>
+              <button class="tool" data-tool="rect" data-key="r" title="Rectangle (R)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3.5" width="11" height="9" rx="1"/></svg></button>
+              <button class="tool" data-tool="ellipse" data-key="o" title="Ellipse (O)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="8" cy="8" rx="5.5" ry="4.5"/></svg></button>
+              <span class="tsep"></span>
+              <button class="tool" data-tool="pen" data-key="p" title="Pen (P)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3 13l1-3.5 7-7 2.5 2.5-7 7z"/></svg></button>
+              <button class="tool" data-tool="highlighter" data-key="h" title="Highlighter (H)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M5 10l1-3 5-5 3 3-5 5zM5 10l-2 2.5h3.5L7 11"/><path d="M2 14.5h12" opacity=".6"/></svg></button>
+              <span class="tsep"></span>
+              <button class="tool" data-tool="text" data-key="t" title="Text (T)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 3.5h10M8 3.5V13M6 13h4"/></svg></button>
+              <button class="tool" data-tool="counter" data-key="n" title="Counter (N)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="6"/><path d="M6.8 6.2L8.3 5v6"/></svg></button>
+              <span class="tsep"></span>
+              <button class="tool" data-tool="blur" data-key="b" title="Blur (B)"><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="4" cy="4" r="1.3"/><circle cx="8" cy="4" r="1.6"/><circle cx="12" cy="4" r="1.3"/><circle cx="4" cy="8" r="1.6"/><circle cx="8" cy="8" r="2"/><circle cx="12" cy="8" r="1.6"/><circle cx="4" cy="12" r="1.3"/><circle cx="8" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.3"/></svg></button>
+              <button class="tool" data-tool="pixelate" data-key="x" title="Pixelate (X)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.5 2.5h11v11h-11zM2.5 6.2h11M2.5 9.8h11M6.2 2.5v11M9.8 2.5v11"/></svg></button>
+              <span class="tsep"></span>
+              <button class="tool" id="undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3.5L2.5 6.5l3 3M2.5 6.5H10a3.5 3.5 0 010 7H7.5"/></svg></button>
+              <button class="tool" id="redo" title="Redo (Ctrl+Shift+Z)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 3.5l3 3-3 3M13.5 6.5H6a3.5 3.5 0 000 7h2.5"/></svg></button>
+            </div>
+            <div id="canvas">
+              <div class="shot" id="shot">
+                <div class="bar"><i></i><i></i><i></i></div>
+                <div class="main"><div class="side"><b></b><b></b><b></b><b></b><b></b></div><div class="code"><b style="width:40%"></b><b style="width:72%"></b><b style="width:58%"></b><b style="width:84%"></b><b style="width:30%"></b><b style="width:66%"></b><b style="width:76%"></b><b style="width:44%"></b><b style="width:62%"></b><b style="width:52%"></b><b style="width:36%"></b></div></div>
+                <div id="fx"></div>
+                <svg id="ink" viewBox="0 0 1128 748" preserveAspectRatio="none"></svg>
+              </div>
+            </div>
+            <div class="badge" id="size">1256 × 876</div>
+          </div>
+
+          <aside class="inspector">
+            <div class="group-title" id="ctx-title">Arrow</div>
+            <div class="group">
+              <div class="row ctx-row" id="ctx-empty"><span class="ctx-empty">Click a shape to change it, or pick a tool.</span></div>
+              <div class="row col ctx-row" id="ctx-color">
+                <div class="head"><span>Colour</span></div>
+                <div class="colors" id="colors"></div>
+              </div>
+              <div class="row ctx-row" id="ctx-width"><div class="lbl"><span class="t">Width</span></div>
+                <div class="seg" id="width"><button aria-pressed="false" data-v="3">S</button><button aria-pressed="true" data-v="6">M</button><button aria-pressed="false" data-v="10">L</button></div></div>
+              <div class="row ctx-row" id="ctx-fill"><div class="lbl"><span class="t">Fill</span></div>
+                <div class="seg" id="fill"><button aria-pressed="true" data-v="none">None</button><button aria-pressed="false" data-v="soft">Soft</button><button aria-pressed="false" data-v="solid">Solid</button></div></div>
+              <div class="row ctx-row" id="ctx-size"><div class="lbl"><span class="t">Text size</span></div>
+                <div class="spin"><button id="fs-dec">−</button><output id="fs">24<small>px</small></output><button id="fs-inc">+</button></div></div>
+              <div class="row ctx-row" id="ctx-fx"><span class="ctx-empty">Drag over what to hide. It's applied when you click Done, so nothing leaks while you edit.</span></div>
+            </div>
+
+            <div class="group-title with-switch"><span>Beautify</span><button class="sw" role="switch" aria-checked="true" id="bfy" aria-label="Beautify"></button></div>
+            <p class="off-note hidden" id="off-note">Off: Done saves the screenshot and its annotations at their own size, without a background.</p>
+            <div class="collapsible" id="bfy-body"><div>
+              <div class="group">
+                <div class="row col">
+                  <div class="head"><span>Background</span></div>
+                  <div class="swatches" id="swatches">
+                    <button class="swatch" aria-pressed="true" data-a="#5b8def" data-b="#a855f7" style="background:linear-gradient(135deg,#5b8def,#a855f7)" title="Iris"></button>
+                    <button class="swatch" aria-pressed="false" data-a="#ff7a18" data-b="#e5398f" style="background:linear-gradient(135deg,#ff7a18,#e5398f)" title="Sunset"></button>
+                    <button class="swatch" aria-pressed="false" data-a="#13c39c" data-b="#3a7bd5" style="background:linear-gradient(135deg,#13c39c,#3a7bd5)" title="Lagoon"></button>
+                    <button class="swatch" aria-pressed="false" data-a="#fddb92" data-b="#f6a5b0" style="background:linear-gradient(135deg,#fddb92,#f6a5b0)" title="Peach"></button>
+                    <button class="swatch" aria-pressed="false" data-a="#2a1b5e" data-b="#4b2a8a" style="background:linear-gradient(135deg,#2a1b5e,#4b2a8a)" title="Night"></button>
+                    <button class="swatch" aria-pressed="false" data-a="#3b4252" style="background:#3b4252" title="Slate"></button>
+                    <button class="swatch" aria-pressed="false" data-a="#f4f5f7" style="background:#f4f5f7" title="Paper"></button>
+                    <button class="swatch" aria-pressed="false" data-a="#0e0f12" style="background:#0e0f12" title="Ink"></button>
+                    <button class="swatch" aria-pressed="false" data-a="transparent" style="background:repeating-conic-gradient(#888 0 25%, #ccc 0 50%) 0 0/10px 10px" title="Transparent"></button>
+                    <button class="swatch add" title="Custom colour…">+</button>
+                  </div>
+                </div>
+                <div class="row col" id="angle-row">
+                  <div class="head"><span>Angle</span><span class="value" id="v-angle">135°</span></div>
+                  <input type="range" id="angle" min="0" max="360" value="135">
+                </div>
+                <div class="row col">
+                  <div class="head"><span>Padding</span><span class="value" id="v-pad">64 px</span></div>
+                  <input type="range" id="pad" min="0" max="256" value="64">
+                </div>
+                <div class="row col">
+                  <div class="head"><span>Corners</span><span class="value" id="v-rad">12 px</span></div>
+                  <input type="range" id="rad" min="0" max="48" value="12">
+                </div>
+                <div class="row col">
+                  <div class="head"><span>Shadow</span><span class="value" id="v-sh">32 px</span></div>
+                  <input type="range" id="sh" min="0" max="96" value="32">
+                </div>
+                <div class="row col">
+                  <div class="head"><span>Aspect ratio</span></div>
+                  <div class="seg full" id="aspect"><button aria-pressed="true" data-v="0">Auto</button><button aria-pressed="false" data-v="1.7778">16:9</button><button aria-pressed="false" data-v="1.3333">4:3</button><button aria-pressed="false" data-v="1">1:1</button></div>
+                </div>
+              </div>
+            </div></div>
+          </aside>
+        </div>
+        <div class="ab">
+          <div class="status"><span class="hint"><kbd>Enter</kbd> Done</span><span class="hint"><kbd>Esc</kbd> Cancel</span><span class="hint"><kbd>Ctrl</kbd><kbd>Z</kbd> Undo</span><span class="sep"></span><span id="foot-note">Done also saves the Beautify style as your default</span></div>
+          <button class="btn">Cancel</button>
+          <button class="btn primary">Done</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="doc-section">
+    <h2>How you get here</h2>
+    <p class="sub">One window, opened from three places. Beautify starts in the state you left it last time.</p>
+    <div class="flow">
+      <div><b>Quick Access → Edit…</b><span>Replaces "Beautify…" in the ☰ menu. Opens the screenshot with its in-place annotations still editable.</span></div>
+      <div><b>Settings → Beautify → Edit…</b><span>Opens a sample with Beautify on, to set the default style.</span></div>
+      <div><b>After capture, "Beautify area captures"</b><span>Unchanged: applies the default style without opening a window.</span></div>
+    </div>
+  </section>
+
+  <section class="doc-section">
+    <h2>What changes</h2>
+    <p class="sub">Compared with today's Beautify window.</p>
+    <div class="compare">
+      <figure><img src="img/current-beautify.png" alt="Current goshot beautify window: a preview with a large empty margin and a right panel with blue headings, swatches, four sliders and aspect-ratio pills." width="1045" height="712"><figcaption>Today: Beautify only. Marking something up means going back to the capture overlay.</figcaption></figure>
+      <ol class="changes">
+        <li><b>Annotation tools in the window</b><span>The same 11 tools and the same single-letter keys as in-place annotation, in a floating toolbar at the top of the stage. Undo and redo sit at its end.</span></li>
+        <li><b>Beautify is optional</b><span>A switch in the Beautify heading. When it's off, the background controls collapse, the size badge shows the screenshot's own size and Done saves no frame.</span></li>
+        <li><b>The inspector follows the tool</b><span>The top group is titled with the current tool or selected shape and shows only what applies: colour, width, fill, text size. Changes apply to the selected shape.</span></li>
+        <li><b>The same rows as everywhere</b><span>Colour swatches, S/M/L width and fill are the segmented controls from Settings, not a second toolbar style.</span></li>
+        <li><b>Annotations stay editable</b><span>The window takes the annotation document, not a flattened image, so shapes drawn during capture can still be selected and moved.</span></li>
+        <li><b>One name: Edit</b><span>Window title "Edit screenshot", menu entry "Edit…". "Beautify" stays as the name of the frame section.</span></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="doc-section">
+    <h2>Implementation</h2>
+    <p class="sub">Built in Qt 6 through miqt. <code>internal/gui/editor/editwindow.go</code> builds this window: the <code>kit.ToolPill</code>, the shared <code>editor.StylePanel</code> (also the capture overlay&#39;s style popup), the Beautify group with its <code>kit.Switch</code>, and <code>kit.ActionBar</code>. The switch is stored as <code>[beautify] enabled</code>.</p>
+  </section>
+</main>
+
+<script src="system.js"></script>
+<script>
+(function () {
+  const W = 1128, H = 748;
+  const $ = (id) => document.getElementById(id);
+  const NS = "http://www.w3.org/2000/svg";
+  const PALETTE = ["#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#0a84ff", "#bf5af2", "#ffffff", "#1c1c1e"];
+  const NAMES = { select: "Select", arrow: "Arrow", line: "Line", rect: "Rectangle", ellipse: "Ellipse", pen: "Pen", highlighter: "Highlighter", text: "Text", counter: "Counter", blur: "Blur", pixelate: "Pixelate" };
+  const HAS = {
+    color: ["arrow", "line", "rect", "ellipse", "pen", "highlighter", "text", "counter"],
+    width: ["arrow", "line", "rect", "ellipse", "pen", "highlighter"],
+    fill: ["rect", "ellipse", "text"],
+    size: ["text"],
+    fx: ["blur", "pixelate"],
+  };
+
+  // ---- annotation state ----
+  const st = { tool: "arrow", color: "#ff3b30", width: 6, fill: "none", fs: 24 };
+  let shapes = [
+    { type: "arrow", x1: 600, y1: 222, x2: 236, y2: 160, color: "#ff3b30", width: 6 },
+    { type: "counter", x: 640, y: 232, n: 1, color: "#ff3b30" },
+    { type: "text", x: 675, y: 242, text: "Open the branch list", color: "#ffffff", size: 28, fill: "none" },
+    { type: "rect", x1: 322, y1: 328, x2: 900, y2: 378, color: "#ffd60a", width: 6, fill: "none" },
+    { type: "blur", x1: 322, y1: 412, x2: 820, y2: 548 },
+  ];
+  let picked = -1, undo = [], redo = [];
+  const snap = () => { undo.push(JSON.stringify(shapes)); redo = []; };
+
+  const ink = $("ink"), fx = $("fx"), shot = $("shot");
+  const el = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+  const box = (s) => {
+    if (s.pts) { const xs = s.pts.map((p) => p[0]), ys = s.pts.map((p) => p[1]); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; }
+    if (s.type === "counter") { const r = 22; return [s.x - r, s.y - r, s.x + r, s.y + r]; }
+    if (s.type === "text") { const w = s.text.length * s.size * 0.55; return [s.x - 6, s.y - s.size, s.x + w + 6, s.y + s.size * 0.35]; }
+    return [Math.min(s.x1, s.x2), Math.min(s.y1, s.y2), Math.max(s.x1, s.x2), Math.max(s.y1, s.y2)];
+  };
+  const fillOf = (s) => s.fill === "solid" ? s.color : s.fill === "soft" ? s.color + "40" : "none";
+
+  function render() {
+    ink.innerHTML = ""; fx.innerHTML = "";
+    shapes.forEach((s) => {
+      if (s.type === "blur" || s.type === "pixelate") {
+        const [x1, y1, x2, y2] = box(s); const d = document.createElement("div"); d.className = s.type;
+        d.style.cssText = `left:${x1 / W * 100}%;top:${y1 / H * 100}%;width:${(x2 - x1) / W * 100}%;height:${(y2 - y1) / H * 100}%`;
+        fx.appendChild(d); return;
+      }
+      const common = { stroke: s.color, "stroke-width": s.width, fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round" };
+      if (s.type === "line") ink.appendChild(el("line", { ...common, x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2 }));
+      else if (s.type === "arrow") {
+        const a = Math.atan2(s.y2 - s.y1, s.x2 - s.x1), L = Math.max(18, s.width * 4.5), sp = 0.45;
+        const bx = s.x2 - Math.cos(a) * L * 0.8, by = s.y2 - Math.sin(a) * L * 0.8;
+        ink.appendChild(el("line", { ...common, x1: s.x1, y1: s.y1, x2: bx, y2: by }));
+        const p = [[s.x2, s.y2], [s.x2 - L * Math.cos(a - sp), s.y2 - L * Math.sin(a - sp)], [s.x2 - L * Math.cos(a + sp), s.y2 - L * Math.sin(a + sp)]];
+        ink.appendChild(el("polygon", { points: p.map((q) => q.join(",")).join(" "), fill: s.color, stroke: s.color, "stroke-width": s.width * 0.6, "stroke-linejoin": "round" }));
+      } else if (s.type === "rect") { const [x1, y1, x2, y2] = box(s); ink.appendChild(el("rect", { ...common, x: x1, y: y1, width: x2 - x1, height: y2 - y1, rx: 4, fill: fillOf(s) })); }
+      else if (s.type === "ellipse") { const [x1, y1, x2, y2] = box(s); ink.appendChild(el("ellipse", { ...common, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, rx: (x2 - x1) / 2, ry: (y2 - y1) / 2, fill: fillOf(s) })); }
+      else if (s.type === "pen" || s.type === "highlighter") {
+        const hl = s.type === "highlighter";
+        const p = el("polyline", { ...common, points: s.pts.map((q) => q.join(",")).join(" "), "stroke-width": hl ? s.width * 4 : s.width, "stroke-opacity": hl ? 0.45 : 1, "stroke-linecap": hl ? "butt" : "round" });
+        if (hl) p.setAttribute("class", "hl");
+        ink.appendChild(p);
+      } else if (s.type === "counter") {
+        ink.appendChild(el("circle", { cx: s.x, cy: s.y, r: 22, fill: s.color }));
+        const t = el("text", { x: s.x, y: s.y + 8, "text-anchor": "middle", "font-size": 24, "font-weight": 700, fill: s.color === "#ffffff" || s.color === "#ffd60a" ? "#1c1c1e" : "#fff", "font-family": "Inter, Noto Sans, sans-serif" });
+        t.textContent = s.n; ink.appendChild(t);
+      } else if (s.type === "text") {
+        if (s.fill !== "none") { const [x1, y1, x2, y2] = box(s); ink.appendChild(el("rect", { x: x1, y: y1, width: x2 - x1, height: y2 - y1, rx: 6, fill: fillOf(s) })); }
+        const t = el("text", { x: s.x, y: s.y, "font-size": s.size, "font-weight": 600, fill: s.color, "font-family": "Inter, Noto Sans, sans-serif" });
+        t.textContent = s.text; ink.appendChild(t);
+      }
+    });
+    if (shapes[picked]) { const [x1, y1, x2, y2] = box(shapes[picked]); ink.appendChild(el("rect", { class: "picked", x: x1 - 8, y: y1 - 8, width: x2 - x1 + 16, height: y2 - y1 + 16, rx: 4 })); }
+    $("undo").disabled = !undo.length; $("redo").disabled = !redo.length;
+  }
+
+  // ---- inspector context ----
+  const colors = $("colors");
+  PALETTE.forEach((c) => { const b = document.createElement("button"); b.className = "cswatch"; b.style.background = c; b.dataset.c = c; b.title = c; colors.appendChild(b); });
+  function context() {
+    const s = shapes[picked];
+    const kind = s ? s.type : st.tool;
+    $("ctx-title").textContent = s ? NAMES[kind] + " (selected)" : NAMES[kind];
+    const show = (id, on) => $(id).classList.toggle("hidden", !on);
+    show("ctx-empty", kind === "select");
+    show("ctx-color", HAS.color.includes(kind));
+    show("ctx-width", HAS.width.includes(kind));
+    show("ctx-fill", HAS.fill.includes(kind));
+    show("ctx-size", HAS.size.includes(kind));
+    show("ctx-fx", HAS.fx.includes(kind));
+    const rows = [...$("ctx-title").nextElementSibling.children];
+    rows.forEach((r) => r.classList.remove("first"));
+    rows.find((r) => !r.classList.contains("hidden"))?.classList.add("first");
+    const cur = { color: s?.color ?? st.color, width: s?.width ?? st.width, fill: s?.fill ?? st.fill, fs: s?.size ?? st.fs };
+    colors.querySelectorAll(".cswatch").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.c === cur.color)));
+    $("width").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.v === cur.width)));
+    $("fill").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === cur.fill)));
+    $("fs").innerHTML = cur.fs + "<small>px</small>";
+    document.querySelectorAll(".tool[data-tool]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tool === st.tool)));
+    ink.classList.toggle("select", st.tool === "select");
+  }
+  const restyle = (key, val, stKey) => {
+    st[stKey || key] = val;
+    if (shapes[picked] && key in shapes[picked]) { snap(); shapes[picked][key] = val; render(); }
+    context();
+  };
+  colors.addEventListener("click", (e) => { const b = e.target.closest(".cswatch"); if (b) restyle("color", b.dataset.c); });
+  $("width").addEventListener("choose", (e) => restyle("width", +e.detail));
+  $("fill").addEventListener("choose", (e) => restyle("fill", e.detail));
+  const FS = [12, 14, 16, 20, 24, 32, 40, 48, 64, 96];
+  const stepFs = (d) => { const cur = shapes[picked]?.size ?? st.fs; const i = Math.max(0, Math.min(FS.length - 1, FS.indexOf(cur) + d)); restyle("size", FS[i], "fs"); };
+  $("fs-dec").addEventListener("click", () => stepFs(-1));
+  $("fs-inc").addEventListener("click", () => stepFs(1));
+
+  const setTool = (t) => { st.tool = t; if (t !== "select") picked = -1; render(); context(); };
+  document.querySelectorAll(".tool[data-tool]").forEach((b) => b.addEventListener("click", () => setTool(b.dataset.tool)));
+  const doUndo = () => { if (!undo.length) return; redo.push(JSON.stringify(shapes)); shapes = JSON.parse(undo.pop()); picked = -1; render(); context(); };
+  const doRedo = () => { if (!redo.length) return; undo.push(JSON.stringify(shapes)); shapes = JSON.parse(redo.pop()); picked = -1; render(); context(); };
+  $("undo").addEventListener("click", doUndo);
+  $("redo").addEventListener("click", doRedo);
+
+  // ---- pointer drawing ----
+  const pt = (e) => { const r = ink.getBoundingClientRect(); return [Math.round((e.clientX - r.left) / r.width * W), Math.round((e.clientY - r.top) / r.height * H)]; };
+  const hit = ([x, y]) => { for (let i = shapes.length - 1; i >= 0; i--) { const [x1, y1, x2, y2] = box(shapes[i]); if (x >= x1 - 10 && x <= x2 + 10 && y >= y1 - 10 && y <= y2 + 10) return i; } return -1; };
+  let drag = null;
+  ink.addEventListener("pointerdown", (e) => {
+    const p = pt(e);
+    if (textInput) commitText();
+    if (st.tool === "select") {
+      picked = hit(p); render(); context();
+      if (picked >= 0) { snap(); drag = { mode: "move", last: p }; ink.setPointerCapture(e.pointerId); }
+      return;
+    }
+    if (st.tool === "text") { startText(p); return; }
+    snap();
+    if (st.tool === "counter") {
+      const n = shapes.filter((s) => s.type === "counter").length + 1;
+      shapes.push({ type: "counter", x: p[0], y: p[1], n, color: st.color }); render(); return;
+    }
+    const s = st.tool === "pen" || st.tool === "highlighter"
+      ? { type: st.tool, pts: [p], color: st.color, width: st.width }
+      : { type: st.tool, x1: p[0], y1: p[1], x2: p[0], y2: p[1], color: st.color, width: st.width, fill: st.fill };
+    shapes.push(s); drag = { mode: "draw", s }; ink.setPointerCapture(e.pointerId);
+  });
+  ink.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const p = pt(e);
+    if (drag.mode === "move") {
+      const s = shapes[picked], dx = p[0] - drag.last[0], dy = p[1] - drag.last[1]; drag.last = p;
+      if (s.pts) s.pts = s.pts.map(([x, y]) => [x + dx, y + dy]);
+      else if ("x" in s) { s.x += dx; s.y += dy; }
+      else { s.x1 += dx; s.x2 += dx; s.y1 += dy; s.y2 += dy; }
+    } else if (drag.s.pts) drag.s.pts.push(p);
+    else { drag.s.x2 = p[0]; drag.s.y2 = p[1]; }
+    render();
+  });
+  ink.addEventListener("pointerup", () => {
+    if (drag?.mode === "draw" && !drag.s.pts && Math.hypot(drag.s.x2 - drag.s.x1, drag.s.y2 - drag.s.y1) < 6) { shapes.pop(); undo.pop(); }
+    drag = null; render();
+  });
+
+  // ---- text entry ----
+  let textInput = null;
+  function startText(p) {
+    const r = ink.getBoundingClientRect(), k = r.width / W, host = $("stage").getBoundingClientRect();
+    const i = document.createElement("input"); i.className = "text-edit";
+    i.style.cssText = `left:${r.left - host.left + p[0] * k}px;top:${r.top - host.top + (p[1] - st.fs) * k}px;font-size:${st.fs * k}px;color:${st.color};width:${Math.max(120, 300 * k)}px`;
+    i.placeholder = "Type…"; i.dataset.x = p[0]; i.dataset.y = p[1];
+    $("stage").appendChild(i); textInput = i; setTimeout(() => i.focus());
+    i.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") commitText(); if (e.key === "Escape") { i.remove(); textInput = null; } });
+  }
+  function commitText() {
+    const i = textInput; textInput = null; if (!i) return;
+    if (i.value.trim()) { snap(); shapes.push({ type: "text", x: +i.dataset.x, y: +i.dataset.y, text: i.value, color: st.color, size: st.fs, fill: st.fill }); }
+    i.remove(); render();
+  }
+
+  // ---- keys (the in-place editor's) ----
+  const keyTool = {}; document.querySelectorAll(".tool[data-key]").forEach((b) => keyTool[b.dataset.key] = b.dataset.tool);
+  document.addEventListener("keydown", (e) => {
+    if (e.target.matches("input") || !$("editor").matches(":hover, :focus-within")) return;
+    const k = e.key.toLowerCase();
+    if (e.ctrlKey && k === "z") { e.shiftKey ? doRedo() : doUndo(); e.preventDefault(); return; }
+    if (e.ctrlKey && k === "y") { doRedo(); e.preventDefault(); return; }
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if ((k === "delete" || k === "backspace") && picked >= 0) { snap(); shapes.splice(picked, 1); picked = -1; render(); context(); e.preventDefault(); return; }
+    if (k === "escape" && picked >= 0) { picked = -1; render(); context(); return; }
+    if (keyTool[k]) { setTool(keyTool[k]); e.preventDefault(); }
+  });
+
+  // ---- Beautify frame ----
+  const stage = $("stage"), canvas = $("canvas");
+  const fr = { on: true, a: "#5b8def", b: "#a855f7", angle: 135, pad: 64, rad: 12, sh: 32, aspect: 0 };
+  function draw() {
+    const on = fr.on;
+    let outW = W + (on ? 2 * fr.pad : 0), outH = H + (on ? 2 * fr.pad : 0);
+    if (on && fr.aspect) { if (outW / outH < fr.aspect) outW = Math.round(outH * fr.aspect); else outH = Math.round(outW / fr.aspect); }
+    const r = stage.getBoundingClientRect();
+    const k = Math.min((r.width - 80) / outW, (r.height - 140) / outH);
+    canvas.style.width = outW * k + "px"; canvas.style.height = outH * k + "px";
+    canvas.style.marginTop = "28px";
+    canvas.classList.toggle("framed", on);
+    canvas.style.background = !on ? "transparent" : fr.b ? `linear-gradient(${fr.angle}deg, ${fr.a}, ${fr.b})`
+      : fr.a === "transparent" ? "repeating-conic-gradient(#8884 0 25%, #fff2 0 50%) 0 0/14px 14px" : fr.a;
+    shot.style.width = W * k + "px"; shot.style.height = H * k + "px";
+    shot.style.borderRadius = on ? fr.rad * k + "px" : "0";
+    shot.style.boxShadow = on && fr.sh ? `0 ${fr.sh * k * 0.4}px ${fr.sh * k}px rgba(0,0,0,.45)` : "0 0 0 1px var(--border-strong)";
+    $("size").textContent = `${outW} × ${outH}`;
+    $("angle-row").classList.toggle("dim", !fr.b);
+  }
+  $("bfy").addEventListener("toggle", (e) => {
+    fr.on = e.detail;
+    $("bfy-body").classList.toggle("closed", !fr.on);
+    $("off-note").classList.toggle("hidden", fr.on);
+    $("foot-note").textContent = fr.on ? "Done also saves the Beautify style as your default" : "Beautify is off: saving the screenshot as it is";
+    draw();
+  });
+  $("swatches").addEventListener("click", (e) => {
+    const s = e.target.closest(".swatch:not(.add)"); if (!s) return;
+    $("swatches").querySelectorAll(".swatch").forEach((x) => x.setAttribute("aria-pressed", String(x === s)));
+    fr.a = s.dataset.a; fr.b = s.dataset.b || null; draw();
+  });
+  const bind = (id, key, fmt) => $(id).addEventListener("input", (e) => { fr[key] = +e.target.value; $("v-" + id).textContent = fmt(fr[key]); draw(); });
+  bind("angle", "angle", (v) => v + "°"); bind("pad", "pad", (v) => v + " px"); bind("rad", "rad", (v) => v + " px"); bind("sh", "sh", (v) => v + " px");
+  $("aspect").addEventListener("choose", (e) => { fr.aspect = +e.detail; draw(); });
+  window.addEventListener("resize", draw);
+
+  draw(); render(); context();
+})();
+</script>
+</body>
+</html>

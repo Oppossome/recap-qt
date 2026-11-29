@@ -13,11 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/diamondburned/gotk4/pkg/cairo"
-	"github.com/diamondburned/gotk4/pkg/gdk/v4"
-	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	qt "github.com/mappu/miqt/qt6"
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
+	"github.com/Oppossome/goshot/internal/gui/kit"
 	"github.com/Oppossome/goshot/internal/gui/ui"
 	"github.com/Oppossome/goshot/internal/platform/placement"
 	"github.com/Oppossome/goshot/internal/platform/record"
@@ -43,11 +42,10 @@ type Options struct {
 	PixelsPerUnit float64
 }
 
-// The bar is a single toolbar row: one button plus padding tall, like the
-// capture toolbar.
+// The bar is a single tool-pill row: one 32px button plus padding tall.
 const (
 	barWidthDp  = 320
-	barHeightDp = ui.ButtonDp + 2*ui.ToolbarPadDp
+	barHeightDp = 32 + 2*kit.S1
 	tickMs      = 100 // countdown, timer and blinking dot
 	barMarginDp = 12  // gap above the bar at the top centre
 )
@@ -96,8 +94,8 @@ func Run(ctx context.Context, ctrl *record.Controller, opts Options) (string, er
 	return h.outcome()
 }
 
-// hud is built and updated on the GTK main thread. Recorder operations run
-// in goroutines; the fields they write are guarded by mu.
+// hud is built and updated on the main thread. Recorder operations run in
+// goroutines; the fields they write are guarded by mu.
 type hud struct {
 	ctx   context.Context
 	ctrl  *record.Controller
@@ -107,16 +105,15 @@ type hud struct {
 	counting     bool
 
 	win        *ui.Window
-	stack      *gtk.Stack
-	countLabel *gtk.Label
-	controls   *gtk.Box
-	dot        *gtk.DrawingArea
-	status     *gtk.Label
-	pauseBtn   *gtk.Button
-	pauseIcon  *gtk.Image
-	restartBtn *gtk.Button
-	cancelBtn  *gtk.Button
-	stopBtn    *gtk.Button
+	stack      *qt.QStackedWidget
+	countLabel *qt.QLabel
+	controls   *qt.QWidget
+	dot        *qt.QWidget
+	status     *qt.QLabel
+	pauseBtn   *qt.QToolButton
+	restartBtn *qt.QToolButton
+	cancelBtn  *qt.QToolButton
+	stopBtn    *qt.QToolButton
 	// shownPaused and shownLit are what the pause button and the dot show.
 	shownPaused bool
 	shownLit    bool
@@ -137,24 +134,30 @@ func (h *hud) build(opts Options) {
 		Undecorated: true,
 		Fixed:       true,
 	})
-	h.win.AddCSSClass("recording-bar")
-	h.win.SetSizeRequest(barWidthDp, barHeightDp)
+	h.win.SetWindowFlags(h.win.WindowFlags() | overlayFlags)
 
-	h.stack = gtk.NewStack()
-	h.stack.AddChild(h.countdownView())
-	h.stack.AddChild(h.controlsView())
+	panel := qt.NewQFrame2()
+	kit.Name(panel.QObject, "kitToolPill")
+	pl := qt.NewQVBoxLayout(panel.QWidget)
+	pl.SetContentsMargins(0, 0, 0, 0)
+	h.stack = qt.NewQStackedWidget2()
+	h.stack.AddWidget(h.countdownView())
+	h.stack.AddWidget(h.controlsView())
 	if !h.counting {
-		h.stack.SetVisibleChild(h.controls)
+		h.stack.SetCurrentWidget(h.controls)
 	}
-	h.win.SetChild(h.stack)
-	ui.OnKey(&h.win.Widget, true, func(k ui.Key) bool {
-		if h.counting && k.Val == gdk.KEY_Escape {
+	pl.AddWidget(h.stack.QWidget)
+	root := qt.NewQVBoxLayout(h.win.QWidget)
+	root.SetContentsMargins(0, 0, 0, 0)
+	root.AddWidget(panel.QWidget)
+	h.win.OnClose(ui.OnKeyCapture(h.win.QWidget, func(k ui.Key) bool {
+		if h.counting && k.Code == qt.Key_Escape {
 			h.cancel()
 			h.win.Close()
 			return true
 		}
 		return false
-	})
+	}))
 
 	h.placeWindows(opts)
 	h.win.Every(tickMs, func() bool { h.refresh(); return true })
@@ -164,7 +167,7 @@ func (h *hud) build(opts Options) {
 		h.start()
 	}
 	h.refresh()
-	h.win.Present()
+	h.win.Show()
 }
 
 // placeWindows puts the bar beside the recorded area and opens the frame
@@ -174,7 +177,7 @@ func (h *hud) placeWindows(opts Options) {
 	layer := ui.LayerShellSupported()
 	if !opts.Area.Empty() && (layer || placement.CanPlaceAt()) {
 		// Layout is in compositor units: logical pixels on Wayland, and
-		// on X11 and Windows pixels divided by GTK's scale.
+		// on X11 and Windows pixels divided by the display scale.
 		unit := float32(opts.PixelsPerUnit)
 		if unit <= 0 {
 			unit = 1
@@ -186,14 +189,14 @@ func (h *hud) placeWindows(opts Options) {
 		h.frame.setColour(h.frameColour(h.ctrl.State()))
 		h.frame.open(a.frame, unit)
 		if a.barBeside {
-			h.win.SetTitle(placement.RecordingPartTitle(placement.RecordingBar, a.bar))
+			h.win.SetWindowTitle(placement.RecordingPartTitle(placement.RecordingBar, a.bar))
 			placeWindow(h.win, a.bar, toPx(a.bar, unit), "recording bar")
 			h.setKeyboard()
 			return
 		}
 	}
 	if layer {
-		ui.MakeLayer(h.win.Window, ui.LayerOptions{
+		ui.MakeLayer(h.win.QWidget, ui.LayerOptions{
 			Namespace: "goshot-recording",
 			Anchor:    ui.Edges{Top: true},
 			Margins:   ui.Margins{Top: barMarginDp},
@@ -201,12 +204,9 @@ func (h *hud) placeWindows(opts Options) {
 		h.setKeyboard()
 		return
 	}
-	h.win.ConnectMap(func() {
-		scale := 1.0
-		if s := h.win.Surface(); s != nil {
-			scale = gdk.BaseSurface(s).Scale()
-		}
-		err := placement.Place(ui.NativeHandle(h.win.Window), placement.TopCenter(int(math.Round(barMarginDp*scale))))
+	h.win.OnShown(func() {
+		scale := h.win.DevicePixelRatioF()
+		err := placement.Place(ui.NativeHandle(h.win.QWidget), placement.TopCenter(int(math.Round(barMarginDp*scale))))
 		if err != nil && !errors.Is(err, placement.ErrCompositorPlaced) {
 			slog.Warn("could not position the recording bar", "err", err)
 		}
@@ -220,81 +220,74 @@ func (h *hud) setKeyboard() {
 		return
 	}
 	if h.counting {
-		ui.SetLayerKeyboard(h.win.Window, ui.KeyboardExclusive)
+		ui.SetLayerKeyboard(h.win.QWidget, ui.KeyboardExclusive)
 	} else {
-		ui.SetLayerKeyboard(h.win.Window, ui.KeyboardNone)
+		ui.SetLayerKeyboard(h.win.QWidget, ui.KeyboardNone)
 	}
 }
 
 // countdownView is the whole bar as one button: clicking skips the
 // countdown.
-func (h *hud) countdownView() gtk.Widgetter {
-	h.countLabel = gtk.NewLabel("")
-	hint := gtk.NewLabel("Click to start · Esc cancels")
-	hint.AddCSSClass("muted")
-	row := gtk.NewBox(gtk.OrientationHorizontal, 0)
-	row.SetHAlign(gtk.AlignCenter)
-	row.Append(h.countLabel)
-	row.Append(ui.NewSeparator())
-	row.Append(hint)
-
-	btn := gtk.NewButton()
-	btn.SetChild(row)
-	btn.AddCSSClass("flat")
-	btn.AddCSSClass("countdown")
-	btn.SetCursor(gdk.NewCursorFromName("pointer", nil))
-	btn.ConnectClicked(h.endCountdown)
-	return btn
+func (h *hud) countdownView() *qt.QWidget {
+	btn := qt.NewQPushButton2()
+	kit.Name(btn.QObject, "kitCountdown")
+	ui.SetCursor(btn.QWidget, qt.PointingHandCursor)
+	l := qt.NewQHBoxLayout(btn.QWidget)
+	l.SetContentsMargins(kit.S3, 0, kit.S3, 0)
+	l.AddStretch()
+	h.countLabel = qt.NewQLabel2()
+	h.countLabel.SetAttribute(qt.WA_TransparentForMouseEvents)
+	l.AddWidget(h.countLabel.QWidget)
+	l.AddSpacing(kit.S3)
+	hint := kit.Hint("cancels", "Esc")
+	hint.SetAttribute(qt.WA_TransparentForMouseEvents)
+	l.AddWidget(hint)
+	l.AddStretch()
+	btn.OnClicked(h.endCountdown)
+	return btn.QWidget
 }
 
-// controlsView is the toolbar row: status, then button groups split by
-// separators, with the primary action (Stop, like Commit) filled and last.
-func (h *hud) controlsView() gtk.Widgetter {
-	h.dot = gtk.NewDrawingArea()
-	h.dot.SetContentWidth(10)
-	h.dot.SetContentHeight(10)
-	h.dot.SetVAlign(gtk.AlignCenter)
-	h.dot.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, hgt int) { h.drawDot(cr, w, hgt) })
-	h.status = gtk.NewLabel("")
-	h.status.SetXAlign(0)
-	h.status.SetHExpand(true)
-	h.status.SetMarginStart(8)
+// controlsView is the tool-pill row: status, then button groups split by
+// separators, with the primary action (Stop) filled and last.
+func (h *hud) controlsView() *qt.QWidget {
+	h.dot = qt.NewQWidget2()
+	h.dot.SetFixedSize2(10, 10)
+	h.dot.OnPaintEvent(func(_ func(*qt.QPaintEvent), _ *qt.QPaintEvent) {
+		p := ui.NewPainter(h.dot)
+		defer p.End()
+		c := recordRed
+		if !h.dotLit() {
+			c.A = 0x60
+		}
+		ui.FillCircle(p, 5, 5, 5, c)
+	})
+	h.status = qt.NewQLabel2()
+	kit.Name(h.status.QObject, "kitMono")
 
-	h.pauseIcon = ui.NewIcon(icons.AVPause, ui.IconDp, ui.Colors().Fg)
-	h.pauseBtn = gtk.NewButton()
-	h.pauseBtn.SetChild(h.pauseIcon)
-	ui.StyleIconButton(&h.pauseBtn.Widget, "Pause")
-	h.pauseBtn.ConnectClicked(h.togglePause)
-	h.restartBtn = ui.NewIconButton(icons.AVReplay, "Restart", h.restart)
-	h.cancelBtn = ui.NewIconButton(icons.NavigationClose, "Cancel", func() {
+	pill := kit.NewToolPill()
+	kit.Name(pill.QObject, "kitFlatPill")
+	h.pauseBtn = pill.AddTool(icons.AVPause, "Pause", false)
+	h.pauseBtn.OnClicked(h.togglePause)
+	h.restartBtn = pill.AddTool(icons.AVReplay, "Restart", false)
+	h.restartBtn.OnClicked(h.restart)
+	pill.AddSeparator()
+	h.cancelBtn = pill.AddTool(icons.NavigationClose, "Cancel", false)
+	h.cancelBtn.OnClicked(func() {
 		h.cancel()
 		h.win.Close()
 	})
-	h.stopBtn = ui.NewIconButton(icons.AVStop, "Stop and save", h.stop)
-	h.stopBtn.AddCSSClass("record-stop")
+	h.stopBtn = pill.AddTool(icons.AVStop, "Stop and save", false)
+	kit.Name(h.stopBtn.QObject, "kitRecordStop")
+	h.stopBtn.OnClicked(h.stop)
 
-	h.controls = ui.NewToolbar()
-	h.controls.AddCSSClass("flat-panel")
-	h.dot.SetMarginStart(10)
-	h.controls.Append(h.dot)
-	h.controls.Append(h.status)
-	h.controls.Append(ui.NewSeparator())
-	h.controls.Append(h.pauseBtn)
-	h.controls.Append(h.restartBtn)
-	h.controls.Append(ui.NewSeparator())
-	h.controls.Append(h.cancelBtn)
-	h.controls.Append(h.stopBtn)
+	h.controls = qt.NewQWidget2()
+	l := qt.NewQHBoxLayout(h.controls)
+	l.SetContentsMargins(kit.S3, 0, 0, 0)
+	l.SetSpacing(kit.S2)
+	l.AddWidget(h.dot)
+	l.AddWidget2(h.status.QWidget, 1)
+	l.AddWidget(pill.QWidget)
 	return h.controls
-}
-
-// drawDot draws the recording dot: blinking while recording, dim
-// otherwise.
-func (h *hud) drawDot(cr *cairo.Context, w, hgt int) {
-	c := recordRed
-	if !h.dotLit() {
-		c.A = 0x60
-	}
-	ui.FillCircle(cr, float64(w)/2, float64(hgt)/2, float64(min(w, hgt))/2, c)
 }
 
 // frameColour shows the recorder state on the frame.
@@ -330,7 +323,7 @@ func (h *hud) refresh() {
 			h.endCountdown()
 			return
 		}
-		h.countLabel.SetText(fmt.Sprintf("Recording in %d…", int(left.Seconds())+1))
+		h.countLabel.SetText(fmt.Sprintf("Recording in %d…  Click to start", int(left.Seconds())+1))
 		return
 	}
 
@@ -346,25 +339,23 @@ func (h *hud) refresh() {
 	}
 	h.status.SetText(status)
 
-	// Swapping the icon re-measures the button, so only do it on a change.
 	if paused != h.shownPaused {
 		h.shownPaused = paused
 		icon, tip := icons.AVPause, "Pause"
 		if paused {
 			icon, tip = icons.AVPlayArrow, "Resume"
 		}
-		h.pauseIcon.SetFromPaintable(ui.IconTexture(icon, ui.IconDp, ui.Colors().Fg))
-		h.pauseBtn.SetTooltipText(tip)
+		h.pauseBtn.SetIcon(ui.Icon(icon, 16, ui.Colors().Fg))
+		h.pauseBtn.SetToolTip(tip)
 	}
 	enabled := (recording || paused) && !busy
-	h.pauseBtn.SetSensitive(enabled)
-	h.restartBtn.SetSensitive(enabled)
-	h.stopBtn.SetSensitive(enabled)
-	ui.SetActive(&h.stopBtn.Widget, enabled)
-	h.cancelBtn.SetSensitive(!finalizing)
+	h.pauseBtn.SetEnabled(enabled)
+	h.restartBtn.SetEnabled(enabled)
+	h.stopBtn.SetEnabled(enabled)
+	h.cancelBtn.SetEnabled(!finalizing)
 	if lit := h.dotLit(); lit != h.shownLit {
 		h.shownLit = lit
-		h.dot.QueueDraw()
+		h.dot.Update()
 	}
 }
 
@@ -375,7 +366,7 @@ func (h *hud) endCountdown() {
 	}
 	h.counting = false
 	h.setKeyboard()
-	h.stack.SetVisibleChild(h.controls)
+	h.stack.SetCurrentWidget(h.controls)
 	h.start()
 	h.refresh()
 }

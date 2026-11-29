@@ -5,17 +5,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/diamondburned/gotk4/pkg/gdk/v4"
+	qt "github.com/mappu/miqt/qt6"
 
 	"github.com/Oppossome/goshot/internal/annotate"
 	"github.com/Oppossome/goshot/internal/gui/editor"
 	"github.com/Oppossome/goshot/internal/gui/ui"
 )
 
-func key(keyval uint, mods gdk.ModifierType) ui.Key { return ui.NewKey(keyval, mods) }
+func key(code qt.Key, mods qt.KeyboardModifier) ui.Key { return ui.NewKey(code, mods) }
 
-// dragTo presses at from, drags to to and releases there, as the GTK
-// gestures do, and returns the release's outcome.
+// dragTo presses at from, drags to to and releases there, as the Qt
+// mouse events do, and returns the release's outcome.
 func dragTo(o *overlayUI, from, to image.Point) outcome {
 	if res := o.press(float64(from.X), float64(from.Y), time.Now()); res != outcomePending {
 		return res
@@ -48,7 +48,7 @@ func annotatingOverlay(t *testing.T) (*overlayUI, *editor.Controller) {
 
 func TestDeleteKeyRemovesSelectedShape(t *testing.T) {
 	o, c := annotatingOverlay(t)
-	o.key(key(gdk.KEY_Delete, 0))
+	o.key(key(qt.Key_Delete, 0))
 	if n := len(c.History().Current().Shapes); n != 0 {
 		t.Fatalf("Delete did not remove the selected shape: %d shapes left", n)
 	}
@@ -56,17 +56,17 @@ func TestDeleteKeyRemovesSelectedShape(t *testing.T) {
 
 func TestEscapeDeselectsThenCancels(t *testing.T) {
 	o, c := annotatingOverlay(t)
-	if res := o.key(key(gdk.KEY_Escape, 0)); res != outcomePending || c.Selected() != -1 {
+	if res := o.key(key(qt.Key_Escape, 0)); res != outcomePending || c.Selected() != -1 {
 		t.Fatalf("first Esc: outcome %v, selected %d", res, c.Selected())
 	}
-	if res := o.key(key(gdk.KEY_Escape, 0)); res != outcomeCancelled {
+	if res := o.key(key(qt.Key_Escape, 0)); res != outcomeCancelled {
 		t.Fatalf("second Esc: outcome %v, want cancelled", res)
 	}
 }
 
 func TestEnterCommits(t *testing.T) {
 	o, _ := annotatingOverlay(t)
-	if res := o.key(key(gdk.KEY_Return, 0)); res != outcomeFinished || o.result.Action != Commit {
+	if res := o.key(key(qt.Key_Return, 0)); res != outcomeFinished || o.result.Action != Commit {
 		t.Fatalf("outcome %v action %v err %v", res, o.result.Action, o.resultErr)
 	}
 	if o.result.Image.Rect.Size() != image.Pt(300, 200) {
@@ -139,7 +139,7 @@ func TestRightClickCancelsSelection(t *testing.T) {
 
 func TestCtrlPPinsWithoutPenTool(t *testing.T) {
 	o, c := annotatingOverlay(t)
-	if res := o.key(key(gdk.KEY_p, gdk.ControlMask)); res != outcomeFinished {
+	if res := o.key(key(qt.Key_P, qt.ControlModifier)); res != outcomeFinished {
 		t.Fatalf("Ctrl+P: outcome %v, want finished", res)
 	}
 	if o.result.Action != PinOnly || o.result.Image == nil {
@@ -154,17 +154,17 @@ func TestModeKeysPickTheMode(t *testing.T) {
 	o := newTestOverlay(Input{SystemAudioAvailable: true})
 
 	// Audio toggles do nothing outside Record mode.
-	o.key(key(gdk.KEY_m, 0))
+	o.key(key(qt.Key_M, 0))
 	if o.bar.audio.Mic {
 		t.Fatal("M toggled the mic outside Record mode")
 	}
-	for _, k := range []uint{gdk.KEY_3, gdk.KEY_m, gdk.KEY_a} {
+	for _, k := range []qt.Key{qt.Key_3, qt.Key_M, qt.Key_A} {
 		o.key(key(k, 0))
 	}
 	if o.bar.mode != ModeRecord || o.bar.audio != (AudioChoice{System: true, Mic: true}) {
 		t.Fatalf("mode %v audio %+v", o.bar.mode, o.bar.audio)
 	}
-	o.key(key(gdk.KEY_KP_2, 0))
+	o.key(key(qt.Key_2, qt.KeypadModifier))
 	if res := dragTo(o, image.Pt(100, 300), image.Pt(400, 500)); res != outcomeFinished || o.result.Mode != ModeText {
 		t.Fatalf("outcome %v mode %v", res, o.result.Mode)
 	}
@@ -175,7 +175,7 @@ func TestSystemAudioNeedsSupport(t *testing.T) {
 	if o.bar.audio.System {
 		t.Fatal("system audio enabled although unavailable")
 	}
-	o.bar.handleKey(key(gdk.KEY_a, 0))
+	o.bar.handleKey(key(qt.Key_A, 0))
 	if o.bar.audio.System {
 		t.Fatal("A enabled unavailable system audio")
 	}
@@ -190,7 +190,7 @@ func TestScreenshotModeAnnotates(t *testing.T) {
 
 func TestEscapeCancelsSelection(t *testing.T) {
 	o := newTestOverlay(Input{})
-	if res := o.key(key(gdk.KEY_Escape, 0)); res != outcomeCancelled {
+	if res := o.key(key(qt.Key_Escape, 0)); res != outcomeCancelled {
 		t.Fatalf("Esc: outcome %v, want cancelled", res)
 	}
 }
@@ -203,5 +203,20 @@ func TestScaledWindowMapsToImagePixels(t *testing.T) {
 	}
 	if o.result.Rect != image.Rect(100, 100, 401, 301) {
 		t.Fatalf("rect %v, want image pixels (100,100)-(401,301)", o.result.Rect)
+	}
+}
+
+func TestResultKeepsAnnotationsEditable(t *testing.T) {
+	o, _ := annotatingOverlay(t) // rect at (100,100)-(200,200), selection at (50,50)
+	o.key(key(qt.Key_Return, 0))
+	r := o.result
+	if r.Base == nil || r.Base.Rect.Size() != image.Pt(300, 200) {
+		t.Fatalf("base = %v", r.Base)
+	}
+	if len(r.Shapes.Shapes) != 1 {
+		t.Fatalf("shapes = %d, want 1", len(r.Shapes.Shapes))
+	}
+	if got := r.Shapes.Shapes[0].(annotate.Box).R.Min; got != annotate.Pt(50, 50) {
+		t.Errorf("shape min = %v, want (50,50) in selection pixels", got)
 	}
 }

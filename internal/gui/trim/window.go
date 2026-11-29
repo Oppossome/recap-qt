@@ -7,13 +7,13 @@ import (
 	"image/color"
 	"image/draw"
 	"log/slog"
+	"math"
 	"time"
 
-	"github.com/diamondburned/gotk4/pkg/cairo"
-	"github.com/diamondburned/gotk4/pkg/gdk/v4"
-	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	qt "github.com/mappu/miqt/qt6"
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
+	"github.com/Oppossome/goshot/internal/gui/kit"
 	"github.com/Oppossome/goshot/internal/gui/ui"
 	"github.com/Oppossome/goshot/internal/platform/record"
 )
@@ -23,25 +23,23 @@ const WindowTitle = "goshot trim"
 
 // Options describes the recording to trim.
 type Options struct {
-	Path     string
-	Duration time.Duration
+	Path string
+	// Frames is the number of video frames; FPS their constant rate.
+	Frames int
+	FPS    int
 	// Size is the video's pixel size (for the preview aspect ratio).
 	Size image.Point
-	FPS  int
 }
 
 // Show opens the trim window and blocks until it closes. ok is true when
 // the user chose "Save trimmed" with a changed range.
 func Show(ctx context.Context, opts Options) (r Range, ok bool, err error) {
-	if opts.Duration <= 0 || opts.Size.X <= 0 || opts.Size.Y <= 0 {
+	if opts.Frames <= 0 || opts.FPS <= 0 || opts.Size.X <= 0 || opts.Size.Y <= 0 {
 		return Range{}, false, fmt.Errorf("trim: invalid video %+v", opts)
-	}
-	if opts.FPS <= 0 {
-		opts.FPS = 30
 	}
 	t := ui.Call(func() *trimUI { return newTrimUI(ctx, opts) })
 	t.win.Wait(ctx)
-	t.player.Stop()
+	t.player.Close()
 	return t.rng, t.saved && t.rng.Changed(), nil
 }
 
@@ -62,87 +60,110 @@ const (
 	dragPlayhead
 )
 
-// Timeline metrics in logical pixels.
+// Window and timeline metrics in logical pixels.
 const (
-	timelineHeight = 72
-	handleGrab     = 12
+	windowWidth  = 1040
+	windowMargin = kit.S4
+	// rulerHeight is the seconds ruler above the filmstrip; trackHeight
+	// the filmstrip itself.
+	rulerHeight = 18
+	trackHeight = 64
+	// handleWidth is the grip drawn outside each end of the kept range;
+	// the track is inset by it so the handles stay visible at the ends.
+	handleWidth = 14
+	handleGrab  = handleWidth
+	stageMargin = kit.S6
 )
 
-var (
-	cutShade   = color.NRGBA{A: 0xb0}
-	handleCol  = color.NRGBA{R: 0xff, G: 0xd6, B: 0x0a, A: 0xff}
-	playheadCo = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
-)
+// filmstripTiles is how many thumbnails fill a timeline width pixels wide
+// with uncropped frames of the video's aspect ratio.
+func filmstripTiles(video image.Point, width int) int {
+	tileW := float64(trackHeight) * float64(video.X) / float64(video.Y)
+	return max(1, int(math.Ceil(float64(width)/tileW)))
+}
 
-// trimUI is only touched on the GTK main thread, except player, whose
-// methods are goroutine-safe.
+// trimUI is only touched on the main thread, except player, whose methods
+// are goroutine-safe.
 type trimUI struct {
 	opts   Options
 	rng    Range
 	player *player
 	win    *ui.Window
 
-	strip   []*cairo.Surface
-	preview *gtk.Picture
-	shown   *image.RGBA // frame currently in preview
+	strip []*qt.QImage
+	// shown is the frame on the stage and shownImg its Qt copy.
+	shown    *image.RGBA
+	shownImg *qt.QImage
 	// shownPlaying is whether the play button shows Pause.
 	shownPlaying bool
-	playBtn      *gtk.Button
-	playIcon     *gtk.Image
-	status       *gtk.Label
-	timeline     *gtk.DrawingArea
-	saveBtn      *gtk.Button
-	drag         dragTarget
-	dragStart    float64
-	saved        bool
+
+	stage    *qt.QWidget
+	badge    *qt.QLabel
+	playBtn  *qt.QToolButton
+	timecode *qt.QLabel
+	inBtn    *qt.QPushButton
+	outBtn   *qt.QPushButton
+	kept     *qt.QLabel
+	timeline *qt.QWidget
+	bar      *kit.ActionBar
+	drag     dragTarget
+	saved    bool
 }
 
 func newTrimUI(ctx context.Context, opts Options) *trimUI {
-	t := &trimUI{opts: opts, rng: NewRange(opts.Duration)}
+	t := &trimUI{opts: opts, rng: NewRange(opts.Frames, opts.FPS)}
 	t.player = newPlayer(opts.Path, decodeSize(opts.Size), opts.FPS, func() { ui.Post(t.refresh) })
-	t.win = ui.NewWindow(ui.WindowOptions{Title: WindowTitle, Width: 900, Height: 640, MinWidth: 560, MinHeight: 420})
+	t.win = ui.NewWindow(ui.WindowOptions{Title: WindowTitle, Width: windowWidth, Height: 700, MinWidth: 640, MinHeight: 480})
 
-	t.preview = gtk.NewPicture()
-	t.preview.SetContentFit(gtk.ContentFitContain)
-	t.preview.SetVExpand(true)
+	t.stage = kit.NewStage(t.paintFrame)
+	sl := qt.NewQVBoxLayout(t.stage)
+	sl.SetContentsMargins(0, 0, 0, kit.S3)
+	sl.AddStretch()
+	t.badge = kit.Badge("")
+	sl.AddWidget3(t.badge.QWidget, 0, qt.AlignHCenter)
 
-	t.timeline = gtk.NewDrawingArea()
-	t.timeline.SetContentHeight(timelineHeight)
-	t.timeline.SetMarginTop(4)
-	t.timeline.SetMarginBottom(4)
-	t.timeline.SetCursor(ui.Cursor("pointer"))
-	t.timeline.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) { t.drawTimeline(cr, w, h) })
-	drag := gtk.NewGestureDrag()
-	drag.ConnectDragBegin(func(x, _ float64) { t.dragBegin(x) })
-	drag.ConnectDragUpdate(func(dx, _ float64) { t.dragTo(t.dragStart + dx) })
-	drag.ConnectDragEnd(func(float64, float64) { t.drag = dragNone })
-	t.timeline.AddController(drag)
+	t.timeline = t.newTimeline()
+	tw := qt.NewQWidget2()
+	tl := qt.NewQVBoxLayout(tw)
+	tl.SetContentsMargins(windowMargin, 0, windowMargin, windowMargin)
+	tl.AddWidget(t.timeline)
 
-	box := gtk.NewBox(gtk.OrientationVertical, 0)
-	ui.SetMargins(&box.Widget, 16)
-	box.Append(t.preview)
-	box.Append(t.transport())
-	box.Append(t.timeline)
-	box.Append(t.footer())
-	t.win.SetChild(box)
-	ui.OnKey(&t.win.Widget, true, t.handleKey)
+	t.bar = kit.NewActionBar("Cancel", "Save trimmed")
+	t.bar.AddStatus(kit.Hint("Play", "Space"))
+	t.bar.AddStatus(kit.Hint("Set in / out", "I", "O"))
+	t.bar.AddStatus(kit.Hint("Frame", "←", "→"))
+	t.bar.AddStatus(kit.Hint("Second", "Shift"))
+	t.bar.Cancel.OnClicked(func() { t.win.Close() })
+	t.bar.Primary.OnClicked(t.save)
+
+	root := qt.NewQVBoxLayout(t.win.QWidget)
+	root.SetContentsMargins(0, 0, 0, 0)
+	root.SetSpacing(0)
+	root.AddWidget2(t.stage, 1)
+	root.AddWidget(t.transport())
+	root.AddWidget(tw)
+	root.AddWidget(t.bar.QWidget)
+
+	// Capture keys before the buttons do, so Space always plays.
+	t.win.OnClose(ui.OnKeyCapture(t.win.QWidget, t.handleKey))
 
 	t.player.Show(0)
 	go func() {
-		frames, err := record.Filmstrip(ctx, opts.Path, opts.Duration, 14, timelineHeight)
+		tiles := filmstripTiles(opts.Size, windowWidth-2*windowMargin-2*handleWidth)
+		frames, err := record.Filmstrip(ctx, opts.Path, t.rng.FrameTime(opts.Frames), tiles, trackHeight)
 		if err != nil {
 			slog.Warn("trim filmstrip", "err", err)
 		}
 		ui.Post(func() {
 			for _, f := range frames {
-				t.strip = append(t.strip, ui.Surface(toRGBA(f)))
+				t.strip = append(t.strip, ui.QImage(toRGBA(f)))
 			}
-			t.timeline.QueueDraw()
+			t.timeline.Update()
 		})
 	}()
 
 	t.refresh()
-	t.win.Present()
+	t.win.Show()
 	return t
 }
 
@@ -155,48 +176,95 @@ func toRGBA(img image.Image) *image.RGBA {
 	return rgba
 }
 
-func (t *trimUI) transport() gtk.Widgetter {
-	t.playIcon = ui.NewIcon(icons.AVPlayArrow, 24, ui.Colors().Fg)
-	t.playBtn = gtk.NewButton()
-	t.playBtn.SetChild(t.playIcon)
-	t.playBtn.AddCSSClass("circular")
-	t.playBtn.AddCSSClass("suggested-action")
-	t.playBtn.SetSizeRequest(40, 40)
-	t.playBtn.SetFocusOnClick(false)
-	t.playBtn.SetCursor(ui.Cursor("pointer"))
-	t.playBtn.ConnectClicked(t.togglePlay)
+// transport is the row under the stage: step back, play, step forward,
+// the timecode, and the In, Out and Kept readouts.
+func (t *trimUI) transport() *qt.QWidget {
+	row := qt.NewQWidget2()
+	l := qt.NewQHBoxLayout(row)
+	l.SetContentsMargins(windowMargin, kit.S3, windowMargin, kit.S2)
+	l.SetSpacing(kit.S2)
+	fg := ui.Colors().Fg
 
-	t.status = gtk.NewLabel("")
-	t.status.SetMarginStart(12)
+	step := func(icon []byte, tip string, n int) *qt.QToolButton {
+		b := qt.NewQToolButton2()
+		kit.Name(b.QObject, "kitTool")
+		b.SetIcon(ui.Icon(icon, 18, fg))
+		b.SetToolTip(tip)
+		b.SetFixedSize2(32, 32)
+		b.SetFocusPolicy(qt.NoFocus)
+		b.OnClicked(func() { t.seek(t.rng.Step(n)) })
+		return b
+	}
+	t.playBtn = qt.NewQToolButton2()
+	kit.Name(t.playBtn.QObject, "kitPlay")
+	t.playBtn.SetFixedSize2(34, 34)
+	t.playBtn.SetToolTip("Play (Space)")
+	t.playBtn.SetFocusPolicy(qt.NoFocus)
+	t.playBtn.OnClicked(t.togglePlay)
+	t.setPlayIcon(false)
 
-	row := gtk.NewBox(gtk.OrientationHorizontal, 0)
-	row.SetMarginTop(12)
-	row.SetMarginBottom(8)
-	row.Append(t.playBtn)
-	row.Append(t.status)
+	t.timecode = qt.NewQLabel2()
+	kit.Name(t.timecode.QObject, "kitMono")
+	t.inBtn = qt.NewQPushButton2()
+	kit.Name(t.inBtn.QObject, "kitIO")
+	t.inBtn.SetToolTip("Go to the first kept frame (set it with I)")
+	t.inBtn.SetFocusPolicy(qt.NoFocus)
+	t.inBtn.OnClicked(func() { t.seek(t.rng.Seek(t.rng.In)) })
+	t.outBtn = qt.NewQPushButton2()
+	kit.Name(t.outBtn.QObject, "kitIO")
+	t.outBtn.SetToolTip("Go to the last kept frame (set it with O)")
+	t.outBtn.SetFocusPolicy(qt.NoFocus)
+	t.outBtn.OnClicked(func() { t.seek(t.rng.Seek(t.rng.Out)) })
+	t.kept = qt.NewQLabel2()
+	kit.Name(t.kept.QObject, "kitReadout")
+
+	l.AddWidget(step(icons.AVSkipPrevious, "Previous frame (←)", -1).QWidget)
+	l.AddWidget(t.playBtn.QWidget)
+	l.AddWidget(step(icons.AVSkipNext, "Next frame (→)", 1).QWidget)
+	l.AddSpacing(kit.S2)
+	l.AddWidget(t.timecode.QWidget)
+	l.AddStretch()
+	l.AddWidget(t.inBtn.QWidget)
+	l.AddWidget(t.outBtn.QWidget)
+	l.AddSpacing(kit.S2)
+	l.AddWidget(t.kept.QWidget)
 	return row
 }
 
-func (t *trimUI) footer() gtk.Widgetter {
-	hint := gtk.NewLabel("Drag the yellow handles or press I / O at the playhead · Space play · ← → frame (Shift: second)")
-	hint.AddCSSClass("muted")
-	hint.AddCSSClass("caption")
-	hint.SetXAlign(0)
-	hint.SetHExpand(true)
-	hint.SetWrap(true)
+func (t *trimUI) setPlayIcon(playing bool) {
+	icon := icons.AVPlayArrow
+	if playing {
+		icon = icons.AVPause
+	}
+	t.playBtn.SetIcon(ui.Icon(icon, 20, ui.Colors().AccentFg))
+	t.playBtn.SetIconSize(qt.NewQSize2(20, 20))
+}
 
-	cancel := gtk.NewButtonWithLabel("Cancel")
-	cancel.ConnectClicked(t.win.Close)
-	t.saveBtn = gtk.NewButtonWithLabel("Save trimmed")
-	t.saveBtn.AddCSSClass("suggested-action")
-	t.saveBtn.ConnectClicked(t.save)
+// paintFrame draws the current frame fitted into the stage.
+func (t *trimUI) paintFrame(p *qt.QPainter, size image.Point) {
+	if t.shownImg == nil {
+		return
+	}
+	area := image.Rect(stageMargin, stageMargin, size.X-stageMargin, size.Y-stageMargin-kit.S6)
+	dst := fit(t.opts.Size, area)
+	if dst.Empty() {
+		return
+	}
+	p.SetRenderHint(qt.QPainter__SmoothPixmapTransform)
+	ui.ClipRRect(p, dst, kit.RadiusMd)
+	p.DrawImage6(ui.QRect(dst), t.shownImg)
+	p.Restore()
+}
 
-	row := gtk.NewBox(gtk.OrientationHorizontal, 8)
-	row.SetMarginTop(14)
-	row.Append(hint)
-	row.Append(cancel)
-	row.Append(t.saveBtn)
-	return row
+// fit is the largest rectangle of the aspect of size centred in area.
+func fit(size image.Point, area image.Rectangle) image.Rectangle {
+	if size.X <= 0 || size.Y <= 0 || area.Empty() {
+		return image.Rectangle{}
+	}
+	scale := min(float64(area.Dx())/float64(size.X), float64(area.Dy())/float64(size.Y))
+	w, h := int(float64(size.X)*scale), int(float64(size.Y)*scale)
+	x, y := area.Min.X+(area.Dx()-w)/2, area.Min.Y+(area.Dy()-h)/2
+	return image.Rect(x, y, x+w, y+h)
 }
 
 // refresh syncs the widgets with the player and the range.
@@ -207,21 +275,21 @@ func (t *trimUI) refresh() {
 	}
 	if frame != nil && frame != t.shown {
 		t.shown = frame
-		t.preview.SetPaintable(ui.Texture(frame))
+		t.shownImg = ui.QImage(frame)
+		t.stage.Update()
 	}
-	// Swapping the icon re-measures the button, so only do it on a change.
 	if playing != t.shownPlaying {
 		t.shownPlaying = playing
-		icon := icons.AVPlayArrow
-		if playing {
-			icon = icons.AVPause
-		}
-		t.playIcon.SetFromPaintable(ui.IconTexture(icon, 24, ui.Colors().Fg))
+		t.setPlayIcon(playing)
 	}
-	t.status.SetText(fmt.Sprintf("%s / %s    kept %s (%s – %s)",
-		clock(t.rng.Playhead), clock(t.rng.Duration), clock(t.rng.Kept()), clock(t.rng.In), clock(t.rng.Out)))
-	t.saveBtn.SetSensitive(t.rng.Changed())
-	t.timeline.QueueDraw()
+	r := t.rng
+	t.badge.SetText(fmt.Sprintf("Frame %d of %d", r.Playhead+1, r.Frames))
+	t.timecode.SetText(fmt.Sprintf("%s / %s", clock(r.FrameTime(r.Playhead)), clock(r.FrameTime(r.Frames))))
+	t.inBtn.SetText("In " + clock(r.FrameTime(r.In)))
+	t.outBtn.SetText("Out " + clock(r.FrameTime(r.Out+1)))
+	t.kept.SetText(fmt.Sprintf("Kept %.2f s · %d frames", r.KeptTime().Seconds(), r.Kept()))
+	t.bar.Primary.SetEnabled(r.Changed())
+	t.timeline.Update()
 }
 
 func (t *trimUI) save() {
@@ -239,19 +307,14 @@ func (t *trimUI) togglePlay() {
 		t.refresh()
 		return
 	}
-	from := t.rng.Playhead
-	if from >= t.rng.Out-time.Second/time.Duration(t.opts.FPS) {
-		from = t.rng.In // at the end: replay the kept range
-	}
-	t.rng = t.rng.Seek(from)
-	t.player.Play(from, t.rng.Out)
+	t.rng = t.rng.Seek(t.rng.Playhead)
+	t.player.Loop(t.rng.In, t.rng.Out, t.rng.Playhead)
 	t.refresh()
 }
 
 // seek moves the playhead (stopping playback) and shows that frame.
 func (t *trimUI) seek(r Range) {
 	t.rng = r
-	t.player.Stop()
 	t.player.Show(t.rng.Playhead)
 	t.refresh()
 }
@@ -277,19 +340,19 @@ func trimKey(k ui.Key) keyCommand {
 		return keyNone
 	}
 	switch {
-	case k.Val == gdk.KEY_space:
+	case k.Code == qt.Key_Space:
 		return keyTogglePlay
-	case k.Val == gdk.KEY_Left:
+	case k.Code == qt.Key_Left:
 		return keyStepBack
-	case k.Val == gdk.KEY_Right:
+	case k.Code == qt.Key_Right:
 		return keyStepForward
-	case k.Val == gdk.KEY_i:
+	case k.Code == qt.Key_I:
 		return keySetIn
-	case k.Val == gdk.KEY_o:
+	case k.Code == qt.Key_O:
 		return keySetOut
 	case k.IsEnter():
 		return keySave
-	case k.Val == gdk.KEY_Escape:
+	case k.Code == qt.Key_Escape:
 		return keyCancel
 	default:
 		return keyNone
@@ -305,9 +368,9 @@ func (t *trimUI) handleKey(k ui.Key) bool {
 	case keyTogglePlay:
 		t.togglePlay()
 	case keyStepBack:
-		t.seek(t.rng.Step(-step, t.opts.FPS))
+		t.seek(t.rng.Step(-step))
 	case keyStepForward:
-		t.seek(t.rng.Step(step, t.opts.FPS))
+		t.seek(t.rng.Step(step))
 	case keySetIn:
 		t.seek(t.rng.SetIn(t.rng.Playhead))
 	case keySetOut:
@@ -322,72 +385,192 @@ func (t *trimUI) handleKey(k ui.Key) bool {
 	return true
 }
 
+// newTimeline builds the ruler, filmstrip, handles and playhead widget.
+func (t *trimUI) newTimeline() *qt.QWidget {
+	w := qt.NewQWidget2()
+	w.SetFixedHeight(rulerHeight + trackHeight + 6)
+	w.SetMouseTracking(true)
+	w.OnPaintEvent(func(_ func(*qt.QPaintEvent), _ *qt.QPaintEvent) {
+		p := ui.NewPainter(w)
+		defer p.End()
+		t.paintTimeline(p, w.Width())
+	})
+	w.OnMousePressEvent(func(_ func(*qt.QMouseEvent), ev *qt.QMouseEvent) {
+		if ev.Button() != qt.LeftButton {
+			return
+		}
+		x := ev.Position().X() - handleWidth
+		t.drag = handleAt(t.tl(), t.rng, int(x))
+		t.dragTo(x)
+	})
+	w.OnMouseMoveEvent(func(_ func(*qt.QMouseEvent), ev *qt.QMouseEvent) {
+		x := ev.Position().X() - handleWidth
+		if t.drag != dragNone {
+			t.dragTo(x)
+			return
+		}
+		shape := qt.PointingHandCursor
+		if h := handleAt(t.tl(), t.rng, int(x)); h == dragIn || h == dragOut {
+			shape = qt.SizeHorCursor
+		}
+		ui.SetCursor(w, shape)
+	})
+	w.OnMouseReleaseEvent(func(_ func(*qt.QMouseEvent), _ *qt.QMouseEvent) { t.drag = dragNone })
+	return w
+}
+
+// tl maps frames to x on the track, which is inset by the handle width.
 func (t *trimUI) tl() timeline {
-	return timeline{duration: t.rng.Duration, width: t.timeline.Width()}
+	return timeline{frames: t.rng.Frames, width: t.timeline.Width() - 2*handleWidth}
 }
 
-func (t *trimUI) dragBegin(x float64) {
-	t.dragStart = x
-	tl, px := t.tl(), int(x)
+// handleAt picks what a drag starting at x (on the track) moves: the
+// nearer handle within reach, else the playhead.
+func handleAt(tl timeline, r Range, x int) dragTarget {
+	dIn, dOut := abs(x-tl.x(r.In)), abs(x-tl.x(r.Out+1))
 	switch {
-	case abs(px-tl.x(t.rng.In)) <= handleGrab:
-		t.drag = dragIn
-	case abs(px-tl.x(t.rng.Out)) <= handleGrab:
-		t.drag = dragOut
+	case dIn <= handleGrab && (dIn < dOut || (dIn == dOut && x <= tl.x(r.In))):
+		return dragIn
+	case dOut <= handleGrab:
+		return dragOut
 	default:
-		t.drag = dragPlayhead
+		return dragPlayhead
 	}
-	t.dragTo(x)
 }
 
+// dragTo moves the dragged handle to the frame boundary nearest x (the
+// playhead to the frame under x) and shows that exact frame.
 func (t *trimUI) dragTo(x float64) {
-	at := t.tl().time(int(x))
+	tl := t.tl()
+	next := t.rng
 	switch t.drag {
 	case dragIn:
-		t.seek(t.rng.SetIn(at))
+		next = t.rng.SetIn(tl.boundary(x))
 	case dragOut:
-		t.seek(t.rng.SetOut(at))
+		next = t.rng.SetOut(tl.boundary(x) - 1)
 	case dragPlayhead:
-		t.seek(t.rng.Seek(at))
+		next = t.rng.Seek(tl.frame(x))
 	case dragNone:
+		return
+	}
+	if next == t.rng && t.drag != dragPlayhead {
+		return // still on the same frame: nothing to decode
+	}
+	t.seek(next)
+}
+
+// paintTimeline draws the seconds ruler, the filmstrip with the cut-away
+// parts shaded, the accent handles outside the kept range and the
+// playhead.
+func (t *trimUI) paintTimeline(p *qt.QPainter, width int) {
+	pal := ui.Colors()
+	tl := timeline{frames: t.rng.Frames, width: width - 2*handleWidth}
+	ox, top := handleWidth, rulerHeight
+	track := image.Rect(ox, top, ox+tl.width, top+trackHeight)
+	t.paintRuler(p, tl, ox)
+
+	ui.ClipRRect(p, track, kit.RadiusSm)
+	ui.FillRect(p, track, pal.Base)
+	t.paintFilmstrip(p, track)
+	inX, outX := ox+tl.x(t.rng.In), ox+tl.x(t.rng.Out+1)
+	shade := ui.WithAlpha(pal.Bg, 0.72)
+	ui.FillRect(p, image.Rect(track.Min.X, top, inX, track.Max.Y), shade)
+	ui.FillRect(p, image.Rect(outX, top, track.Max.X, track.Max.Y), shade)
+	p.Restore()
+
+	// The kept range: accent outline top and bottom, grips outside it.
+	ui.FillRect(p, image.Rect(inX, top-2, outX, top), pal.Accent)
+	ui.FillRect(p, image.Rect(inX, track.Max.Y, outX, track.Max.Y+2), pal.Accent)
+	t.paintHandle(p, image.Rect(inX-handleWidth, top-2, inX, track.Max.Y+2), pal)
+	t.paintHandle(p, image.Rect(outX, top-2, outX+handleWidth, track.Max.Y+2), pal)
+
+	// The playhead sits in the middle of its frame, with a marker on top.
+	px := ox + (tl.x(t.rng.Playhead)+tl.x(t.rng.Playhead+1))/2
+	ui.FillRect(p, image.Rect(px-1, top-8, px+1, track.Max.Y+4), pal.Fg)
+	marker := qt.NewQPainterPath()
+	defer marker.Delete()
+	marker.MoveTo2(float64(px)-6, float64(top)-12)
+	marker.LineTo2(float64(px)+6, float64(top)-12)
+	marker.LineTo2(float64(px)+6, float64(top)-7)
+	marker.LineTo2(float64(px), float64(top)-2)
+	marker.LineTo2(float64(px)-6, float64(top)-7)
+	marker.CloseSubpath()
+	brush := qt.NewQBrush3(ui.QColor(pal.Fg))
+	defer brush.Delete()
+	p.FillPath(marker, brush)
+}
+
+// paintHandle draws one grip with two lines down its middle.
+func (t *trimUI) paintHandle(p *qt.QPainter, r image.Rectangle, pal ui.Palette) {
+	ui.FillRRect(p, r, 4, pal.Accent)
+	cx, cy := (r.Min.X+r.Max.X)/2, (r.Min.Y+r.Max.Y)/2
+	grip := ui.WithAlpha(pal.AccentFg, 0.85)
+	ui.FillRect(p, image.Rect(cx-3, cy-9, cx-1, cy+9), grip)
+	ui.FillRect(p, image.Rect(cx+1, cy-9, cx+3, cy+9), grip)
+}
+
+// paintRuler draws a tick per step and a label per labelled step, spaced
+// so labels stay at least 48px apart.
+func (t *trimUI) paintRuler(p *qt.QPainter, tl timeline, ox int) {
+	pal := ui.Colors()
+	total := t.rng.FrameTime(t.rng.Frames).Seconds()
+	if total <= 0 || tl.width <= 0 {
+		return
+	}
+	pxPerSec := float64(tl.width) / total
+	step := rulerStep(pxPerSec)
+	p.SetFont(ui.Font(10, false))
+	p.SetPen(ui.QColor(ui.WithAlpha(pal.Fg, 0.45)))
+	tick := ui.WithAlpha(pal.Fg, 0.25)
+	for s := 0.0; s <= total+1e-9; s += step / 2 {
+		x := ox + int(s*pxPerSec)
+		major := math.Mod(s, step) < 1e-9
+		h := 4
+		if major {
+			h = 7
+			p.DrawText7(x-24, 0, 48, rulerHeight-7, int(qt.AlignHCenter|qt.AlignBottom), fmt.Sprintf("%gs", s))
+		}
+		ui.FillRect(p, image.Rect(x, rulerHeight-h-2, x+1, rulerHeight-2), tick)
 	}
 }
 
-// drawTimeline draws the filmstrip, the cut-away parts dimmed, the in and
-// out handles and the playhead.
-func (t *trimUI) drawTimeline(cr *cairo.Context, w, h int) {
-	tl := timeline{duration: t.rng.Duration, width: w}
-	r := image.Rect(0, 0, w, h)
-	ui.ClipRRect(cr, r, 6)
-	ui.FillRect(cr, r, ui.Colors().Base)
-	if n := len(t.strip); n > 0 {
-		cell := float64(w) / float64(n)
-		for i, img := range t.strip {
-			scale := max(cell/float64(img.Width()), float64(h)/float64(img.Height()))
-			x0 := float64(i) * cell
-			cr.Save()
-			cr.Rectangle(x0, 0, cell, float64(h))
-			cr.Clip()
-			cr.Translate(x0, 0)
-			cr.Scale(scale, scale)
-			cr.SetSourceSurface(img, 0, 0)
-			cr.Paint()
-			cr.Restore()
+// rulerStep is the labelled interval in seconds for a ruler with
+// pxPerSec pixels per second.
+func rulerStep(pxPerSec float64) float64 {
+	for _, s := range []float64{1, 2, 5, 10, 15, 30, 60, 120, 300, 600} {
+		if s*pxPerSec >= 48 {
+			return s
 		}
 	}
-	inX, outX := tl.x(t.rng.In), tl.x(t.rng.Out)
-	ui.FillRect(cr, image.Rect(0, 0, inX, h), cutShade)
-	ui.FillRect(cr, image.Rect(outX, 0, w, h), cutShade)
-	cr.Restore()
+	return 1200
+}
 
-	// Kept range frame and handles.
-	ui.StrokeRect(cr, image.Rect(inX, 0, outX, h), 3, handleCol)
-	const hw = 10
-	ui.FillRRect(cr, image.Rect(inX-hw/2, 0, inX+hw/2, h), 3, handleCol)
-	ui.FillRRect(cr, image.Rect(outX-hw/2, 0, outX+hw/2, h), 3, handleCol)
-
-	px := tl.x(t.rng.Playhead)
-	ui.FillRect(cr, image.Rect(px-1, 0, px+1, h), playheadCo)
+// paintFilmstrip lays the thumbnails side by side, each scaled to cover its
+// cell and centred in it, so a cell of the frame's aspect shows it whole.
+func (t *trimUI) paintFilmstrip(p *qt.QPainter, track image.Rectangle) {
+	n := len(t.strip)
+	if n == 0 {
+		return
+	}
+	cell := float64(track.Dx()) / float64(n)
+	divider := color.NRGBA{A: 0x50}
+	for i, img := range t.strip {
+		iw, ih := float64(img.Width()), float64(img.Height())
+		scale := max(cell/iw, float64(track.Dy())/ih)
+		x0 := float64(track.Min.X) + float64(i)*cell
+		dw, dh := iw*scale, ih*scale
+		p.Save()
+		clip := qt.NewQRectF4(x0, float64(track.Min.Y), cell, float64(track.Dy()))
+		dst := qt.NewQRectF4(x0+(cell-dw)/2, float64(track.Min.Y)+(float64(track.Dy())-dh)/2, dw, dh)
+		p.SetClipRect(clip)
+		p.DrawImage5(dst, img)
+		clip.Delete()
+		dst.Delete()
+		p.Restore()
+		if i > 0 {
+			ui.FillRect(p, image.Rect(int(x0), track.Min.Y, int(x0)+1, track.Max.Y), divider)
+		}
+	}
 }
 
 func abs(v int) int {
@@ -397,8 +580,8 @@ func abs(v int) int {
 	return v
 }
 
-// clock renders d as M:SS.t.
+// clock renders d as M:SS.mmm.
 func clock(d time.Duration) string {
-	tenths := int(d.Round(100*time.Millisecond) / (100 * time.Millisecond))
-	return fmt.Sprintf("%d:%02d.%d", tenths/600, tenths/10%60, tenths%10)
+	ms := int(d.Round(time.Millisecond) / time.Millisecond)
+	return fmt.Sprintf("%d:%02d.%03d", ms/60000, ms/1000%60, ms%1000)
 }

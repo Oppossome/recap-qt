@@ -43,7 +43,7 @@ capture area, ocr and pin use the running daemon when there is one.
 // command is a parsed invocation ready to run.
 type command struct {
 	run func(ctx context.Context) error
-	// gui commands open windows and must run under Gio's main loop.
+	// gui commands open windows and must run under Qt's event loop (ui.Run).
 	gui bool
 }
 

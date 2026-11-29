@@ -1,63 +1,84 @@
 package ui
 
+/*
+#cgo CXXFLAGS: -std=c++17
+#cgo pkg-config: Qt6Gui
+#cgo LDFLAGS: -lLayerShellQtInterface
+#include <stdlib.h>
+#include "layershell_linux.h"
+*/
+import "C"
+
 import (
 	"image"
+	"sync"
+	"unsafe"
 
-	"github.com/diamondburned/gotk4-layer-shell/pkg/gtk4layershell"
-	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	qt "github.com/mappu/miqt/qt6"
+)
+
+var (
+	layerOnce      sync.Once
+	layerSupported bool
 )
 
 // LayerShellSupported reports whether the compositor supports
 // wlr-layer-shell (KDE, wlroots compositors; not GNOME or X11). It must be
-// called on the main thread after GTK is initialised.
+// called on the main thread after the QApplication exists.
 func LayerShellSupported() bool {
-	return gtk4layershell.IsSupported()
+	layerOnce.Do(func() { layerSupported = C.goshot_layer_supported() != 0 })
+	return layerSupported
 }
 
-// MakeLayer turns w into a layer-shell surface. It must be called before w
-// is realized (shown), and only when LayerShellSupported is true.
-func MakeLayer(w *gtk.Window, o LayerOptions) {
-	gtk4layershell.InitForWindow(w)
-	gtk4layershell.SetNamespace(w, o.Namespace)
-	// goshot's surfaces always sit above normal windows and panels.
-	gtk4layershell.SetLayer(w, gtk4layershell.LayerShellLayerOverlay)
-	setLayerAnchor(w, o.Anchor, o.Margins)
-	SetLayerKeyboard(w, o.Keyboard)
-	gtk4layershell.SetExclusiveZone(w, o.ExclusiveZone)
+// nativeWindow returns w's QWindow, creating the native window first.
+func nativeWindow(w *qt.QWidget) unsafe.Pointer {
+	w.WinId()
+	return w.WindowHandle().UnsafePointer()
 }
 
-// setLayerAnchor sets a layer surface's anchors and margins.
-func setLayerAnchor(w *gtk.Window, anchor Edges, m Margins) {
-	gtk4layershell.SetAnchor(w, gtk4layershell.LayerShellEdgeLeft, anchor.Left)
-	gtk4layershell.SetAnchor(w, gtk4layershell.LayerShellEdgeRight, anchor.Right)
-	gtk4layershell.SetAnchor(w, gtk4layershell.LayerShellEdgeTop, anchor.Top)
-	gtk4layershell.SetAnchor(w, gtk4layershell.LayerShellEdgeBottom, anchor.Bottom)
-	gtk4layershell.SetMargin(w, gtk4layershell.LayerShellEdgeLeft, m.Left)
-	gtk4layershell.SetMargin(w, gtk4layershell.LayerShellEdgeRight, m.Right)
-	gtk4layershell.SetMargin(w, gtk4layershell.LayerShellEdgeTop, m.Top)
-	gtk4layershell.SetMargin(w, gtk4layershell.LayerShellEdgeBottom, m.Bottom)
+func anchorBits(e Edges) C.int {
+	var bits C.int
+	if e.Top {
+		bits |= C.GOSHOT_ANCHOR_TOP
+	}
+	if e.Bottom {
+		bits |= C.GOSHOT_ANCHOR_BOTTOM
+	}
+	if e.Left {
+		bits |= C.GOSHOT_ANCHOR_LEFT
+	}
+	if e.Right {
+		bits |= C.GOSHOT_ANCHOR_RIGHT
+	}
+	return bits
+}
+
+// MakeLayer turns w into a layer-shell surface on the output the user is
+// on. It must be called before w is shown, and only when
+// LayerShellSupported is true.
+func MakeLayer(w *qt.QWidget, o LayerOptions) {
+	scope := C.CString(o.Namespace)
+	defer C.free(unsafe.Pointer(scope))
+	m := o.Margins
+	C.goshot_layer_make(nativeWindow(w), scope, anchorBits(o.Anchor),
+		C.int(m.Left), C.int(m.Right), C.int(m.Top), C.int(m.Bottom),
+		C.int(o.Keyboard), C.int(o.ExclusiveZone))
 }
 
 // SetLayerKeyboard changes whether a layer surface takes keyboard input.
-func SetLayerKeyboard(w *gtk.Window, k Keyboard) {
-	switch k {
-	case KeyboardExclusive:
-		gtk4layershell.SetKeyboardMode(w, gtk4layershell.LayerShellKeyboardModeExclusive)
-	case KeyboardOnDemand:
-		gtk4layershell.SetKeyboardMode(w, gtk4layershell.LayerShellKeyboardModeOnDemand)
-	default:
-		gtk4layershell.SetKeyboardMode(w, gtk4layershell.LayerShellKeyboardModeNone)
-	}
+func SetLayerKeyboard(w *qt.QWidget, k Keyboard) {
+	C.goshot_layer_keyboard(nativeWindow(w), C.int(k))
 }
 
 // PlaceLayerAt anchors a layer surface's top-left corner at p, in global
 // logical pixels, on the output containing p.
-func PlaceLayerAt(w *gtk.Window, p image.Point) {
+func PlaceLayerAt(w *qt.QWidget, p image.Point) {
 	m, ok := MonitorAt(p)
 	if !ok {
 		return
 	}
-	gtk4layershell.SetMonitor(w, m.Monitor)
+	win := nativeWindow(w)
+	C.goshot_layer_screen(win, m.Screen.UnsafePointer())
 	off := p.Sub(m.Bounds.Min)
-	setLayerAnchor(w, Edges{Left: true, Top: true}, Margins{Left: off.X, Top: off.Y})
+	C.goshot_layer_anchor(win, C.GOSHOT_ANCHOR_LEFT|C.GOSHOT_ANCHOR_TOP, C.int(off.X), 0, C.int(off.Y), 0)
 }

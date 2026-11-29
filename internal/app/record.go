@@ -178,7 +178,7 @@ func finishRecording(ctx context.Context, cfg config.Config, mp4 string, noSave 
 		if err != nil || outcome != quickaccess.Trim {
 			return saved, err
 		}
-		trimmed, ok, err := trimRecording(ctx, cfg, mp4, thumb.Rect.Size(), dur, trims)
+		trimmed, ok, err := trimRecording(ctx, cfg, mp4, thumb.Rect.Size(), trims)
 		if err != nil {
 			return saved, err
 		}
@@ -212,13 +212,18 @@ func outputFile(ctx context.Context, cfg config.Config, mp4 string) (string, err
 
 // trimRecording opens the trim window for mp4 and writes the kept range
 // to a new file next to it. ok is false if the user cancelled.
-func trimRecording(ctx context.Context, cfg config.Config, mp4 string, size image.Point, dur time.Duration, n int) (string, bool, error) {
-	r, ok, err := trim.Show(ctx, trim.Options{Path: mp4, Duration: dur, Size: size, FPS: cfg.Recording.FPS})
+func trimRecording(ctx context.Context, cfg config.Config, mp4 string, size image.Point, n int) (string, bool, error) {
+	frames, err := record.ProbeFrames(ctx, mp4)
+	if err != nil {
+		return "", false, fmt.Errorf("trim: %w", err)
+	}
+	r, ok, err := trim.Show(ctx, trim.Options{Path: mp4, Frames: frames, Size: size, FPS: cfg.Recording.FPS})
 	if err != nil || !ok {
 		return "", false, err
 	}
 	out := filepath.Join(filepath.Dir(mp4), fmt.Sprintf("trimmed-%d.mp4", n))
-	if err := record.Trim(ctx, mp4, out, r.In, r.Out); err != nil {
+	in, end := r.CutTimes()
+	if err := record.Trim(ctx, mp4, out, in, end); err != nil {
 		return "", false, err
 	}
 	return out, true, nil

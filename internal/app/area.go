@@ -66,7 +66,7 @@ func CaptureFullScreen(ctx context.Context, opts CaptureAreaOptions) (CaptureAre
 	}
 	stop := startPopupPlacement()
 	defer stop()
-	path, err := finishCapture(ctx, opts, frozen.image, frozen.origin, overlay.Commit)
+	path, err := finishCapture(ctx, opts, frozen.image, nil, frozen.origin, overlay.Commit)
 	return CaptureAreaResult{Path: path, Rect: frozen.image.Rect}, err
 }
 
@@ -89,9 +89,10 @@ func startPopupPlacement() func() {
 
 // finishCapture saves, copies and shows the popup for img as action and
 // the config dictate, then handles the popup's Copy Text, Pin and
-// Beautify…. origin is where img was captured, in global screen pixels.
-// It returns the saved path, if any.
-func finishCapture(ctx context.Context, opts CaptureAreaOptions, img *image.RGBA, origin image.Point, action overlay.Action) (string, error) {
+// Edit…. src, when set, is img before its annotations were rendered, so
+// Edit… keeps them editable. origin is where img was captured, in global
+// screen pixels. It returns the saved path, if any.
+func finishCapture(ctx context.Context, opts CaptureAreaOptions, img *image.RGBA, src *editSource, origin image.Point, action overlay.Action) (string, error) {
 	cfg := opts.Config
 	if action == overlay.PinOnly {
 		return "", opts.pinner()(ctx, img, &origin)
@@ -141,15 +142,15 @@ func finishCapture(ctx context.Context, opts CaptureAreaOptions, img *image.RGBA
 			}
 		case quickaccess.Pin:
 			return path, opts.pinner()(ctx, img, &origin)
-		case quickaccess.Beautify:
-			out, ok, err := beautifyCapture(ctx, opts, img)
+		case quickaccess.Edit:
+			out, ok, err := editCapture(ctx, opts, img, src)
 			if err != nil {
 				return path, err
 			}
 			if !ok {
 				continue // cancelled: back to the popup
 			}
-			img = out
+			img, src = out, nil // the edited image has its annotations rendered
 			if err := updateCapture(ctx, img, path, cfg.AfterCapture.Copy); err != nil {
 				return path, err
 			}
