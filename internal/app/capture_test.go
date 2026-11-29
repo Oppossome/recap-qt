@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/Oppossome/goshot/internal/config"
-	"github.com/Oppossome/goshot/internal/gui/overlay"
 )
 
 func TestCaptureScreenOptionsValidate(t *testing.T) {
@@ -50,19 +49,16 @@ func TestCommitPlan(t *testing.T) {
 	type plan struct{ save, copy, popup bool }
 	cases := []struct {
 		name   string
-		action overlay.Action
 		after  config.AfterCapture
 		noSave bool
 		want   plan
 	}{
-		{"enter follows settings", overlay.Commit, all, false, plan{true, true, true}},
-		{"--no-save overrides saving", overlay.Commit, all, true, plan{false, true, true}},
-		{"settings without popup", overlay.Commit, config.AfterCapture{Copy: true}, false, plan{false, true, false}},
-		{"ctrl+c copies only", overlay.CopyOnly, all, false, plan{false, true, false}},
-		{"ctrl+s saves only, even with --no-save", overlay.SaveOnly, all, true, plan{true, false, false}},
+		{"enter follows settings", all, false, plan{true, true, true}},
+		{"--no-save overrides saving", all, true, plan{false, true, true}},
+		{"settings without popup", config.AfterCapture{Copy: true}, false, plan{false, true, false}},
 	}
 	for _, c := range cases {
-		s, cp, p := commitPlan(c.action, c.after, c.noSave)
+		s, cp, p := commitPlan(c.after, c.noSave)
 		if got := (plan{s, cp, p}); got != c.want {
 			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
 		}

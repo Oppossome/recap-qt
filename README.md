@@ -138,8 +138,6 @@ Capture Text and Record Area open the same screen with their mode already picked
 | Key | Action |
 |---|---|
 | Enter / ✓ | Save, copy to the clipboard, show the Quick Access popup |
-| Ctrl+C | Copy only and close |
-| Ctrl+S | Save only and close |
 | Ctrl+P | Pin only (no save or copy) and close |
 | Esc / ✕ | Finish text or deselect; with nothing to finish, cancel the capture |
 

@@ -54,8 +54,6 @@ func HandleKeys(gtx layout.Context, tag event.Tag, ctrl *Controller, tb *Toolbar
 		key.Filter{Focus: tag, Name: key.NameDeleteForward},
 		key.Filter{Focus: tag, Name: "Z", Required: key.ModShortcut, Optional: key.ModShift},
 		key.Filter{Focus: tag, Name: "Y", Required: key.ModShortcut},
-		key.Filter{Focus: tag, Name: "C", Required: key.ModShortcut},
-		key.Filter{Focus: tag, Name: "S", Required: key.ModShortcut},
 		key.Filter{Focus: tag, Name: "P", Required: key.ModShortcut},
 		key.Filter{Focus: tag, Name: ",", Required: key.ModShortcut | key.ModShift},
 		key.Filter{Focus: tag, Name: ".", Required: key.ModShortcut | key.ModShift},
@@ -82,10 +80,6 @@ func HandleKeys(gtx layout.Context, tag event.Tag, ctrl *Controller, tb *Toolbar
 				}
 			case "Y":
 				ctrl.Redo()
-			case "C":
-				return ActionCopy
-			case "S":
-				return ActionSave
 			case "P":
 				return ActionPin
 			case ",":

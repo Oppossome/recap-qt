@@ -49,10 +49,6 @@ type Action int
 const (
 	// Commit saves, copies and shows the Quick Access popup (Enter / ✓).
 	Commit Action = iota
-	// CopyOnly copies to the clipboard (Ctrl+C).
-	CopyOnly
-	// SaveOnly saves to a file (Ctrl+S).
-	SaveOnly
 	// PinOnly pins the capture without saving or copying (Ctrl+P).
 	PinOnly
 )

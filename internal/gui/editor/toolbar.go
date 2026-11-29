@@ -45,8 +45,6 @@ var tools = []toolInfo{
 var (
 	undoIcon   = mustIcon(icons.ContentUndo)
 	redoIcon   = mustIcon(icons.ContentRedo)
-	copyIcon   = mustIcon(icons.ContentContentCopy)
-	saveIcon   = mustIcon(icons.ContentSave)
 	cancelIcon = mustIcon(icons.NavigationClose)
 	commitIcon = mustIcon(icons.ActionDone)
 	minusIcon  = mustIcon(icons.ContentRemove)
@@ -78,10 +76,6 @@ const (
 	ActionNone Action = iota
 	// ActionCommit saves, copies and shows the Quick Access popup (Enter).
 	ActionCommit
-	// ActionCopy copies only (Ctrl+C).
-	ActionCopy
-	// ActionSave saves only (Ctrl+S).
-	ActionSave
 	// ActionPin pins the capture without saving or copying (Ctrl+P).
 	ActionPin
 	// ActionCancel abandons the capture.
@@ -101,15 +95,15 @@ const (
 type Toolbar struct {
 	th *material.Theme
 
-	tools                      [ToolPixelate + 1]widget.Clickable
-	fgBtn, bgBtn               widget.Clickable
-	swatches                   [8]widget.Clickable
-	noFillSwatch               widget.Clickable
-	widths                     [3]widget.Clickable
-	sizeDown, sizeUp, sizeBtn  widget.Clickable
-	sizeItems                  [10]widget.Clickable
-	undo, redo                 widget.Clickable
-	cancel, copy, save, commit widget.Clickable
+	tools                     [ToolPixelate + 1]widget.Clickable
+	fgBtn, bgBtn              widget.Clickable
+	swatches                  [8]widget.Clickable
+	noFillSwatch              widget.Clickable
+	widths                    [3]widget.Clickable
+	sizeDown, sizeUp, sizeBtn widget.Clickable
+	sizeItems                 [10]widget.Clickable
+	undo, redo                widget.Clickable
+	cancel, commit            widget.Clickable
 
 	target  colorTarget // which colour the swatches set
 	open    popover
@@ -174,10 +168,6 @@ func (t *Toolbar) Update(gtx layout.Context, ctrl *Controller) Action {
 	switch {
 	case t.commit.Clicked(gtx):
 		return ActionCommit
-	case t.copy.Clicked(gtx):
-		return ActionCopy
-	case t.save.Clicked(gtx):
-		return ActionSave
 	case t.cancel.Clicked(gtx):
 		return ActionCancel
 	}
@@ -397,8 +387,6 @@ func (t *Toolbar) actionGroup(ctrl *Controller) []rowItem {
 		icon(&t.redo, redoIcon, false, hist.CanRedo()),
 		sepItem(),
 		icon(&t.cancel, cancelIcon, false, true),
-		icon(&t.copy, copyIcon, false, true),
-		icon(&t.save, saveIcon, false, true),
 		icon(&t.commit, commitIcon, true, true), // highlighted: Enter
 	)
 }

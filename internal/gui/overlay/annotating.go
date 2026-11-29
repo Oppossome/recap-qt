@@ -121,10 +121,6 @@ func (o *overlayUI) finish(act editor.Action) outcome {
 		return outcomeCancelled
 	case editor.ActionCommit:
 		action = Commit
-	case editor.ActionCopy:
-		action = CopyOnly
-	case editor.ActionSave:
-		action = SaveOnly
 	case editor.ActionPin:
 		action = PinOnly
 	default:

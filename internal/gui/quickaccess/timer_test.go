@@ -66,10 +66,10 @@ func TestFitSize(t *testing.T) {
 
 func TestPopupHeightDp(t *testing.T) {
 	cases := []struct{ w, h, want int }{
-		{1600, 900, 173},  // 16:9: 163dp image + 10dp mat
+		{1600, 900, 174},  // 16:9: 162dp image + 12dp mat
 		{1000, 1000, 300}, // square clamps to max
-		{3000, 200, 110},  // very wide clamps to min
-		{0, 10, 110},      // degenerate input
+		{3000, 200, 126},  // very wide: tall enough for the 2-item menu
+		{0, 10, 126},      // degenerate input
 	}
 	for _, c := range cases {
 		if got := popupHeightDp(c.w, c.h, 2); got != c.want {

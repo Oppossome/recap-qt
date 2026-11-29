@@ -96,7 +96,7 @@ func finishCapture(ctx context.Context, opts CaptureAreaOptions, img *image.RGBA
 	if action == overlay.PinOnly {
 		return "", opts.pinner()(ctx, img, &origin)
 	}
-	save, copyImg, popup := commitPlan(action, cfg.AfterCapture, opts.NoSave)
+	save, copyImg, popup := commitPlan(cfg.AfterCapture, opts.NoSave)
 	saveImage := saver(cfg)
 	var path string
 	if save {
@@ -176,18 +176,10 @@ func updateCapture(ctx context.Context, img *image.RGBA, path string, recopy boo
 	return nil
 }
 
-// commitPlan decides what to do with a finished capture. Ctrl+C and Ctrl+S
-// do exactly one thing; Enter follows the after-capture settings, with
-// noSave (the --no-save flag) overriding saving.
-func commitPlan(action overlay.Action, after config.AfterCapture, noSave bool) (save, copyImg, popup bool) {
-	switch action {
-	case overlay.CopyOnly:
-		return false, true, false
-	case overlay.SaveOnly:
-		return true, false, false
-	default:
-		return after.Save && !noSave, after.Copy, after.ShowPopup
-	}
+// commitPlan decides what to do with a committed capture: it follows the
+// after-capture settings, with noSave (the --no-save flag) overriding saving.
+func commitPlan(after config.AfterCapture, noSave bool) (save, copyImg, popup bool) {
+	return after.Save && !noSave, after.Copy, after.ShowPopup
 }
 
 // frozenScreen is a composed capture of every screen plus snappable windows.

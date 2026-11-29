@@ -77,22 +77,40 @@ const (
 	popupMinHeightDp = 110
 	popupMaxHeightDp = 300
 	thumbPixelsMax   = 900 // pre-scaled thumbnail width cap (covers 3x HiDPI)
-	menuItemDp       = 26
-	menuButtonDp     = 26
-	framePadDp       = 5 // dark mat around the image
-	imageRadiusDp    = 6
+	framePadDp       = 6   // dark mat around the image
+	imageRadiusDp    = 8
+	controlMarginDp  = framePadDp + 6 // inset of the control pill from the edges
+	menuButtonDp     = 28
+	pillPadDp        = 3 // padding inside the control pill
+	menuGapDp        = 6 // between the control pill and the dropdown
+	menuItemDp       = 30
+	menuWidthDp      = 180
+	menuPadDp        = 4
+	menuSepDp        = 9 // separator row between Copy/Save and the rest
+	timerBarDp       = 3
 	toastDuration    = 2500 * time.Millisecond
 )
 
 var (
-	borderColor    = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x2a}
+	popupBgColor   = color.NRGBA{R: 0x24, G: 0x26, B: 0x2b, A: 0xff} // matches the capture toolbar
 	imageEdgeColor = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x22}
-	chipColor      = color.NRGBA{A: 0xa0}
-	chipHover      = color.NRGBA{A: 0xd0}
+	chipColor      = color.NRGBA{R: 0x12, G: 0x13, B: 0x16, A: 0xd8}
+	pillBorder     = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1c}
 	menuHover      = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x18}
-	menuIcon       = mustIcon(icons.NavigationMenu)
-	closeIcon      = mustIcon(icons.NavigationClose)
-	popupBgColor   = color.NRGBA{R: 0x18, G: 0x19, B: 0x1c, A: 0xff}
+	closeHover     = color.NRGBA{R: 0xe5, G: 0x48, B: 0x4d, A: 0xe0}
+	separatorColor = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1c}
+	timerTrack     = color.NRGBA{A: 0x60}
+	shadowColor    = color.NRGBA{A: 0x22}
+
+	menuIcon     = mustIcon(icons.NavigationMenu)
+	closeIcon    = mustIcon(icons.NavigationClose)
+	copyIcon     = mustIcon(icons.ContentContentCopy)
+	saveIcon     = mustIcon(icons.ContentSave)
+	savedIcon    = mustIcon(icons.ActionDone)
+	trimIcon     = mustIcon(icons.ContentContentCut)
+	ocrIcon      = mustIcon(icons.EditorTextFields)
+	pinIcon      = mustIcon(icons.MapsPlace)
+	beautifyIcon = mustIcon(icons.ImagePalette)
 )
 
 func mustIcon(data []byte) *widget.Icon {
@@ -116,11 +134,18 @@ func popupHeightDp(imgW, imgH, menuItems int) int {
 	return max(minH, min(h, popupMaxHeightDp))
 }
 
-// menuTopDp is where the dropdown menu starts, below the menu button.
-const menuTopDp = framePadDp + 6 + menuButtonDp + 4
+// menuTopDp is where the dropdown menu starts, below the control pill.
+const menuTopDp = controlMarginDp + menuButtonDp + 2*pillPadDp + menuGapDp
 
-// menuBottomDp is where a menu of n items ends (rows plus padding).
-func menuBottomDp(n int) int { return menuTopDp + n*menuItemDp + 2*4 }
+// menuBottomDp is where a menu of n items ends: rows, padding and, when
+// there are actions beyond Copy and Save, the separator.
+func menuBottomDp(n int) int {
+	h := menuTopDp + n*menuItemDp + 2*menuPadDp
+	if n > 2 {
+		h += menuSepDp
+	}
+	return h
+}
 
 // Outcome is how the popup closed.
 type Outcome int
@@ -203,15 +228,19 @@ func place(view app.ViewEvent, slot int, scale float32) {
 }
 
 type popup struct {
-	ctx     context.Context
-	item    Item
-	actions Actions
-	th      *material.Theme
-	thumb   paint.ImageOp
-	tsize   image.Point
-	timer   *dismissTimer
-	focused bool
-	hovered bool
+	ctx      context.Context
+	item     Item
+	actions  Actions
+	th       *material.Theme
+	thumb    paint.ImageOp
+	backdrop paint.ImageOp // blurred fill for the space around the image
+	tsize    image.Point
+	timer    *dismissTimer
+	focused  bool
+
+	hover       hoverTracker
+	hoverTag    int  // event tag for the pass-through hover area
+	pointerOver bool // the hover tracker's verdict for this frame
 
 	menuOpen                     bool
 	menuBtn, closeBtn            widget.Clickable
@@ -235,6 +264,7 @@ func newPopup(ctx context.Context, item Item, opts Options, actions Actions, inv
 		actions:    actions,
 		th:         ui.NewTheme(),
 		thumb:      paint.NewImageOp(thumb),
+		backdrop:   paint.NewImageOp(backdrop(thumb)),
 		tsize:      thumb.Rect.Size(),
 		timer:      newDismissTimer(time.Now(), opts.Timeout),
 		invalidate: invalidate,
@@ -362,7 +392,8 @@ func (p *popup) layout(gtx layout.Context) bool {
 	}
 
 	// Auto-close pauses while the user is interacting.
-	if p.hovered || p.menuOpen || p.menuBtn.Hovered() || p.closeBtn.Hovered() {
+	p.updateHover(gtx, full)
+	if p.controlsVisible() {
 		p.timer.Pause(now)
 	} else {
 		p.timer.Resume(now)
@@ -373,21 +404,68 @@ func (p *popup) layout(gtx layout.Context) bool {
 	p.scheduleRedraw(gtx, now)
 
 	paint.FillShape(gtx.Ops, popupBgColor, clip.Rect(full).Op())
+	p.layoutBackdrop(gtx, full)
 	p.layoutImage(gtx, full)
+	p.layoutTimerBar(gtx, full, now)
 	p.layoutVideoBadge(gtx, full)
 	p.layoutToast(gtx, full, now)
 
-	// Remaining-time indicator in the mat below the image.
-	img := p.imageRect(gtx, full)
-	h := max(1, gtx.Dp(2))
-	y := img.Max.Y + (full.Max.Y-img.Max.Y-h)/2
-	if w := int(float32(img.Dx()) * p.timer.Fraction(now)); w > 0 {
-		ui.FillRRect(gtx.Ops, image.Rect(img.Min.X, y, img.Min.X+w, y+h), h/2, ui.Accent)
-	}
-	ui.StrokeRect(gtx.Ops, full, max(1, gtx.Dp(1)), borderColor)
-
 	p.layoutControls(gtx, full)
+	p.trackHoverArea(gtx, full)
 	return false
+}
+
+// hoverEdgeDp is the border band where a pointer that stopped moving is
+// taken to have left the window.
+const hoverEdgeDp = 6
+
+// trackHoverArea registers a pass-through area over the whole popup, on top
+// of every control, so the hover tracker sees all pointer motion.
+func (p *popup) trackHoverArea(gtx layout.Context, full image.Rectangle) {
+	area := clip.Rect(full).Push(gtx.Ops)
+	pass := pointer.PassOp{}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &p.hoverTag)
+	pass.Pop()
+	area.Pop()
+}
+
+// updateHover applies pointer motion since the last frame and decides
+// whether the pointer is still over the popup.
+func (p *popup) updateHover(gtx layout.Context, full image.Rectangle) {
+	for {
+		ev, ok := gtx.Event(pointer.Filter{
+			Target: &p.hoverTag,
+			Kinds:  pointer.Enter | pointer.Move | pointer.Drag | pointer.Leave | pointer.Cancel,
+		})
+		if !ok {
+			break
+		}
+		e, ok := ev.(pointer.Event)
+		if !ok {
+			continue
+		}
+		switch e.Kind {
+		case pointer.Leave, pointer.Cancel:
+			p.hover.Leave()
+		default:
+			p.hover.Move(e.Position, e.Time, gtx.Now)
+		}
+	}
+	p.pointerOver = p.hover.Hovered(gtx.Now, full.Max, float32(gtx.Dp(hoverEdgeDp)))
+}
+
+// layoutTimerBar draws the remaining time as a thin bar along the card's
+// bottom edge, clipped to its rounded corners.
+func (p *popup) layoutTimerBar(gtx layout.Context, full image.Rectangle, now time.Time) {
+	card := cardRect(gtx, full)
+	h := max(1, gtx.Dp(timerBarDp))
+	track := image.Rect(card.Min.X, card.Max.Y-h, card.Max.X, card.Max.Y)
+	cl := clip.UniformRRect(card, gtx.Dp(imageRadiusDp)).Push(gtx.Ops)
+	defer cl.Pop()
+	ui.FillRect(gtx.Ops, track, timerTrack)
+	if w := int(float32(track.Dx()) * p.timer.Fraction(now)); w > 0 {
+		ui.FillRect(gtx.Ops, image.Rect(track.Min.X, track.Min.Y, track.Min.X+w, track.Max.Y), ui.Accent)
+	}
 }
 
 func (p *popup) scheduleRedraw(gtx layout.Context, now time.Time) {
@@ -408,7 +486,7 @@ func (p *popup) handleInput(gtx layout.Context, full image.Rectangle) bool {
 	}
 	for {
 		ev, ok := gtx.Event(
-			pointer.Filter{Target: p, Kinds: pointer.Enter | pointer.Leave | pointer.Move | pointer.Press},
+			pointer.Filter{Target: p, Kinds: pointer.Press},
 			key.FocusFilter{Target: p}, // required for p to keep keyboard focus
 			key.Filter{Focus: p, Name: key.NameEscape},
 			key.Filter{Focus: p, Name: "C", Required: key.ModShortcut},
@@ -420,12 +498,7 @@ func (p *popup) handleInput(gtx layout.Context, full image.Rectangle) bool {
 		}
 		switch e := ev.(type) {
 		case pointer.Event:
-			switch e.Kind {
-			case pointer.Enter, pointer.Move:
-				p.hovered = true
-			case pointer.Leave:
-				p.hovered = false
-			case pointer.Press:
+			if e.Kind == pointer.Press {
 				// A press that reaches the background closes the menu.
 				p.menuOpen = false
 			}
@@ -456,15 +529,35 @@ func (p *popup) handleInput(gtx layout.Context, full image.Rectangle) bool {
 // imageRect returns where the capture is drawn: fitted (keeping aspect) and
 // centred inside the mat, in window pixels.
 func (p *popup) imageRect(gtx layout.Context, full image.Rectangle) image.Rectangle {
-	area := full.Inset(gtx.Dp(framePadDp))
+	area := cardRect(gtx, full)
 	scale := min(float32(area.Dx())/float32(p.tsize.X), float32(area.Dy())/float32(p.tsize.Y))
 	w, h := int(float32(p.tsize.X)*scale+0.5), int(float32(p.tsize.Y)*scale+0.5)
 	origin := image.Pt(area.Min.X+(area.Dx()-w)/2, area.Min.Y+(area.Dy()-h)/2)
 	return image.Rectangle{Min: origin, Max: origin.Add(image.Pt(w, h))}
 }
 
+// cardRect is the rounded card inside the mat: the backdrop fills it and
+// the capture is fitted into it.
+func cardRect(gtx layout.Context, full image.Rectangle) image.Rectangle {
+	return full.Inset(gtx.Dp(framePadDp))
+}
+
+// layoutBackdrop stretches the blurred, darkened capture over the card, so
+// captures with a different aspect ratio are not surrounded by empty space.
+func (p *popup) layoutBackdrop(gtx layout.Context, full image.Rectangle) {
+	r := cardRect(gtx, full)
+	cl := clip.UniformRRect(r, gtx.Dp(imageRadiusDp)).Push(gtx.Ops)
+	defer cl.Pop()
+	scale := f32.Pt(float32(r.Dx())/backdropPx, float32(r.Dy())/backdropPx)
+	aff := f32.Affine2D{}.Scale(f32.Point{}, scale).Offset(f32.Pt(float32(r.Min.X), float32(r.Min.Y)))
+	st := op.Affine(aff).Push(gtx.Ops)
+	p.backdrop.Add(gtx.Ops)
+	paint.PaintOp{}.Add(gtx.Ops)
+	st.Pop()
+}
+
 // layoutImage draws the capture with rounded corners and a faint edge so it
-// reads as a card on the dark mat.
+// reads as a card on the backdrop.
 func (p *popup) layoutImage(gtx layout.Context, full image.Rectangle) {
 	r := p.imageRect(gtx, full)
 	radius := gtx.Dp(imageRadiusDp)
@@ -490,100 +583,165 @@ func (p *popup) layoutToast(gtx layout.Context, full image.Rectangle, now time.T
 		return
 	}
 	gtx.Execute(op.InvalidateCmd{At: until})
-	pad := image.Pt(gtx.Dp(8), gtx.Dp(4))
+	img := p.imageRect(gtx, full)
+	p.chipLabel(gtx, status, img.Dx()-gtx.Dp(24), func(size image.Point) image.Point {
+		// Centred at the bottom of the image, clear of the timer bar.
+		return image.Pt(img.Min.X+(img.Dx()-size.X)/2, img.Max.Y-gtx.Dp(timerBarDp+8)-size.Y)
+	})
+}
+
+// chipLabel draws text on a dark pill-shaped chip; at receives the chip's
+// size and returns its top-left corner.
+func (p *popup) chipLabel(gtx layout.Context, text string, maxWidth int, at func(size image.Point) image.Point) {
+	pad := image.Pt(gtx.Dp(10), gtx.Dp(4))
 	macro := op.Record(gtx.Ops)
-	lbl := material.Label(p.th, unit.Sp(12), status)
+	lbl := material.Label(p.th, unit.Sp(12), text)
 	lbl.Color = ui.Text
 	lbl.MaxLines = 1
 	lgtx := gtx
-	lgtx.Constraints = layout.Constraints{Max: image.Pt(full.Dx()-gtx.Dp(32), full.Dy())}
+	lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, maxWidth-2*pad.X), gtx.Constraints.Max.Y)}
 	dims := lbl.Layout(lgtx)
 	call := macro.Stop()
 
 	size := dims.Size.Add(pad.Mul(2))
-	img := p.imageRect(gtx, full)
-	pos := image.Pt(img.Min.X+gtx.Dp(6), img.Max.Y-gtx.Dp(6)-size.Y)
-	ui.FillRRect(gtx.Ops, image.Rectangle{Min: pos, Max: pos.Add(size)}, gtx.Dp(4), chipColor)
+	pos := at(size)
+	ui.FillRRect(gtx.Ops, image.Rectangle{Min: pos, Max: pos.Add(size)}, size.Y/2, chipColor)
 	st := op.Offset(pos.Add(pad)).Push(gtx.Ops)
 	call.Add(gtx.Ops)
 	st.Pop()
 }
 
-// layoutControls draws the menu and close buttons in the top-right corner,
-// and the dropdown menu when open.
-func (p *popup) layoutControls(gtx layout.Context, full image.Rectangle) {
-	size := gtx.Dp(menuButtonDp)
-	margin := gtx.Dp(framePadDp + 6)
-	closeAt := image.Pt(full.Max.X-margin-size, margin)
-	menuAt := image.Pt(closeAt.X-gtx.Dp(4)-size, margin)
-	p.iconButton(gtx, &p.menuBtn, menuIcon, menuAt, size)
-	p.iconButton(gtx, &p.closeBtn, closeIcon, closeAt, size)
+// controlsVisible reports whether the corner controls show: only while the
+// pointer is over the popup or the menu is open, so the capture stays clean.
+func (p *popup) controlsVisible() bool {
+	return p.pointerOver || p.menuOpen
+}
 
-	if !p.menuOpen {
+// layoutControls draws the menu and close buttons in a pill in the
+// top-right corner, and the dropdown menu when open.
+func (p *popup) layoutControls(gtx layout.Context, full image.Rectangle) {
+	if !p.controlsVisible() {
 		return
 	}
-	p.mu.Lock()
-	saved, busy := p.savedPath != "", p.busy
-	p.mu.Unlock()
-	saveLabel := "Save"
-	if saved {
-		saveLabel = "Saved"
-	}
-	type menuEntry struct {
-		btn      *widget.Clickable
-		label    string
-		shortcut string
-		enabled  bool
-	}
-	items := []menuEntry{
-		{&p.copyItem, "Copy", "Ctrl+C", !busy},
-		{&p.saveItem, saveLabel, "Ctrl+S", !busy && !saved},
-	}
-	for _, extra := range []struct {
-		outcome  Outcome
-		btn      *widget.Clickable
-		label    string
-		shortcut string
-	}{
-		{Trim, &p.trimItem, "Trim…", "Ctrl+T"},
-		{OCR, &p.ocrItem, "Copy Text", ""},
-		{Pin, &p.pinItem, "Pin", ""},
-		{Beautify, &p.beautyItem, "Beautify…", ""},
-	} {
-		if offers(p.item, p.actions, extra.outcome) {
-			items = append(items, menuEntry{extra.btn, extra.label, extra.shortcut, !busy})
-		}
-	}
-
-	itemH, menuW := gtx.Dp(menuItemDp), gtx.Dp(150)
-	pad := gtx.Dp(4)
-	menu := image.Rectangle{
-		Min: image.Pt(full.Max.X-margin-menuW, margin+size+gtx.Dp(4)),
-	}
-	menu.Max = menu.Min.Add(image.Pt(menuW, len(items)*itemH+2*pad))
-	radius := gtx.Dp(6)
-	ui.FillRRect(gtx.Ops, menu, radius, ui.Panel)
-	paint.FillShape(gtx.Ops, borderColor, clip.Stroke{Path: clip.UniformRRect(menu, radius).Path(gtx.Ops), Width: float32(max(1, gtx.Dp(1)))}.Op())
-
-	for i, it := range items {
-		r := image.Rectangle{
-			Min: image.Pt(menu.Min.X+pad, menu.Min.Y+pad+i*itemH),
-			Max: image.Pt(menu.Max.X-pad, menu.Min.Y+pad+(i+1)*itemH),
-		}
-		p.menuItem(gtx, it.btn, it.label, it.shortcut, it.enabled, r)
+	pill := p.layoutControlPill(gtx, full)
+	if p.menuOpen {
+		p.layoutMenu(gtx, pill)
 	}
 }
 
-func (p *popup) iconButton(gtx layout.Context, btn *widget.Clickable, icon *widget.Icon, at image.Point, size int) {
+// layoutControlPill draws the ☰ and ✕ buttons on a rounded panel and
+// returns the panel's bounds.
+func (p *popup) layoutControlPill(gtx layout.Context, full image.Rectangle) image.Rectangle {
+	size, pad, gap := gtx.Dp(menuButtonDp), gtx.Dp(pillPadDp), gtx.Dp(2)
+	margin := gtx.Dp(controlMarginDp)
+	w, h := 2*size+gap+2*pad, size+2*pad
+	pill := image.Rect(full.Max.X-margin-w, margin, full.Max.X-margin, margin+h)
+	radius := h / 2
+	ui.FillRRect(gtx.Ops, pill, radius, ui.Panel)
+	strokeRRect(gtx, pill, radius, pillBorder)
+
+	menuAt := pill.Min.Add(image.Pt(pad, pad))
+	closeAt := menuAt.Add(image.Pt(size+gap, 0))
+	menuBg := menuHover
+	if p.menuOpen {
+		menuBg = ui.PanelLight
+	}
+	p.iconButton(gtx, &p.menuBtn, menuIcon, menuAt, size, menuBg, p.menuOpen)
+	p.iconButton(gtx, &p.closeBtn, closeIcon, closeAt, size, closeHover, false)
+	return pill
+}
+
+// menuEntry is one row of the dropdown menu.
+type menuEntry struct {
+	btn      *widget.Clickable
+	icon     *widget.Icon
+	label    string
+	shortcut string
+	enabled  bool
+}
+
+// menuEntries lists the dropdown rows: Copy and Save first, then the
+// actions this item offers.
+func (p *popup) menuEntries() []menuEntry {
+	p.mu.Lock()
+	saved, busy := p.savedPath != "", p.busy
+	p.mu.Unlock()
+	save := menuEntry{&p.saveItem, saveIcon, "Save", "Ctrl+S", !busy && !saved}
+	if saved {
+		save.icon, save.label = savedIcon, "Saved"
+	}
+	items := []menuEntry{{&p.copyItem, copyIcon, "Copy", "Ctrl+C", !busy}, save}
+	for _, extra := range []struct {
+		outcome Outcome
+		entry   menuEntry
+	}{
+		{Trim, menuEntry{&p.trimItem, trimIcon, "Trim…", "Ctrl+T", !busy}},
+		{OCR, menuEntry{&p.ocrItem, ocrIcon, "Copy Text", "", !busy}},
+		{Pin, menuEntry{&p.pinItem, pinIcon, "Pin", "", !busy}},
+		{Beautify, menuEntry{&p.beautyItem, beautifyIcon, "Beautify…", "", !busy}},
+	} {
+		if p.offers(extra.outcome) {
+			items = append(items, extra.entry)
+		}
+	}
+	return items
+}
+
+// layoutMenu draws the dropdown below the control pill, right-aligned with
+// it. A separator splits Copy and Save from the other actions.
+func (p *popup) layoutMenu(gtx layout.Context, pill image.Rectangle) {
+	items := p.menuEntries()
+	itemH, pad, sepH := gtx.Dp(menuItemDp), gtx.Dp(menuPadDp), gtx.Dp(menuSepDp)
+	h := len(items)*itemH + 2*pad
+	if len(items) > 2 {
+		h += sepH
+	}
+	menuW := gtx.Dp(menuWidthDp)
+	top := pill.Max.Y + gtx.Dp(menuGapDp)
+	menu := image.Rect(pill.Max.X-menuW, top, pill.Max.X, top+h)
+	radius := gtx.Dp(8)
+	drawShadow(gtx, menu, radius)
+	ui.FillRRect(gtx.Ops, menu, radius, ui.Panel)
+	strokeRRect(gtx, menu, radius, pillBorder)
+
+	y := menu.Min.Y + pad
+	for i, it := range items {
+		if i == 2 {
+			mid := y + sepH/2
+			ui.FillRect(gtx.Ops, image.Rect(menu.Min.X+gtx.Dp(10), mid, menu.Max.X-gtx.Dp(10), mid+max(1, gtx.Dp(1))), separatorColor)
+			y += sepH
+		}
+		r := image.Rect(menu.Min.X+pad, y, menu.Max.X-pad, y+itemH)
+		p.menuItem(gtx, it, r)
+		y += itemH
+	}
+}
+
+// drawShadow draws a soft shadow under r by stacking translucent rounded
+// rectangles that spread and drop slightly.
+func drawShadow(gtx layout.Context, r image.Rectangle, radius int) {
+	for i := 1; i <= 3; i++ {
+		spread := gtx.Dp(unit.Dp(i))
+		s := r.Inset(-spread).Add(image.Pt(0, gtx.Dp(unit.Dp(i))))
+		ui.FillRRect(gtx.Ops, s, radius+spread, shadowColor)
+	}
+}
+
+func strokeRRect(gtx layout.Context, r image.Rectangle, radius int, c color.NRGBA) {
+	stroke := clip.Stroke{Path: clip.UniformRRect(r, radius).Path(gtx.Ops), Width: float32(max(1, gtx.Dp(1)))}
+	paint.FillShape(gtx.Ops, c, stroke.Op())
+}
+
+// iconButton draws a square icon button that shows hoverBg while hovered
+// (or always, when active).
+func (p *popup) iconButton(gtx layout.Context, btn *widget.Clickable, icon *widget.Icon, at image.Point, size int, hoverBg color.NRGBA, active bool) {
 	st := op.Offset(at).Push(gtx.Ops)
 	defer st.Pop()
 	gtx.Constraints = layout.Exact(image.Pt(size, size))
 	btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		bg := chipColor
-		if btn.Hovered() {
-			bg = chipHover
+		if active || btn.Hovered() {
+			ui.FillRRect(gtx.Ops, image.Rectangle{Max: image.Pt(size, size)}, size/2, hoverBg)
 		}
-		paint.FillShape(gtx.Ops, bg, clip.Ellipse{Max: image.Pt(size, size)}.Op(gtx.Ops))
 		pointer.CursorPointer.Add(gtx.Ops)
 		iconSize := gtx.Dp(16)
 		off := op.Offset(image.Pt((size-iconSize)/2, (size-iconSize)/2)).Push(gtx.Ops)
@@ -595,27 +753,36 @@ func (p *popup) iconButton(gtx layout.Context, btn *widget.Clickable, icon *widg
 	})
 }
 
-func (p *popup) menuItem(gtx layout.Context, btn *widget.Clickable, label, shortcut string, enabled bool, r image.Rectangle) {
+func (p *popup) menuItem(gtx layout.Context, it menuEntry, r image.Rectangle) {
 	st := op.Offset(r.Min).Push(gtx.Ops)
 	defer st.Pop()
 	gtx.Constraints = layout.Exact(r.Size())
-	if !enabled {
+	if !it.enabled {
 		gtx = gtx.Disabled()
 	}
-	btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	it.btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		size := r.Size()
-		if enabled && btn.Hovered() {
-			ui.FillRRect(gtx.Ops, image.Rectangle{Max: size}, gtx.Dp(4), menuHover)
+		if it.enabled && it.btn.Hovered() {
+			ui.FillRRect(gtx.Ops, image.Rectangle{Max: size}, gtx.Dp(5), menuHover)
+		}
+		if it.enabled {
+			pointer.CursorPointer.Add(gtx.Ops)
 		}
 		fg := ui.Text
-		if !enabled {
+		if !it.enabled {
 			fg = ui.TextMuted
 		}
-		inset := gtx.Dp(10)
+		inset, iconSize := gtx.Dp(10), gtx.Dp(16)
+		off := op.Offset(image.Pt(inset, (size.Y-iconSize)/2)).Push(gtx.Ops)
+		igtx := gtx
+		igtx.Constraints = layout.Exact(image.Pt(iconSize, iconSize))
+		it.icon.Layout(igtx, fg)
+		off.Pop()
 		// Each label is measured and centred vertically on its own, so the
 		// two text sizes share the row's centre line.
-		p.centredLabel(gtx, label, unit.Sp(13), fg, size, func(w int) int { return inset })
-		p.centredLabel(gtx, shortcut, unit.Sp(11), ui.TextMuted, size, func(w int) int { return size.X - inset - w })
+		textX := inset + iconSize + gtx.Dp(10)
+		p.centredLabel(gtx, it.label, unit.Sp(13), fg, size, func(int) int { return textX })
+		p.centredLabel(gtx, it.shortcut, unit.Sp(11), ui.TextMuted, size, func(w int) int { return size.X - inset - w })
 		return layout.Dimensions{Size: size}
 	})
 }
@@ -648,18 +815,9 @@ func (p *popup) layoutVideoBadge(gtx layout.Context, full image.Rectangle) {
 		label += "  " + ext
 	}
 	img := p.imageRect(gtx, full)
-	pad := image.Pt(gtx.Dp(8), gtx.Dp(4))
-	macro := op.Record(gtx.Ops)
-	l := material.Label(p.th, unit.Sp(12), label)
-	l.Color = ui.Text
-	dims := l.Layout(gtx)
-	call := macro.Stop()
-	size := dims.Size.Add(pad.Mul(2))
-	pos := img.Min.Add(image.Pt(gtx.Dp(6), gtx.Dp(6)))
-	ui.FillRRect(gtx.Ops, image.Rectangle{Min: pos, Max: pos.Add(size)}, gtx.Dp(4), chipColor)
-	st := op.Offset(pos.Add(pad)).Push(gtx.Ops)
-	call.Add(gtx.Ops)
-	st.Pop()
+	p.chipLabel(gtx, label, img.Dx(), func(image.Point) image.Point {
+		return img.Min.Add(image.Pt(gtx.Dp(8), gtx.Dp(8)))
+	})
 }
 
 // offers reports whether the menu offers the action that closes the popup

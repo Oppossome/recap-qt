@@ -120,7 +120,7 @@ func finishRecording(ctx context.Context, cfg config.Config, mp4 string, noSave 
 		return "", err
 	}
 	saveFile := fileSaver(cfg)
-	save, copyFile, popup := commitPlan(overlay.Commit, cfg.AfterCapture, noSave)
+	save, copyFile, popup := commitPlan(cfg.AfterCapture, noSave)
 
 	var saved string
 	if save {
