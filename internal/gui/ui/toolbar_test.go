@@ -17,7 +17,8 @@ func TestCSSUsesToolbarMetrics(t *testing.T) {
 		"min-width: 34px",  // ButtonDp
 		"min-height: 24px", // separatorDp
 		"border-radius: 10px",
-		CSSColor(Accent),
+		"@theme_selected_bg_color",
+		".goshot-color-fg { color: @theme_fg_color; }",
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("CSS() lacks %q", want)
@@ -28,10 +29,28 @@ func TestCSSUsesToolbarMetrics(t *testing.T) {
 	}
 }
 
-func TestCSSColor(t *testing.T) {
-	got := CSSColor(color.NRGBA{R: 1, G: 2, B: 3, A: 0x80})
-	if want := "rgba(1,2,3,0.502)"; got != want {
-		t.Errorf("CSSColor = %q, want %q", got, want)
+// TestCSSFollowsTheTheme guards against hard-coded colours creeping back
+// into the stylesheet for what the theme should colour.
+func TestCSSFollowsTheTheme(t *testing.T) {
+	css := CSS()
+	for _, banned := range []string{"window.goshot", "#8fb8ff", "rgba("} {
+		if strings.Contains(css, banned) {
+			t.Errorf("CSS() contains %q; colours must come from the theme", banned)
+		}
+	}
+}
+
+func TestWithAlpha(t *testing.T) {
+	got := WithAlpha(color.NRGBA{R: 1, G: 2, B: 3, A: 200}, 0.5)
+	if want := (color.NRGBA{R: 1, G: 2, B: 3, A: 100}); got != want {
+		t.Errorf("WithAlpha = %v, want %v", got, want)
+	}
+}
+
+func TestColorsFallBackWithoutDisplay(t *testing.T) {
+	// Tests run without gtk.Init, so there is no display to read from.
+	if got := Colors(); got != fallbackPalette {
+		t.Errorf("Colors() = %+v, want the fallback palette", got)
 	}
 }
 

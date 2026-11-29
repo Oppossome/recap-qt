@@ -60,12 +60,12 @@ const (
 
 // toolbarState is the toolbar's own state, independent of GTK.
 type toolbarState struct {
-	target       colorTarget // which colour the swatches set
+	target       colorTarget // the highlighted colour square
 	open         popover
 	pickerTarget colorTarget // which colour the open picker edits
 }
 
-// selectTarget makes target the swatch target; clicking the current target
+// selectTarget highlights target's colour square; clicking the current target
 // again toggles its colour picker.
 func (s *toolbarState) selectTarget(target colorTarget) {
 	if s.target != target {
@@ -101,15 +101,6 @@ func (s *toolbarState) reconcile(ctrl *Controller) {
 	}
 }
 
-// setTargetColor sets the targeted colour, as a swatch click does.
-func (s *toolbarState) setTargetColor(ctrl *Controller, c color.NRGBA) {
-	if s.target == targetBackground {
-		ctrl.SetBackground(c)
-	} else {
-		ctrl.SetForeground(c)
-	}
-}
-
 // sections are the toolbar groups shown besides the tools and actions.
 type sections struct {
 	colors, widths, text bool
@@ -132,7 +123,6 @@ type Toolbar struct {
 	toolBtns        []*gtk.ToggleButton
 	colorSection    *gtk.Box
 	colorBtns       *gtk.DrawingArea
-	noFillBtn       *gtk.Button
 	widthSection    *gtk.Box
 	widthBtns       []*gtk.Button
 	textSection     *gtk.Box
@@ -244,7 +234,6 @@ func (t *Toolbar) Sync() {
 	t.colorSection.SetVisible(s.colors)
 	t.widthSection.SetVisible(s.widths)
 	t.textSection.SetVisible(s.text)
-	t.noFillBtn.SetSensitive(t.target == targetBackground)
 	t.colorBtns.QueueDraw()
 	for i, w := range Widths {
 		ui.SetActive(&t.widthBtns[i].Widget, t.ctrl.Width() == w)
@@ -322,21 +311,6 @@ func (t *Toolbar) buildColors() gtk.Widgetter {
 	t.colorSection = gtk.NewBox(gtk.OrientationHorizontal, 0)
 	t.colorSection.Append(ui.NewSeparator())
 	t.colorSection.Append(t.colorBtns)
-	for _, c := range Palette {
-		t.colorSection.Append(t.swatch(c))
-	}
-	nf := gtk.NewDrawingArea()
-	nf.SetContentWidth(20)
-	nf.SetContentHeight(20)
-	nf.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) { drawNoFill(cr, image.Rect(0, 0, w, h)) })
-	t.noFillBtn = swatchButton(nf, "No fill")
-	t.noFillBtn.ConnectClicked(func() {
-		if t.target == targetBackground {
-			t.ctrl.SetBackground(NoFill)
-			t.changed()
-		}
-	})
-	t.colorSection.Append(t.noFillBtn)
 	return t.colorSection
 }
 
@@ -350,9 +324,9 @@ func (t *Toolbar) chooseTarget(target colorTarget) {
 // background (back, bottom-right) colour squares.
 func (t *Toolbar) drawColorButtons(cr *cairo.Context) {
 	square := func(r image.Rectangle, c color.NRGBA, targeted, enabled bool) {
-		ring := ui.Text
+		ring := ui.Colors().Fg
 		if targeted {
-			ring = ui.Accent
+			ring = ui.Colors().Accent
 		}
 		ui.FillRRect(cr, r, 5, ring)
 		inner := r.Inset(2)
@@ -362,29 +336,11 @@ func (t *Toolbar) drawColorButtons(cr *cairo.Context) {
 			drawColorSwatch(cr, inner, 3, 4, c)
 		}
 		if !enabled {
-			ui.FillRRect(cr, r, 5, disabledOverlay)
+			ui.FillRRect(cr, r, 5, ui.WithAlpha(ui.Colors().Bg, 0.7))
 		}
 	}
 	square(bgSquare, t.ctrl.Background(), t.target == targetBackground, t.ctrl.FillApplies())
 	square(fgSquare, t.ctrl.Foreground(), t.target == targetForeground, true)
-}
-
-// disabledOverlay greys out a disabled colour control.
-var disabledOverlay = color.NRGBA{R: 0x24, G: 0x26, B: 0x2b, A: 0xb0}
-
-func (t *Toolbar) swatch(c color.NRGBA) gtk.Widgetter {
-	da := gtk.NewDrawingArea()
-	da.SetContentWidth(20)
-	da.SetContentHeight(20)
-	da.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) {
-		ui.FillCircle(cr, float64(w)/2, float64(h)/2, float64(min(w, h))/2, c)
-	})
-	btn := swatchButton(da, FormatHex(c))
-	btn.ConnectClicked(func() {
-		t.setTargetColor(t.ctrl, c)
-		t.changed()
-	})
-	return btn
 }
 
 func swatchButton(child gtk.Widgetter, tooltip string) *gtk.Button {
@@ -406,7 +362,7 @@ func (t *Toolbar) buildWidths() gtk.Widgetter {
 		da.SetContentWidth(20)
 		da.SetContentHeight(20)
 		da.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, cw, ch int) {
-			ui.FillCircle(cr, float64(cw)/2, float64(ch)/2, d/2, ui.Text)
+			ui.FillCircle(cr, float64(cw)/2, float64(ch)/2, d/2, ui.Colors().Fg)
 		})
 		btn := gtk.NewButton()
 		btn.SetChild(da)

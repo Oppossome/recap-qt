@@ -46,7 +46,6 @@ func NewWindow(o WindowOptions) *Window {
 	}
 	w.SetDecorated(!o.Undecorated)
 	w.SetResizable(!o.Fixed)
-	w.AddCSSClass("goshot")
 	// The user or the compositor asked to close the window; GTK destroys
 	// it after this handler returns false.
 	w.ConnectCloseRequest(func() bool {

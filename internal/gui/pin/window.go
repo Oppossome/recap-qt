@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
 	"log/slog"
 	"math"
 	"path/filepath"
@@ -45,11 +44,6 @@ const (
 	// dragThreshold is how far the pointer moves before a press becomes a
 	// window move, so double-clicks still register.
 	dragThreshold = 4
-)
-
-var (
-	borderColor = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x2a}
-	windowBg    = color.NRGBA{R: 0x18, G: 0x19, B: 0x1c, A: 0xff}
 )
 
 // Show opens the pin and blocks until it is closed or ctx is cancelled.
@@ -287,7 +281,7 @@ func (p *pinUI) draw(cr *cairo.Context, w, h int) {
 // drawPin paints a pin of the given size: background, the image scaled to
 // the model's zoom (nearest-neighbour when enlarged) and the border.
 func drawPin(cr *cairo.Context, size image.Point, img *cairo.Surface, state model) {
-	ui.FillRect(cr, image.Rectangle{Max: size}, windowBg)
+	ui.FillRect(cr, image.Rectangle{Max: size}, ui.Colors().Bg)
 	imgSize := state.imageSize(image.Pt(img.Width(), img.Height()))
 	imgRect := image.Rectangle{Min: image.Pt(borderDp, borderDp)}
 	imgRect.Max = imgRect.Min.Add(imgSize)
@@ -296,7 +290,7 @@ func drawPin(cr *cairo.Context, size image.Point, img *cairo.Surface, state mode
 		filter = cairo.FilterNearest // keep pixels crisp when enlarged
 	}
 	ui.PaintSurfaceIn(cr, img, imgRect, 0, filter)
-	ui.StrokeRect(cr, imgRect.Inset(-borderDp), borderDp, borderColor)
+	ui.StrokeRect(cr, imgRect.Inset(-borderDp), borderDp, ui.Colors().Border)
 }
 
 // run executes an action off the main thread and shows its outcome.

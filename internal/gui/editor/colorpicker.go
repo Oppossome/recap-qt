@@ -40,9 +40,11 @@ const (
 	sliderHeightDp = 14
 	hexRowDp       = 30
 	recentDp       = 22
+	paletteDp      = 20
 )
 
-// ColorBinding is the colour a ColorPicker edits.
+// ColorBinding is the colour a ColorPicker edits. Implementations must be
+// comparable: rebinding an equal value keeps an ongoing drag.
 type ColorBinding interface {
 	Color() color.NRGBA
 	SetColor(c color.NRGBA)
@@ -102,9 +104,22 @@ func (c controllerColor) AllowNoFill() bool { return c.target == targetBackgroun
 
 // pickerModel is the picker's colour state, independent of GTK.
 type pickerModel struct {
+	binding  ColorBinding
 	hsv      HSV
 	recent   []color.NRGBA
 	dragging pickerArea
+}
+
+// bind makes b the edited colour and reports whether it changed. Binding
+// the same colour again, as hosts do when they resync after each change,
+// leaves an ongoing drag alone.
+func (m *pickerModel) bind(b ColorBinding) bool {
+	if b == m.binding {
+		return false
+	}
+	m.binding = b
+	m.dragging = areaNone
+	return true
 }
 
 func (m *pickerModel) remember(c color.NRGBA) {
@@ -156,11 +171,10 @@ func (m *pickerModel) setFrom(area pickerArea, fx, fy float64) {
 func clamp01(v float64) float64 { return math.Max(0, math.Min(1, v)) }
 
 // ColorPicker is the panel with a saturation/value square, hue and
-// opacity sliders, a hex field and recently used colours. Put Widget in a
-// popover or a box. It is only used on the GTK main thread.
+// opacity sliders, a hex field, preset swatches and recently used colours.
+// Put Widget in a popover or a box. It is only used on the GTK main thread.
 type ColorPicker struct {
 	pickerModel
-	binding  ColorBinding
 	onChange func()
 
 	box        *gtk.Box
@@ -190,6 +204,7 @@ func NewColorPicker(onChange func()) *ColorPicker {
 	p.box.Append(p.hue)
 	p.box.Append(p.alpha)
 	p.box.Append(p.hexRow())
+	p.box.Append(p.paletteRow())
 	p.recentRow = gtk.NewBox(gtk.OrientationHorizontal, 6)
 	p.box.Append(p.recentRow)
 	return p
@@ -200,9 +215,9 @@ func (p *ColorPicker) Widget() *gtk.Box { return p.box }
 
 // Bind makes the picker edit b and shows its colour.
 func (p *ColorPicker) Bind(b ColorBinding) {
-	p.binding = b
-	p.dragging = areaNone
-	p.hex.RemoveCSSClass("error")
+	if p.bind(b) {
+		p.hex.RemoveCSSClass("error")
+	}
 	p.Refresh()
 }
 
@@ -324,6 +339,24 @@ func (p *ColorPicker) hexRow() gtk.Widgetter {
 	return row
 }
 
+// paletteRow builds the row of preset colours.
+func (p *ColorPicker) paletteRow() gtk.Widgetter {
+	row := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	row.SetHomogeneous(true)
+	for _, c := range Palette {
+		da := gtk.NewDrawingArea()
+		da.SetContentWidth(paletteDp)
+		da.SetContentHeight(paletteDp)
+		da.SetDrawFunc(func(_ *gtk.DrawingArea, cr *cairo.Context, w, h int) {
+			ui.FillCircle(cr, float64(w)/2, float64(h)/2, float64(min(w, h))/2, c)
+		})
+		btn := swatchButton(da, FormatHex(c))
+		btn.ConnectClicked(func() { p.set(c) })
+		row.Append(btn)
+	}
+	return row
+}
+
 // fillRecent rebuilds the row of recently picked colours.
 func (p *ColorPicker) fillRecent() {
 	for child := p.recentRow.FirstChild(); child != nil; child = p.recentRow.FirstChild() {
@@ -391,7 +424,7 @@ func drawMarker(cr *cairo.Context, x, y, radius float64) {
 	ui.SetColor(cr, color.NRGBA{A: 0x90})
 	cr.SetLineWidth(3)
 	cr.StrokePreserve()
-	ui.SetColor(cr, ui.Text)
+	ui.SetColor(cr, ui.White)
 	cr.SetLineWidth(1.5)
 	cr.Stroke()
 }
@@ -412,7 +445,7 @@ func drawChecker(cr *cairo.Context, r image.Rectangle, cell int) {
 
 // drawNoFill draws the "no fill" symbol: a white square with a red slash.
 func drawNoFill(cr *cairo.Context, r image.Rectangle) {
-	ui.FillRRect(cr, r, 4, ui.Text)
+	ui.FillRRect(cr, r, 4, ui.White)
 	const inset = 3
 	ui.SetColor(cr, Palette[0])
 	cr.SetLineWidth(2)

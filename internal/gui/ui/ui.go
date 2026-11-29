@@ -90,14 +90,13 @@ func Every(intervalMs uint, f func() bool) (stop func()) {
 	}
 }
 
-// Colours shared by goshot windows.
+// Colours for marks drawn over screenshots and colour swatches, which
+// must read on any content rather than follow the theme.
 var (
-	Accent     = color.NRGBA{R: 0x3d, G: 0x8b, B: 0xff, A: 0xff}
-	Panel      = color.NRGBA{R: 0x1f, G: 0x21, B: 0x26, A: 0xf2}
-	PanelLight = color.NRGBA{R: 0x33, G: 0x36, B: 0x3d, A: 0xff}
-	Text       = color.NRGBA{R: 0xf2, G: 0xf3, B: 0xf5, A: 0xff}
-	TextMuted  = color.NRGBA{R: 0xa8, G: 0xad, B: 0xb8, A: 0xff}
-	Dim        = color.NRGBA{A: 0x78}
+	// Dim darkens the screen around a selection.
+	Dim = color.NRGBA{A: 0x78}
+	// White draws handle centres, colour markers and the like.
+	White = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
 )
 
 // SetColor makes c the cairo source colour.

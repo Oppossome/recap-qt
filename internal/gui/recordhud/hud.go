@@ -260,7 +260,7 @@ func (h *hud) controlsView() gtk.Widgetter {
 	h.status.SetHExpand(true)
 	h.status.SetMarginStart(8)
 
-	h.pauseIcon = ui.NewIcon(icons.AVPause, ui.IconDp, ui.Text)
+	h.pauseIcon = ui.NewIcon(icons.AVPause, ui.IconDp, ui.Colors().Fg)
 	h.pauseBtn = gtk.NewButton()
 	h.pauseBtn.SetChild(h.pauseIcon)
 	ui.StyleIconButton(&h.pauseBtn.Widget, "Pause")
@@ -353,7 +353,7 @@ func (h *hud) refresh() {
 		if paused {
 			icon, tip = icons.AVPlayArrow, "Resume"
 		}
-		h.pauseIcon.SetFromPaintable(ui.IconTexture(icon, ui.IconDp, ui.Text))
+		h.pauseIcon.SetFromPaintable(ui.IconTexture(icon, ui.IconDp, ui.Colors().Fg))
 		h.pauseBtn.SetTooltipText(tip)
 	}
 	enabled := (recording || paused) && !busy

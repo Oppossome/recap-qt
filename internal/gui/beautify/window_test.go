@@ -118,7 +118,8 @@ func TestRender(t *testing.T) {
 	if c := at(size.X/2-int(0.45*float64(size.X-2*previewPadDp)), size.Y/2); c.B < 0xf0 || c.R > 0x10 {
 		t.Errorf("padding = %v, want the blue background", c)
 	}
-	if c := at(2, 2); c.R != windowBg.R || c.B != windowBg.B {
+	bg := ui.Colors().Base
+	if c := at(2, 2); c.R != bg.R || c.B != bg.B {
 		t.Errorf("margin = %v, want the window background", c)
 	}
 }

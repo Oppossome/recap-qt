@@ -404,7 +404,7 @@ func (o *overlayUI) drawSelecting(cr *cairo.Context) {
 	if ok {
 		wr := v.toWindow(r)
 		ui.DimOutside(cr, full, wr, ui.Dim)
-		ui.StrokeRect(cr, wr, 2, ui.Accent)
+		ui.StrokeRect(cr, wr, 2, ui.Colors().Accent)
 		o.sizeBadge(cr, wr, r.Size())
 		if !isDrag && haveCursor {
 			o.crosshair(cr, cursor)
@@ -433,7 +433,7 @@ func (o *overlayUI) crosshair(cr *cairo.Context, cursor image.Point) {
 // or inside it when there is no room.
 func (o *overlayUI) sizeBadge(cr *cairo.Context, sel image.Rectangle, imgSize image.Point) {
 	const gap = 6
-	ui.DrawBadge(cr, fmt.Sprintf("%d × %d", imgSize.X, imgSize.Y), 12, ui.Panel, func(badge image.Point) image.Point {
+	ui.DrawBadge(cr, fmt.Sprintf("%d × %d", imgSize.X, imgSize.Y), 12, ui.Colors().Bg, func(badge image.Point) image.Point {
 		p := image.Pt(sel.Min.X, sel.Max.Y+gap)
 		if p.Y+badge.Y > o.winSize.Y {
 			p.Y = sel.Max.Y - gap - badge.Y
@@ -480,16 +480,16 @@ func (o *overlayUI) loupe(cr *cairo.Context, cursor image.Point) {
 	cr.Restore()
 	half := int(zoom / 2)
 	cell := image.Rect(int(cx)-half, int(cy)-half, int(cx)+half+1, int(cy)+half+1)
-	ui.StrokeRect(cr, cell, 1, ui.Accent)
+	ui.StrokeRect(cr, cell, 1, ui.Colors().Accent)
 	cr.Restore()
-	ui.SetColor(cr, ui.Text)
+	ui.SetColor(cr, ui.White)
 	cr.SetLineWidth(1.5)
 	ui.RRectPath(cr, float64(box.Min.X), float64(box.Min.Y), side, side, radius)
 	cr.Stroke()
 
 	px := o.imgPixels.RGBAAt(cursor.X, cursor.Y)
 	label := fmt.Sprintf("%d, %d  #%02X%02X%02X", cursor.X, cursor.Y, px.R, px.G, px.B)
-	ui.DrawBadge(cr, label, 12, ui.Panel, func(badge image.Point) image.Point {
+	ui.DrawBadge(cr, label, 12, ui.Colors().Bg, func(badge image.Point) image.Point {
 		return image.Pt(box.Min.X+(side-badge.X)/2, box.Max.Y+6)
 	})
 }

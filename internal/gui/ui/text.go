@@ -30,7 +30,7 @@ func DrawBadge(cr *cairo.Context, text string, sizePx int, bg color.NRGBA, place
 	size := image.Pt(w, h).Add(pad.Mul(2))
 	pos := place(size)
 	FillRRect(cr, image.Rectangle{Min: pos, Max: pos.Add(size)}, 4, bg)
-	SetColor(cr, Text)
+	SetColor(cr, Colors().Fg)
 	cr.MoveTo(float64(pos.X+pad.X), float64(pos.Y+pad.Y))
 	pangocairo.ShowLayout(cr, l)
 }

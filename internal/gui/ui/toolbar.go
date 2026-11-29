@@ -1,19 +1,7 @@
 package ui
 
 import (
-	"image/color"
-
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
-)
-
-// Toolbar colours shared by the capture toolbar, the capture mode bar and
-// the recording bar.
-var (
-	ToolbarBg     = color.NRGBA{R: 0x24, G: 0x26, B: 0x2b, A: 0xff}
-	ToolbarBorder = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1c}
-	ButtonHover   = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x14}
-	ButtonActive  = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x2c}
-	SeparatorFg   = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x20}
 )
 
 // Toolbar metrics in logical pixels.
@@ -46,7 +34,7 @@ func NewSeparator() *gtk.Separator {
 // with a tooltip. onClick runs on the main thread.
 func NewIconButton(icon []byte, tooltip string, onClick func()) *gtk.Button {
 	btn := gtk.NewButton()
-	btn.SetChild(NewIcon(icon, IconDp, Text))
+	btn.SetChild(NewIcon(icon, IconDp, Colors().Fg))
 	StyleIconButton(&btn.Widget, tooltip)
 	if onClick != nil {
 		btn.ConnectClicked(onClick)
@@ -58,7 +46,7 @@ func NewIconButton(icon []byte, tooltip string, onClick func()) *gtk.Button {
 // fill while active.
 func NewIconToggle(icon []byte, tooltip string) *gtk.ToggleButton {
 	btn := gtk.NewToggleButton()
-	btn.SetChild(NewIcon(icon, IconDp, Text))
+	btn.SetChild(NewIcon(icon, IconDp, Colors().Fg))
 	StyleIconButton(&btn.Widget, tooltip)
 	return btn
 }

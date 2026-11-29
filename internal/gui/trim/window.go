@@ -69,7 +69,6 @@ const (
 )
 
 var (
-	stripBg    = color.NRGBA{R: 0x2a, G: 0x2d, B: 0x33, A: 0xff}
 	cutShade   = color.NRGBA{A: 0xb0}
 	handleCol  = color.NRGBA{R: 0xff, G: 0xd6, B: 0x0a, A: 0xff}
 	playheadCo = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
@@ -157,7 +156,7 @@ func toRGBA(img image.Image) *image.RGBA {
 }
 
 func (t *trimUI) transport() gtk.Widgetter {
-	t.playIcon = ui.NewIcon(icons.AVPlayArrow, 24, ui.Text)
+	t.playIcon = ui.NewIcon(icons.AVPlayArrow, 24, ui.Colors().Fg)
 	t.playBtn = gtk.NewButton()
 	t.playBtn.SetChild(t.playIcon)
 	t.playBtn.AddCSSClass("circular")
@@ -217,7 +216,7 @@ func (t *trimUI) refresh() {
 		if playing {
 			icon = icons.AVPause
 		}
-		t.playIcon.SetFromPaintable(ui.IconTexture(icon, 24, ui.Text))
+		t.playIcon.SetFromPaintable(ui.IconTexture(icon, 24, ui.Colors().Fg))
 	}
 	t.status.SetText(fmt.Sprintf("%s / %s    kept %s (%s – %s)",
 		clock(t.rng.Playhead), clock(t.rng.Duration), clock(t.rng.Kept()), clock(t.rng.In), clock(t.rng.Out)))
@@ -360,7 +359,7 @@ func (t *trimUI) drawTimeline(cr *cairo.Context, w, h int) {
 	tl := timeline{duration: t.rng.Duration, width: w}
 	r := image.Rect(0, 0, w, h)
 	ui.ClipRRect(cr, r, 6)
-	ui.FillRect(cr, r, stripBg)
+	ui.FillRect(cr, r, ui.Colors().Base)
 	if n := len(t.strip); n > 0 {
 		cell := float64(w) / float64(n)
 		for i, img := range t.strip {

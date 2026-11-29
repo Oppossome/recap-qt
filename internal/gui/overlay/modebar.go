@@ -180,7 +180,7 @@ func (b *modeBar) sync() {
 // chip is an icon-and-label toggle for a mode or an audio source.
 func chip(icon []byte, label string) *gtk.ToggleButton {
 	row := gtk.NewBox(gtk.OrientationHorizontal, 6)
-	row.Append(ui.NewIcon(icon, 18, ui.Text))
+	row.Append(ui.NewIcon(icon, 18, ui.Colors().Fg))
 	row.Append(gtk.NewLabel(label))
 	btn := gtk.NewToggleButton()
 	btn.SetChild(row)

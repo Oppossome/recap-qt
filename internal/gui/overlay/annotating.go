@@ -343,7 +343,7 @@ func (o *overlayUI) drawAnnotating(cr *cairo.Context) {
 		cr.Restore()
 	}
 
-	ui.StrokeRect(cr, selWin.Inset(-2), 2, ui.Accent)
+	ui.StrokeRect(cr, selWin.Inset(-2), 2, ui.Colors().Accent)
 	for _, h := range SelectionHandles(a.sel) {
 		editor.DrawHandle(cr, vp.ToScreen(annotate.Pt(float64(h.X), float64(h.Y))))
 	}
@@ -357,7 +357,7 @@ func (o *overlayUI) drawAnnotating(cr *cairo.Context) {
 func (o *overlayUI) annotationSizeBadge(cr *cairo.Context, selWin image.Rectangle) {
 	sz := o.annotation.sel.Size()
 	const gap = 6
-	ui.DrawBadge(cr, fmt.Sprintf("%d × %d", sz.X, sz.Y), 12, ui.Panel, func(badge image.Point) image.Point {
+	ui.DrawBadge(cr, fmt.Sprintf("%d × %d", sz.X, sz.Y), 12, ui.Colors().Bg, func(badge image.Point) image.Point {
 		p := image.Pt(selWin.Min.X, selWin.Min.Y-gap-badge.Y)
 		if p.Y < 0 {
 			p = selWin.Min.Add(image.Pt(gap, gap))

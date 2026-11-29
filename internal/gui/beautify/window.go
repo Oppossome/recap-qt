@@ -44,11 +44,6 @@ const (
 	swatchDp     = 30
 )
 
-var (
-	windowBg = color.NRGBA{R: 0x14, G: 0x15, B: 0x18, A: 0xff}
-	chipBg   = color.NRGBA{R: 0x2a, G: 0x2d, B: 0x33, A: 0xff}
-)
-
 // Show opens the beautify window for img starting from initial. It blocks
 // until the window closes. ok is true when the user pressed Done; the
 // returned style and image are then the result.
@@ -317,7 +312,7 @@ func (b *beautifyUI) done() {
 
 // drawPreview fits the preview, centred, inside the area with a margin.
 func (b *beautifyUI) drawPreview(cr *cairo.Context, size image.Point) {
-	ui.FillRect(cr, image.Rectangle{Max: size}, windowBg)
+	ui.FillRect(cr, image.Rectangle{Max: size}, ui.Colors().Base)
 	b.refreshPreview()
 	if b.preview == nil {
 		return
@@ -352,7 +347,7 @@ func drawBackground(cr *cairo.Context, r image.Rectangle, bg beautify.Background
 	case beautify.Solid:
 		ui.FillRect(cr, r, bg.Color)
 	default:
-		ui.FillRect(cr, r, chipBg)
+		ui.FillRect(cr, r, ui.Colors().Bg)
 	}
 }
 
@@ -477,8 +472,8 @@ func (b *beautifyUI) buildSwatches() gtk.Widgetter {
 	b.custom = swatchButton(func(cr *cairo.Context, r image.Rectangle) {
 		drawBackground(cr, r, beautify.Solid{Color: b.customColor.C})
 		c := r.Min.Add(r.Size().Div(2))
-		ui.FillRect(cr, image.Rect(c.X-5, c.Y-1, c.X+5, c.Y+1), ui.Text)
-		ui.FillRect(cr, image.Rect(c.X-1, c.Y-5, c.X+1, c.Y+5), ui.Text)
+		ui.FillRect(cr, image.Rect(c.X-5, c.Y-1, c.X+5, c.Y+1), ui.White)
+		ui.FillRect(cr, image.Rect(c.X-1, c.Y-5, c.X+1, c.Y+5), ui.White)
 	})
 	b.custom.SetTooltipText("Custom colour")
 	b.custom.ConnectClicked(func() { b.change(b.toggleCustom) })

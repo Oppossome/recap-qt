@@ -45,9 +45,9 @@ func Heading(text string) *gtk.Label {
 func NewMenuRow(icon []byte, label, hint string, enabled bool) *gtk.Button {
 	row := gtk.NewBox(gtk.OrientationHorizontal, 10)
 	if icon != nil {
-		fg := Text
+		fg := Colors().Fg
 		if !enabled {
-			fg = TextMuted
+			fg = WithAlpha(fg, 0.5)
 		}
 		row.Append(NewIcon(icon, 16, fg))
 	}

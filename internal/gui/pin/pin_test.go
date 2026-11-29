@@ -135,7 +135,7 @@ func TestRender(t *testing.T) {
 	if c := at(50, 25); c.R < 0xf0 || c.G > 0x10 {
 		t.Errorf("image centre = %v, want red", c)
 	}
-	edge, bg := at(0, 25), windowBg
+	edge, bg := at(0, 25), ui.Colors().Bg
 	if edge.R <= bg.R || edge.R > 0x60 {
 		t.Errorf("border pixel = %v, want a faint light line over %v", edge, bg)
 	}

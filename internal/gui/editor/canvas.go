@@ -21,7 +21,7 @@ func DrawShapeSelection(cr *cairo.Context, ctrl *Controller, v Viewport) {
 		return
 	}
 	r := v.RectToScreen(shape.Bounds()).Inset(-3)
-	ui.StrokeRect(cr, r, 1, ui.Accent)
+	ui.StrokeRect(cr, r, 1, ui.Colors().Accent)
 	for _, h := range shape.Handles() {
 		DrawHandle(cr, v.ToScreen(h))
 	}
@@ -31,8 +31,8 @@ func DrawShapeSelection(cr *cairo.Context, ctrl *Controller, v Viewport) {
 func DrawHandle(cr *cairo.Context, c annotate.Point) {
 	const hs = 5
 	box := image.Rect(int(c.X)-hs, int(c.Y)-hs, int(c.X)+hs, int(c.Y)+hs)
-	ui.FillRect(cr, box, ui.Accent)
-	ui.FillRect(cr, box.Inset(2), ui.Text)
+	ui.FillRect(cr, box, ui.Colors().Accent)
+	ui.FillRect(cr, box.Inset(2), ui.White)
 }
 
 // textBox is where the live text box sits over the canvas, in window
@@ -69,7 +69,7 @@ func DrawTextBox(cr *cairo.Context, ctrl *Controller, v Viewport) {
 	if t.Style.HasFill() {
 		ui.FillRRect(cr, box, int(pad), t.Style.Fill)
 	}
-	ui.StrokeRect(cr, box.Inset(-2), 1, ui.Accent)
+	ui.StrokeRect(cr, box.Inset(-2), 1, ui.Colors().Accent)
 }
 
 // TextInput is the live text box shown while a text annotation is edited.

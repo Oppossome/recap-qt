@@ -138,18 +138,6 @@ func TestActionShortcuts(t *testing.T) {
 	}
 }
 
-func TestSwatchesSetTheTargetedColour(t *testing.T) {
-	var s toolbarState
-	c := newTestController()
-	c.SetTool(ToolRect)
-	s.setTargetColor(c, Palette[3])
-	s.target = targetBackground
-	s.setTargetColor(c, Palette[4])
-	if c.Foreground() != Palette[3] || c.Background() != Palette[4] {
-		t.Fatalf("fg=%v bg=%v", c.Foreground(), c.Background())
-	}
-}
-
 func (s sections) count() int {
 	n := 0
 	for _, b := range []bool{s.colors, s.widths, s.text} {

@@ -81,10 +81,8 @@ const (
 	tickMs           = 50 // timer bar animation and auto-close check
 )
 
-var (
-	imageEdgeColor = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x22}
-	timerTrack     = color.NRGBA{A: 0x60}
-)
+// timerTrack is the empty part of the timer bar, over the capture.
+var timerTrack = color.NRGBA{A: 0x60}
 
 // popupHeightDp sizes the popup so the image, inside its mat, keeps its
 // aspect ratio at a fixed width, clamped so very wide or tall captures
@@ -463,7 +461,7 @@ func imageRect(full image.Rectangle, thumb image.Point) image.Rectangle {
 // draw paints the mat, the blurred backdrop, the capture and the timer bar.
 func (p *popup) draw(cr *cairo.Context, size image.Point) {
 	full := image.Rectangle{Max: size}
-	ui.FillRect(cr, full, ui.ToolbarBg)
+	ui.FillRect(cr, full, ui.Colors().Bg)
 	card := cardRect(full)
 
 	// The backdrop is stretched over the card, so captures with a different
@@ -475,14 +473,14 @@ func (p *popup) draw(cr *cairo.Context, size image.Point) {
 	tsize := image.Pt(p.thumb.Width(), p.thumb.Height())
 	r := imageRect(full, tsize)
 	paintIn(cr, p.thumbPat, tsize.X, tsize.Y, r)
-	ui.StrokeRRect(cr, r, imageRadiusDp, imageEdgeColor)
+	ui.StrokeRRect(cr, r, imageRadiusDp, ui.Colors().Border)
 
 	// The remaining time as a thin bar along the card's bottom edge.
 	ui.ClipRRect(cr, card, imageRadiusDp)
 	track := image.Rect(card.Min.X, card.Max.Y-timerBarDp, card.Max.X, card.Max.Y)
 	ui.FillRect(cr, track, timerTrack)
 	if w := int(float32(track.Dx()) * p.timer.Fraction(time.Now())); w > 0 {
-		ui.FillRect(cr, image.Rect(track.Min.X, track.Min.Y, track.Min.X+w, track.Max.Y), ui.Accent)
+		ui.FillRect(cr, image.Rect(track.Min.X, track.Min.Y, track.Min.X+w, track.Max.Y), ui.Colors().Accent)
 	}
 	cr.Restore()
 }
@@ -512,12 +510,12 @@ func (p *popup) videoBadge() *gtk.Label {
 // controlPill builds the ☰ and ✕ buttons in the top-right corner.
 func (p *popup) controlPill() *gtk.Box {
 	p.menuBtn = gtk.NewToggleButton()
-	p.menuBtn.SetChild(ui.NewIcon(icons.NavigationMenu, 16, ui.Text))
+	p.menuBtn.SetChild(ui.NewIcon(icons.NavigationMenu, 16, ui.Colors().Fg))
 	p.menuBtn.SetTooltipText("Actions")
 	p.menuBtn.ConnectToggled(p.syncControls)
 
 	closeBtn := gtk.NewButton()
-	closeBtn.SetChild(ui.NewIcon(icons.NavigationClose, 16, ui.Text))
+	closeBtn.SetChild(ui.NewIcon(icons.NavigationClose, 16, ui.Colors().Fg))
 	closeBtn.SetTooltipText("Close")
 	closeBtn.AddCSSClass("close")
 	closeBtn.ConnectClicked(p.win.Close)
