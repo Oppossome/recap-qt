@@ -39,3 +39,16 @@ func TestContainingRect(t *testing.T) {
 		t.Error("empty: expected !ok")
 	}
 }
+
+func TestTopCenter(t *testing.T) {
+	pos := TopCenter(12)
+	if got := pos(image.Rect(1920, 0, 3840, 1080), image.Pt(400, 50)); got != image.Pt(1920+760, 12) {
+		t.Errorf("got %v", got)
+	}
+	if got := pos(image.Rect(0, 30, 300, 1000), image.Pt(400, 50)); got != image.Pt(0, 42) {
+		t.Errorf("wider than work area: got %v", got)
+	}
+	if got := PopupPosition(1, 1)(image.Rect(0, 0, 1920, 1040), image.Pt(300, 200)); got != image.Pt(16, 1040-16-200-212) {
+		t.Errorf("popup slot 1: got %v", got)
+	}
+}

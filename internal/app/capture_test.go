@@ -1,6 +1,7 @@
 package app
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -72,7 +73,49 @@ func TestHotkeyBindingsFromConfig(t *testing.T) {
 	cfg := config.Default()
 	cfg.Hotkeys.CaptureScreen = ""
 	bs := hotkeyBindings(cfg)
-	if len(bs) != 2 || bs[0].ID != "capture-area" || bs[0].Key.String() != "Print" || !bs[1].Key.IsZero() {
+	if len(bs) != 4 || bs[0].ID != "capture-area" || bs[0].Key.String() != "Print" || !bs[1].Key.IsZero() {
 		t.Fatalf("bindings = %+v", bs)
+	}
+}
+
+func TestFileSaverAndDurableCopy(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "recording.mp4")
+	if err := os.WriteFile(src, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.SaveDir = filepath.Join(dir, "shots")
+	saved, err := fileSaver(cfg)(src)
+	if err != nil || filepath.Dir(saved) != cfg.SaveDir || filepath.Ext(saved) != ".mp4" {
+		t.Fatalf("saved %q, %v", saved, err)
+	}
+	if data, _ := os.ReadFile(saved); string(data) != "video" {
+		t.Fatalf("content %q", data)
+	}
+
+	if got, err := durableCopy(src, saved); err != nil || got != saved {
+		t.Fatalf("with saved file: %q, %v", got, err)
+	}
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
+	got, err := durableCopy(src, "")
+	if err != nil || filepath.Dir(got) != filepath.Join(dir, "cache", "goshot", "recordings") || filepath.Ext(got) != ".mp4" {
+		t.Fatalf("cache copy: %q, %v", got, err)
+	}
+}
+
+func TestReplaceFile(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "new.mp4"), filepath.Join(dir, "saved.mp4")
+	_ = os.WriteFile(src, []byte("trimmed"), 0o644)
+	_ = os.WriteFile(dst, []byte("original"), 0o644)
+	if err := replaceFile(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(dst); string(data) != "trimmed" {
+		t.Fatalf("dst = %q", data)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 2 {
+		t.Fatalf("temp file left behind: %v", entries)
 	}
 }

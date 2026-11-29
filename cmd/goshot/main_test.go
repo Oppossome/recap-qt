@@ -83,3 +83,26 @@ func TestQuitWithoutDaemon(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestRecordCommands(t *testing.T) {
+	var out, errOut bytes.Buffer
+	for _, args := range [][]string{{"record", "area"}, {"record", "screen", "--no-save", "--local"}} {
+		cmd, err := parse(args, &out, &errOut)
+		if err != nil || !cmd.gui {
+			t.Errorf("%v: err=%v gui=%v", args, err, cmd.gui)
+		}
+	}
+	for _, args := range [][]string{{"record"}, {"record", "video"}, {"record", "area", "extra"}} {
+		if _, err := parse(args, &out, &errOut); err == nil {
+			t.Errorf("%v: expected error", args)
+		}
+	}
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	cmd, err := parse([]string{"record", "stop"}, &out, &errOut)
+	if err != nil || cmd.gui {
+		t.Fatalf("record stop: %v gui=%v", err, cmd.gui)
+	}
+	if err := cmd.run(context.Background()); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Fatalf("record stop without daemon: %v", err)
+	}
+}

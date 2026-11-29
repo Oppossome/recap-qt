@@ -45,3 +45,30 @@ func ContainingRect(rects []image.Rectangle, p image.Point) (image.Rectangle, bo
 func PopupTitle(slot int) string {
 	return fmt.Sprintf("goshot quick access %d", slot)
 }
+
+// Position computes a window's top-left corner from the work area of the
+// active monitor and the window size (all in device pixels).
+type Position func(work image.Rectangle, size image.Point) image.Point
+
+// PopupPosition places Quick Access popup number slot at the bottom-left.
+func PopupPosition(slot int, scale float32) Position {
+	return func(work image.Rectangle, size image.Point) image.Point {
+		return BottomLeft(work, size, int(PopupMargin*scale), int(PopupGap*scale), slot)
+	}
+}
+
+// TopCenter places a window centred at the top of the work area with a
+// margin, clamped inside it (used for the recording bar).
+func TopCenter(margin int) Position {
+	return func(work image.Rectangle, size image.Point) image.Point {
+		x := work.Min.X + (work.Dx()-size.X)/2
+		y := work.Min.Y + margin
+		x = max(work.Min.X, min(x, work.Max.X-size.X))
+		y = max(work.Min.Y, min(y, work.Max.Y-size.Y))
+		return image.Pt(x, y)
+	}
+}
+
+// RecordingTitle is the recording bar's window title; the KWin placement
+// script recognises it.
+const RecordingTitle = "goshot recording"

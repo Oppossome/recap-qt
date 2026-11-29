@@ -27,6 +27,9 @@ commands:
                    (the default when no command is given)
   capture area     select an area or window, annotate it, Enter to commit
   capture screen   capture all screens to a file and/or the clipboard
+  record area      select an area and record it (the recording bar has Stop)
+  record screen    record all screens
+  record stop      stop the daemon's current recording and save it
   settings         open the settings window
   quit             stop the running daemon
   version          print the version
@@ -121,6 +124,16 @@ func parse(args []string, stdout, stderr io.Writer) (command, error) {
 			}
 			return app.ShowSettings(ctx, path, cfg, nil)
 		}}, nil
+	case len(rest) == 2 && rest[0] == "record" && rest[1] == "stop":
+		return command{run: func(ctx context.Context) error {
+			_, ok, err := app.ForwardCapture(ctx, ipc.CmdRecordStop, false, "")
+			if !ok {
+				return errors.New("goshot is not running (a recording started with --local stops from its recording bar)")
+			}
+			return err
+		}}, nil
+	case len(rest) >= 2 && rest[0] == "record" && (rest[1] == "area" || rest[1] == "screen"):
+		return parseRecord(rest[1:], stdout, stderr, cfgPath)
 	case len(rest) == 1 && rest[0] == "quit":
 		return command{run: app.QuitDaemon}, nil
 	case len(rest) == 1 && rest[0] == "version":
@@ -237,5 +250,43 @@ func parseCaptureArea(args []string, stdout, stderr io.Writer, cfgPath func() (s
 			return err
 		}
 		return printPath(stdout, res.Path)
+	}}, nil
+}
+
+func parseRecord(args []string, stdout, stderr io.Writer, cfgPath func() (string, error)) (command, error) {
+	fullScreen := args[0] == "screen"
+	fs := flag.NewFlagSet("record "+args[0], flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	noSave := fs.Bool("no-save", false, "do not save the recording (the popup still offers Save)")
+	local := fs.Bool("local", false, "record in this process even if the daemon is running")
+	backendName := backendFlag(fs)
+	backend, err := parseFlags(fs, args[1:], backendName)
+	if err != nil {
+		return command{}, err
+	}
+	cmd := ipc.CmdRecordArea
+	if fullScreen {
+		cmd = ipc.CmdRecordScreen
+	}
+	return command{gui: true, run: func(ctx context.Context) error {
+		if !*local {
+			path, ok, err := app.ForwardCapture(ctx, cmd, *noSave, string(backend))
+			if ok {
+				if err != nil {
+					return err
+				}
+				return printPath(stdout, path)
+			}
+			slog.Debug("no daemon running; recording in this process")
+		}
+		cfg, err := loadConfig(cfgPath, backend)
+		if err != nil {
+			return err
+		}
+		path, err := app.Record(ctx, app.RecordOptions{Config: cfg, FullScreen: fullScreen, NoSave: *noSave})
+		if err != nil {
+			return err
+		}
+		return printPath(stdout, path)
 	}}, nil
 }

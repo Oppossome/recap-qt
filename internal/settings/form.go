@@ -17,31 +17,39 @@ import (
 // Form is the editable state of the settings window: plain strings and
 // bools that map to widgets, converted to a validated Config on save.
 type Form struct {
-	SaveDir      string
-	Format       string
-	PopupSeconds string
-	Save         bool
-	Copy         bool
-	ShowPopup    bool
-	HotkeyArea   string
-	HotkeyScreen string
-	Backend      string
-	StartAtLogin bool
+	SaveDir         string
+	Format          string
+	PopupSeconds    string
+	Save            bool
+	Copy            bool
+	ShowPopup       bool
+	HotkeyArea      string
+	HotkeyScreen    string
+	HotkeyRecArea   string
+	HotkeyRecScreen string
+	RecordFormat    string
+	CountdownSecs   string
+	Backend         string
+	StartAtLogin    bool
 }
 
 // FormFromConfig fills a form from cfg and the autostart state.
 func FormFromConfig(cfg config.Config, startAtLogin bool) Form {
 	return Form{
-		SaveDir:      cfg.SaveDir,
-		Format:       string(cfg.Format),
-		PopupSeconds: strconv.FormatFloat(cfg.PopupTimeout.Seconds(), 'f', -1, 64),
-		Save:         cfg.AfterCapture.Save,
-		Copy:         cfg.AfterCapture.Copy,
-		ShowPopup:    cfg.AfterCapture.ShowPopup,
-		HotkeyArea:   cfg.Hotkeys.CaptureArea,
-		HotkeyScreen: cfg.Hotkeys.CaptureScreen,
-		Backend:      string(cfg.Backend),
-		StartAtLogin: startAtLogin,
+		SaveDir:         cfg.SaveDir,
+		Format:          string(cfg.Format),
+		PopupSeconds:    strconv.FormatFloat(cfg.PopupTimeout.Seconds(), 'f', -1, 64),
+		Save:            cfg.AfterCapture.Save,
+		Copy:            cfg.AfterCapture.Copy,
+		ShowPopup:       cfg.AfterCapture.ShowPopup,
+		HotkeyArea:      cfg.Hotkeys.CaptureArea,
+		HotkeyScreen:    cfg.Hotkeys.CaptureScreen,
+		HotkeyRecArea:   cfg.Hotkeys.RecordArea,
+		HotkeyRecScreen: cfg.Hotkeys.RecordScreen,
+		RecordFormat:    string(cfg.Recording.Format),
+		CountdownSecs:   strconv.FormatFloat(cfg.Recording.Countdown.Seconds(), 'f', -1, 64),
+		Backend:         string(cfg.Backend),
+		StartAtLogin:    startAtLogin,
 	}
 }
 
@@ -68,13 +76,24 @@ func (f Form) ToConfig(base config.Config) (config.Config, error) {
 		name string
 		in   string
 		dst  *string
-	}{{"capture area hotkey", f.HotkeyArea, &cfg.Hotkeys.CaptureArea}, {"capture screen hotkey", f.HotkeyScreen, &cfg.Hotkeys.CaptureScreen}} {
+	}{
+		{"capture area hotkey", f.HotkeyArea, &cfg.Hotkeys.CaptureArea},
+		{"capture screen hotkey", f.HotkeyScreen, &cfg.Hotkeys.CaptureScreen},
+		{"record area hotkey", f.HotkeyRecArea, &cfg.Hotkeys.RecordArea},
+		{"record screen hotkey", f.HotkeyRecScreen, &cfg.Hotkeys.RecordScreen},
+	} {
 		h, err := hotkey.Parse(hk.in)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", hk.name, err))
 			continue
 		}
 		*hk.dst = h.String()
+	}
+	cfg.Recording.Format = config.RecordFormat(f.RecordFormat) // validated below
+	if secs, err := strconv.ParseFloat(strings.TrimSpace(f.CountdownSecs), 64); err != nil {
+		errs = append(errs, fmt.Errorf("recording countdown: %q is not a number of seconds", f.CountdownSecs))
+	} else {
+		cfg.Recording.Countdown = config.Duration{Duration: time.Duration(secs * float64(time.Second))}
 	}
 	if b, err := capture.ParseBackend(f.Backend); err != nil {
 		errs = append(errs, err)

@@ -62,16 +62,20 @@ func TestPartialFileKeepsDefaults(t *testing.T) {
 
 func TestLoadRejectsUnknownKeysAndBadValues(t *testing.T) {
 	cases := map[string]string{
-		"unknown key":   "colour = \"red\"\n",
-		"bad format":    "format = \"gif\"\n",
-		"bad duration":  "popup_timeout = \"soon\"\n",
-		"too long":      "popup_timeout = \"1h\"\n",
-		"bad hotkey":    "[hotkeys]\ncapture_area = \"Hyper+A\"\n",
-		"dup hotkey":    "[hotkeys]\ncapture_area = \"Print\"\ncapture_screen = \"print\"\n",
-		"relative dir":  "save_dir = \"shots\"\n",
-		"discards all":  "[after_capture]\nsave = false\ncopy = false\nshow_popup = false\n",
-		"bad backend":   "backend = \"magic\"\n",
-		"not toml text": "format = \n",
+		"unknown key":    "colour = \"red\"\n",
+		"bad format":     "format = \"gif\"\n",
+		"bad duration":   "popup_timeout = \"soon\"\n",
+		"too long":       "popup_timeout = \"1h\"\n",
+		"bad hotkey":     "[hotkeys]\ncapture_area = \"Hyper+A\"\n",
+		"dup hotkey":     "[hotkeys]\ncapture_area = \"Print\"\ncapture_screen = \"print\"\n",
+		"relative dir":   "save_dir = \"shots\"\n",
+		"discards all":   "[after_capture]\nsave = false\ncopy = false\nshow_popup = false\n",
+		"bad backend":    "backend = \"magic\"\n",
+		"bad rec format": "[recording]\nformat = \"avi\"\n",
+		"bad fps":        "[recording]\nfps = 0\n",
+		"long countdown": "[recording]\ncountdown = \"1m\"\n",
+		"dup record key": "[hotkeys]\nrecord_area = \"Print\"\n",
+		"not toml text":  "format = \n",
 	}
 	for name, content := range cases {
 		path := filepath.Join(t.TempDir(), "config.toml")

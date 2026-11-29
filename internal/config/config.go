@@ -33,6 +33,8 @@ type Config struct {
 	AfterCapture AfterCapture `toml:"after_capture"`
 	// Hotkeys are the global shortcuts (empty disables one).
 	Hotkeys Hotkeys `toml:"hotkeys"`
+	// Recording configures screen recording.
+	Recording Recording `toml:"recording"`
 }
 
 // AfterCapture configures what committing a capture does.
@@ -46,6 +48,10 @@ type AfterCapture struct {
 type Hotkeys struct {
 	CaptureArea   string `toml:"capture_area"`
 	CaptureScreen string `toml:"capture_screen"`
+	// RecordArea and RecordScreen start recording; pressing them again
+	// while recording stops it.
+	RecordArea   string `toml:"record_area"`
+	RecordScreen string `toml:"record_screen"`
 }
 
 // Duration is a time.Duration written as text ("10s") in TOML.
@@ -71,7 +77,8 @@ func Default() Config {
 		PopupTimeout: Duration{10 * time.Second},
 		Backend:      capture.BackendAuto,
 		AfterCapture: AfterCapture{Save: true, Copy: true, ShowPopup: true},
-		Hotkeys:      Hotkeys{CaptureArea: "Print", CaptureScreen: "Shift+Print"},
+		Hotkeys:      Hotkeys{CaptureArea: "Print", CaptureScreen: "Shift+Print", RecordArea: "Ctrl+Print"},
+		Recording:    Recording{Format: RecordMP4, FPS: 30, Cursor: true, Countdown: Duration{3 * time.Second}},
 	}
 }
 
@@ -98,13 +105,17 @@ func (c Config) Validate() error {
 		}
 	}
 	errs = append(errs, c.Hotkeys.validate()...)
+	errs = append(errs, c.Recording.validate()...)
 	return errors.Join(errs...)
 }
 
 func (h Hotkeys) validate() []error {
 	var errs []error
 	seen := map[string]string{}
-	for name, s := range map[string]string{"capture_area": h.CaptureArea, "capture_screen": h.CaptureScreen} {
+	for name, s := range map[string]string{
+		"capture_area": h.CaptureArea, "capture_screen": h.CaptureScreen,
+		"record_area": h.RecordArea, "record_screen": h.RecordScreen,
+	} {
 		hk, err := hotkey.Parse(s)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("hotkeys.%s: %w", name, err))
@@ -201,4 +212,39 @@ func Save(path string, cfg Config) error {
 		return fmt.Errorf("replace config: %w", err)
 	}
 	return nil
+}
+
+// RecordFormat is the file format for recordings.
+type RecordFormat string
+
+// Recording formats.
+const (
+	RecordMP4 RecordFormat = "mp4"
+	RecordGIF RecordFormat = "gif"
+)
+
+// Recording configures screen recording.
+type Recording struct {
+	// Format is mp4 or gif (GIFs are converted from an MP4 recording).
+	Format RecordFormat `toml:"format"`
+	// FPS is the capture frame rate.
+	FPS int `toml:"fps"`
+	// Cursor records the mouse pointer.
+	Cursor bool `toml:"cursor"`
+	// Countdown before recording starts (0 to start immediately).
+	Countdown Duration `toml:"countdown"`
+}
+
+func (r Recording) validate() []error {
+	var errs []error
+	if r.Format != RecordMP4 && r.Format != RecordGIF {
+		errs = append(errs, fmt.Errorf("recording.format: %q is not mp4 or gif", r.Format))
+	}
+	if r.FPS < 1 || r.FPS > 60 {
+		errs = append(errs, fmt.Errorf("recording.fps: %d is outside 1 to 60", r.FPS))
+	}
+	if d := r.Countdown.Duration; d < 0 || d > 10*time.Second {
+		errs = append(errs, fmt.Errorf("recording.countdown: %v is outside 0s to 10s", d))
+	}
+	return errs
 }

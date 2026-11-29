@@ -32,6 +32,9 @@ type Daemon struct {
 
 	settingsOpen atomic.Bool
 
+	recMu   sync.Mutex
+	recStop chan struct{} // non-nil while recording
+
 	hotkeysMu sync.Mutex
 	hotkeys   hotkey.Manager
 	quit      chan struct{}
@@ -60,6 +63,9 @@ func RunDaemon(ctx context.Context, cfgPath string) error {
 	stopTray := tray.Start(tray.Menu{
 		CaptureArea:   func() { d.Trigger(ipc.CmdCaptureArea) },
 		CaptureScreen: func() { d.Trigger(ipc.CmdCaptureScreen) },
+		RecordArea:    func() { d.Trigger(ipc.CmdRecordArea) },
+		RecordScreen:  func() { d.Trigger(ipc.CmdRecordScreen) },
+		StopRecording: func() { d.stopRecording() },
 		OpenFolder:    d.openSaveFolder,
 		Settings:      d.OpenSettings,
 		Quit:          d.Quit,
@@ -110,7 +116,7 @@ func (d *Daemon) handle(_ context.Context, req ipc.Request) ipc.Response {
 	case ipc.CmdQuit:
 		d.Quit()
 		return ipc.Response{}
-	case ipc.CmdCaptureArea, ipc.CmdCaptureScreen:
+	case ipc.CmdCaptureArea, ipc.CmdCaptureScreen, ipc.CmdRecordArea, ipc.CmdRecordScreen, ipc.CmdRecordStop:
 		path, err := d.capture(req)
 		switch {
 		case errors.Is(err, ErrCancelled):
@@ -127,6 +133,14 @@ func (d *Daemon) handle(_ context.Context, req ipc.Request) ipc.Response {
 // capture runs one capture with the current config and the request's
 // overrides.
 func (d *Daemon) capture(req ipc.Request) (string, error) {
+	recordCmd := req.Command == ipc.CmdRecordArea || req.Command == ipc.CmdRecordScreen
+	// A record command during a recording stops it (hotkey toggle).
+	if req.Command == ipc.CmdRecordStop || (recordCmd && d.recording()) {
+		if !d.stopRecording() {
+			return "", errors.New("nothing is being recorded")
+		}
+		return "", nil
+	}
 	if !d.busy.CompareAndSwap(false, true) {
 		return "", ErrBusy
 	}
@@ -140,17 +154,55 @@ func (d *Daemon) capture(req ipc.Request) (string, error) {
 		}
 		cfg.Backend = b
 	}
-	opts := CaptureAreaOptions{Config: cfg, NoSave: req.NoSave}
-	var (
-		res CaptureAreaResult
-		err error
-	)
-	if req.Command == ipc.CmdCaptureScreen {
-		res, err = CaptureFullScreen(d.ctx, opts)
-	} else {
-		res, err = CaptureArea(d.ctx, opts)
+	switch req.Command {
+	case ipc.CmdRecordArea, ipc.CmdRecordScreen:
+		stop := d.beginRecording()
+		defer d.endRecording()
+		return Record(d.ctx, RecordOptions{Config: cfg, FullScreen: req.Command == ipc.CmdRecordScreen, NoSave: req.NoSave, Stop: stop})
+	case ipc.CmdCaptureScreen:
+		res, err := CaptureFullScreen(d.ctx, CaptureAreaOptions{Config: cfg, NoSave: req.NoSave})
+		return res.Path, err
+	default:
+		res, err := CaptureArea(d.ctx, CaptureAreaOptions{Config: cfg, NoSave: req.NoSave})
+		return res.Path, err
 	}
-	return res.Path, err
+}
+
+// beginRecording marks a recording as running and returns the channel
+// that stopRecording closes.
+func (d *Daemon) beginRecording() <-chan struct{} {
+	d.recMu.Lock()
+	defer d.recMu.Unlock()
+	d.recStop = make(chan struct{})
+	return d.recStop
+}
+
+func (d *Daemon) endRecording() {
+	d.recMu.Lock()
+	defer d.recMu.Unlock()
+	d.recStop = nil
+}
+
+func (d *Daemon) recording() bool {
+	d.recMu.Lock()
+	defer d.recMu.Unlock()
+	return d.recStop != nil
+}
+
+// stopRecording asks the running recording to stop and save. It reports
+// whether a recording was running.
+func (d *Daemon) stopRecording() bool {
+	d.recMu.Lock()
+	defer d.recMu.Unlock()
+	if d.recStop == nil {
+		return false
+	}
+	select {
+	case <-d.recStop: // already requested
+	default:
+		close(d.recStop)
+	}
+	return true
 }
 
 // reloadConfig re-reads the config so edits apply without a restart. An
@@ -197,6 +249,8 @@ func hotkeyBindings(cfg config.Config) []hotkey.Binding {
 	return []hotkey.Binding{
 		{ID: string(ipc.CmdCaptureArea), Description: "Capture an area or window", Key: parse(cfg.Hotkeys.CaptureArea)},
 		{ID: string(ipc.CmdCaptureScreen), Description: "Capture all screens", Key: parse(cfg.Hotkeys.CaptureScreen)},
+		{ID: string(ipc.CmdRecordArea), Description: "Record an area (press again to stop)", Key: parse(cfg.Hotkeys.RecordArea)},
+		{ID: string(ipc.CmdRecordScreen), Description: "Record all screens (press again to stop)", Key: parse(cfg.Hotkeys.RecordScreen)},
 	}
 }
 

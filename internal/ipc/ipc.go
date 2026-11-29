@@ -29,10 +29,16 @@ const (
 	CmdCaptureArea   Command = "capture-area"
 	CmdCaptureScreen Command = "capture-screen"
 	CmdSettings      Command = "settings"
+	CmdRecordArea    Command = "record-area"
+	CmdRecordScreen  Command = "record-screen"
+	CmdRecordStop    Command = "record-stop"
 	CmdQuit          Command = "quit"
 )
 
-var commands = []Command{CmdPing, CmdCaptureArea, CmdCaptureScreen, CmdSettings, CmdQuit}
+var commands = []Command{
+	CmdPing, CmdCaptureArea, CmdCaptureScreen, CmdSettings, CmdQuit,
+	CmdRecordArea, CmdRecordScreen, CmdRecordStop,
+}
 
 // Request is sent by a client.
 type Request struct {

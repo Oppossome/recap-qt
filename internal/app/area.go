@@ -105,7 +105,7 @@ func finishCapture(ctx context.Context, opts CaptureAreaOptions, img *image.RGBA
 	if !popup {
 		return path, nil
 	}
-	err := quickaccess.Show(ctx,
+	_, err := quickaccess.Show(ctx,
 		quickaccess.Item{Image: img, SavedPath: path},
 		quickaccess.Options{Timeout: cfg.PopupTimeout.Duration},
 		quickaccess.Actions{Copy: clipboard.WriteImage, Save: saveImage})

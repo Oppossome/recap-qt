@@ -27,7 +27,7 @@ pkgs.mkShell {
     libffi
 
     # Runtime tools goshot shells out to.
-    ffmpeg
+    ffmpeg-full # the default ffmpeg lacks x11grab (no libxcb)
     tesseract
     wl-clipboard
     xclip
@@ -43,4 +43,12 @@ pkgs.mkShell {
 
   CGO_ENABLED = "1";
   LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath guiLibs;
+
+  # nix-shell points TMPDIR at a per-shell /tmp/nix-shell-* dir that it deletes
+  # on exit. Tools that capture this env (e.g. the VS Code Nix Env Selector)
+  # outlive the shell and keep the dead path, breaking `go` ("creating work
+  # dir"). Use the system temp dir instead.
+  shellHook = ''
+    export TMPDIR=/tmp TMP=/tmp TEMP=/tmp TEMPDIR=/tmp
+  '';
 }

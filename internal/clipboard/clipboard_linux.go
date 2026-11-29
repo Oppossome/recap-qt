@@ -75,3 +75,13 @@ func run(ctx context.Context, t tool, mime string, stdin io.Reader) error {
 	}
 	return nil
 }
+
+// WriteFile puts a file on the clipboard as text/uri-list, which file
+// managers and chat apps paste as the file itself.
+func WriteFile(ctx context.Context, path string) error {
+	t, err := selectTool(os.Getenv)
+	if err != nil {
+		return err
+	}
+	return run(ctx, t, "text/uri-list", strings.NewReader(uriList([]string{path})))
+}

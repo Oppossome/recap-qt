@@ -119,3 +119,20 @@ func setData(format uintptr, data []byte) error {
 	}
 	return nil // the system owns h now
 }
+
+const cfHDROP = 15
+
+// WriteFile puts a file on the clipboard as CF_HDROP, which Explorer and
+// chat apps paste as the file itself.
+func WriteFile(ctx context.Context, path string) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := openClipboard(ctx); err != nil {
+		return err
+	}
+	defer func() { _, _, _ = procCloseClipboard.Call() }()
+	if r, _, err := procEmptyClipboard.Call(); r == 0 {
+		return fmt.Errorf("clipboard: EmptyClipboard: %w", err)
+	}
+	return setData(cfHDROP, dropFiles([]string{path}))
+}

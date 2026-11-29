@@ -58,3 +58,22 @@ func TestFormRunsConfigValidation(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestFormRecordingSettings(t *testing.T) {
+	f := FormFromConfig(config.Default(), false)
+	if f.RecordFormat != "mp4" || f.CountdownSecs != "3" || f.HotkeyRecArea != "Ctrl+Print" {
+		t.Fatalf("form = %+v", f)
+	}
+	f.RecordFormat, f.CountdownSecs, f.HotkeyRecScreen = "gif", "0", "ctrl+shift+print"
+	cfg, err := f.ToConfig(config.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Recording.Format != config.RecordGIF || cfg.Recording.Countdown.Duration != 0 || cfg.Hotkeys.RecordScreen != "Ctrl+Shift+Print" {
+		t.Fatalf("cfg = %+v", cfg)
+	}
+	f.RecordFormat = "avi"
+	if _, err := f.ToConfig(config.Default()); err == nil {
+		t.Fatal("bad recording format: expected error")
+	}
+}

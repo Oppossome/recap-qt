@@ -52,6 +52,12 @@ type monitorInfo struct {
 // monitor under the cursor, makes it topmost, keeps it out of the taskbar
 // and stops it from taking focus.
 func PlacePopup(ev app.ViewEvent, slot int, scale float32) error {
+	return Place(ev, PopupPosition(slot, scale))
+}
+
+// Place moves a window to position on the monitor under the pointer and keeps
+// it above other windows.
+func Place(ev app.ViewEvent, position Position) error {
 	e, ok := ev.(app.Win32ViewEvent)
 	if !ok || e.HWND == 0 {
 		return fmt.Errorf("unsupported view event %T", ev)
@@ -79,7 +85,7 @@ func PlacePopup(ev app.ViewEvent, slot int, scale float32) error {
 
 	work := image.Rect(int(info.RcWork.Left), int(info.RcWork.Top), int(info.RcWork.Right), int(info.RcWork.Bottom))
 	size := image.Pt(int(wr.Right-wr.Left), int(wr.Bottom-wr.Top))
-	pos := BottomLeft(work, size, int(PopupMargin*scale), int(PopupGap*scale), slot)
+	pos := position(work, size)
 	if r, _, err := procSetWindowPos.Call(hwnd, hwndTopmost, uintptr(pos.X), uintptr(pos.Y), 0, 0,
 		swpNoSize|swpNoActivate|swpFrameChanged); r == 0 {
 		return fmt.Errorf("SetWindowPos: %w", err)

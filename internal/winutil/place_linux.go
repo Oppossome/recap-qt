@@ -19,9 +19,15 @@ var ErrCompositorPlaced = errors.New("window placement is controlled by the comp
 // the pointer and keeps it above other windows. scale converts the layout
 // constants to device pixels.
 func PlacePopup(ev app.ViewEvent, slot int, scale float32) error {
+	return Place(ev, PopupPosition(slot, scale))
+}
+
+// Place moves a window to position on the monitor under the pointer and keeps
+// it above other windows.
+func Place(ev app.ViewEvent, position Position) error {
 	switch e := ev.(type) {
 	case app.X11ViewEvent:
-		return placeX11(xproto.Window(e.Window), slot, scale)
+		return placeX11(xproto.Window(e.Window), position)
 	case app.WaylandViewEvent:
 		return ErrCompositorPlaced
 	default:
@@ -29,7 +35,7 @@ func PlacePopup(ev app.ViewEvent, slot int, scale float32) error {
 	}
 }
 
-func placeX11(win xproto.Window, slot int, scale float32) error {
+func placeX11(win xproto.Window, position Position) error {
 	conn, err := xgb.NewConn()
 	if err != nil {
 		return fmt.Errorf("connect to X server: %w", err)
@@ -52,8 +58,7 @@ func placeX11(win xproto.Window, slot int, scale float32) error {
 	if err != nil {
 		return fmt.Errorf("popup geometry: %w", err)
 	}
-	margin, gap := int(PopupMargin*scale), int(PopupGap*scale)
-	pos := BottomLeft(work, image.Pt(int(geo.Width), int(geo.Height)), margin, gap, slot)
+	pos := position(work, image.Pt(int(geo.Width), int(geo.Height)))
 	if err := xproto.ConfigureWindowChecked(conn, win, xproto.ConfigWindowX|xproto.ConfigWindowY,
 		[]uint32{uint32(int32(pos.X)), uint32(int32(pos.Y))}).Check(); err != nil {
 		return fmt.Errorf("move popup: %w", err)

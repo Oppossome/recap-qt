@@ -34,6 +34,9 @@ type Input struct {
 	Image *image.RGBA
 	// Windows are snappable window rectangles in image pixels, topmost first.
 	Windows []image.Rectangle
+	// SelectOnly finishes as soon as an area is chosen, skipping annotation
+	// (used to pick a region to record). Result.Image is then nil.
+	SelectOnly bool
 }
 
 // Action is how the user finished an annotated capture.
@@ -126,6 +129,7 @@ type overlayUI struct {
 	focused   bool
 
 	annotation annotationState
+	selectOnly bool
 	result     Result
 	resultErr  error
 }
@@ -134,12 +138,13 @@ func newOverlayUI(in Input) *overlayUI {
 	loupe := paint.NewImageOp(in.Image)
 	loupe.Filter = paint.FilterNearest
 	return &overlayUI{
-		model:     NewModel(in.Image.Rect, in.Windows),
-		imgSize:   in.Image.Rect.Size(),
-		img:       paint.NewImageOp(in.Image),
-		imgPixels: in.Image,
-		loupeImg:  loupe,
-		th:        ui.NewTheme(),
+		model:      NewModel(in.Image.Rect, in.Windows),
+		selectOnly: in.SelectOnly,
+		imgSize:    in.Image.Rect.Size(),
+		img:        paint.NewImageOp(in.Image),
+		imgPixels:  in.Image,
+		loupeImg:   loupe,
+		th:         ui.NewTheme(),
 	}
 }
 
@@ -170,8 +175,13 @@ func (o *overlayUI) layout(gtx layout.Context) outcome {
 	switch o.handleInput(gtx, full, v) {
 	case outcomeCancelled:
 		return outcomeCancelled
-	case outcomeFinished: // a selection was made: annotate it next frame
+	case outcomeFinished: // a selection was made
 		sel, _ := o.model.Done()
+		if o.selectOnly {
+			o.result = Result{Rect: sel}
+			return outcomeFinished
+		}
+		// Annotate it from the next frame.
 		o.startAnnotating(sel)
 		gtx.Execute(op.InvalidateCmd{})
 		return outcomePending

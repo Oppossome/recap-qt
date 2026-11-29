@@ -74,6 +74,8 @@ type settingsUI struct {
 	opts Options
 
 	saveDir, popupSecs, hkArea, hkScreen widget.Editor
+	hkRecArea, hkRecScreen, countdown    widget.Editor
+	recFormat                            widget.Enum
 	format, backend                      widget.Enum
 	save, copy, popup, login             widget.Bool
 	saveBtn, cancelBtn                   widget.Clickable
@@ -87,13 +89,17 @@ func newSettingsUI(opts Options) *settingsUI {
 	s := &settingsUI{th: ui.NewTheme(), opts: opts}
 	s.list.Axis = layout.Vertical
 	f := FormFromConfig(opts.Config, opts.StartAtLogin)
-	for _, ed := range []*widget.Editor{&s.saveDir, &s.popupSecs, &s.hkArea, &s.hkScreen} {
+	for _, ed := range []*widget.Editor{&s.saveDir, &s.popupSecs, &s.hkArea, &s.hkScreen, &s.hkRecArea, &s.hkRecScreen, &s.countdown} {
 		ed.SingleLine = true
 	}
 	s.saveDir.SetText(f.SaveDir)
 	s.popupSecs.SetText(f.PopupSeconds)
 	s.hkArea.SetText(f.HotkeyArea)
 	s.hkScreen.SetText(f.HotkeyScreen)
+	s.hkRecArea.SetText(f.HotkeyRecArea)
+	s.hkRecScreen.SetText(f.HotkeyRecScreen)
+	s.countdown.SetText(f.CountdownSecs)
+	s.recFormat.Value = f.RecordFormat
 	s.format.Value = f.Format
 	s.backend.Value = f.Backend
 	s.save.Value, s.copy.Value, s.popup.Value, s.login.Value = f.Save, f.Copy, f.ShowPopup, f.StartAtLogin
@@ -102,16 +108,20 @@ func newSettingsUI(opts Options) *settingsUI {
 
 func (s *settingsUI) form() Form {
 	return Form{
-		SaveDir:      s.saveDir.Text(),
-		Format:       s.format.Value,
-		PopupSeconds: s.popupSecs.Text(),
-		Save:         s.save.Value,
-		Copy:         s.copy.Value,
-		ShowPopup:    s.popup.Value,
-		HotkeyArea:   s.hkArea.Text(),
-		HotkeyScreen: s.hkScreen.Text(),
-		Backend:      s.backend.Value,
-		StartAtLogin: s.login.Value,
+		SaveDir:         s.saveDir.Text(),
+		Format:          s.format.Value,
+		PopupSeconds:    s.popupSecs.Text(),
+		Save:            s.save.Value,
+		Copy:            s.copy.Value,
+		ShowPopup:       s.popup.Value,
+		HotkeyArea:      s.hkArea.Text(),
+		HotkeyScreen:    s.hkScreen.Text(),
+		HotkeyRecArea:   s.hkRecArea.Text(),
+		HotkeyRecScreen: s.hkRecScreen.Text(),
+		RecordFormat:    s.recFormat.Value,
+		CountdownSecs:   s.countdown.Text(),
+		Backend:         s.backend.Value,
+		StartAtLogin:    s.login.Value,
 	}
 }
 
@@ -172,6 +182,11 @@ func (s *settingsUI) layout(gtx layout.Context) {
 		s.heading("Hotkeys"),
 		s.field("Capture area", "e.g. Print or Ctrl+Shift+4; empty disables", s.editor(&s.hkArea, "Print", hotkeyError(s.hkArea.Text()))),
 		s.field("Capture screen", "", s.editor(&s.hkScreen, "Shift+Print", hotkeyError(s.hkScreen.Text()))),
+		s.field("Record area", "press again while recording to stop", s.editor(&s.hkRecArea, "Ctrl+Print", hotkeyError(s.hkRecArea.Text()))),
+		s.field("Record screen", "", s.editor(&s.hkRecScreen, "", hotkeyError(s.hkRecScreen.Text()))),
+		s.heading("Recording"),
+		s.field("Format", "GIFs are converted from the MP4 when you stop", s.radios(&s.recFormat, [][2]string{{"mp4", "MP4"}, {"gif", "GIF"}})),
+		s.field("Countdown (seconds)", "0 starts immediately", s.editor(&s.countdown, "3", "")),
 		s.heading("General"),
 		s.check(&s.login, "Start goshot when I log in"),
 		s.field("Capture backend", "auto picks the best one for your desktop", s.radios(&s.backend, backendChoices())),

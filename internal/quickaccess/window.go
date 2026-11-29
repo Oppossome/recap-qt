@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,9 +34,18 @@ import (
 
 // Item is a finished capture.
 type Item struct {
+	// Image is the capture, or a recording's thumbnail when Video is set.
 	Image *image.RGBA
 	// SavedPath is the file the capture was already written to, if any.
 	SavedPath string
+	// Video is set for recordings: Copy and Save then act on the file.
+	Video *Video
+}
+
+// Video describes a recording shown in the popup.
+type Video struct {
+	Path     string
+	Duration time.Duration
 }
 
 // Actions performs the popup's operations; injected so this package does not
@@ -44,6 +54,11 @@ type Actions struct {
 	Copy func(ctx context.Context, img image.Image) error
 	// Save writes the image and returns the path it was written to.
 	Save func(img image.Image) (string, error)
+	// CopyFile and SaveFile handle recordings (Video items).
+	CopyFile func(ctx context.Context, path string) error
+	SaveFile func(path string) (string, error)
+	// CanTrim offers Trim… for recordings; Show then returns Trim.
+	CanTrim bool
 }
 
 // Options configures the popup.
@@ -95,10 +110,22 @@ func popupHeightDp(imgW, imgH int) int {
 	return max(popupMinHeightDp, min(h, popupMaxHeightDp))
 }
 
-// Show displays the popup and blocks until it is dismissed.
-func Show(ctx context.Context, item Item, opts Options, actions Actions) error {
+// Outcome is how the popup closed.
+type Outcome int
+
+// Popup outcomes.
+const (
+	// Dismissed means closed or timed out.
+	Dismissed Outcome = iota
+	// Trim means the user chose Trim… on a recording.
+	Trim
+)
+
+// Show displays the popup and blocks until it is dismissed or the user asks
+// to trim a recording.
+func Show(ctx context.Context, item Item, opts Options, actions Actions) (Outcome, error) {
 	if item.Image == nil || item.Image.Rect.Empty() {
-		return errors.New("quickaccess: no image")
+		return Dismissed, errors.New("quickaccess: no image")
 	}
 	height := unit.Dp(popupHeightDp(item.Image.Rect.Dx(), item.Image.Rect.Dy()))
 	w := new(app.Window)
@@ -125,9 +152,12 @@ func Show(ctx context.Context, item Item, opts Options, actions Actions) error {
 		case app.DestroyEvent:
 			p.wait()
 			if e.Err != nil {
-				return fmt.Errorf("quick access window: %w", e.Err)
+				return Dismissed, fmt.Errorf("quick access window: %w", e.Err)
 			}
-			return nil
+			if p.trim {
+				return Trim, nil
+			}
+			return Dismissed, nil
 		case app.ViewEvent:
 			view = e
 		case app.FrameEvent:
@@ -168,16 +198,17 @@ type popup struct {
 	focused bool
 	hovered bool
 
-	menuOpen           bool
-	menuBtn, closeBtn  widget.Clickable
-	copyItem, saveItem widget.Clickable
-	invalidate         func()
-	tasks              sync.WaitGroup
-	mu                 sync.Mutex
-	status             string
-	statusUntil        time.Time
-	savedPath          string
-	busy               bool
+	menuOpen                     bool
+	menuBtn, closeBtn            widget.Clickable
+	copyItem, saveItem, trimItem widget.Clickable
+	trim                         bool // closing to open the trim window
+	invalidate                   func()
+	tasks                        sync.WaitGroup
+	mu                           sync.Mutex
+	status                       string
+	statusUntil                  time.Time
+	savedPath                    string
+	busy                         bool
 }
 
 func newPopup(ctx context.Context, item Item, opts Options, actions Actions, invalidate func()) *popup {
@@ -242,7 +273,13 @@ func (p *popup) run(fn func() (string, error)) {
 
 func (p *popup) copy() {
 	p.run(func() (string, error) {
-		if err := p.actions.Copy(p.ctx, p.item.Image); err != nil {
+		var err error
+		if p.item.Video != nil {
+			err = p.actions.CopyFile(p.ctx, p.item.Video.Path)
+		} else {
+			err = p.actions.Copy(p.ctx, p.item.Image)
+		}
+		if err != nil {
 			return "", err
 		}
 		return "Copied to clipboard", nil
@@ -257,7 +294,15 @@ func (p *popup) save() {
 		return
 	}
 	p.run(func() (string, error) {
-		path, err := p.actions.Save(p.item.Image)
+		var (
+			path string
+			err  error
+		)
+		if p.item.Video != nil {
+			path, err = p.actions.SaveFile(p.item.Video.Path)
+		} else {
+			path, err = p.actions.Save(p.item.Image)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -286,6 +331,10 @@ func (p *popup) layout(gtx layout.Context) bool {
 		p.menuOpen = false
 		p.copy()
 	}
+	if p.trimItem.Clicked(gtx) && p.canTrim() {
+		p.trim = true
+		return true
+	}
 	if p.saveItem.Clicked(gtx) {
 		p.menuOpen = false
 		p.save()
@@ -304,6 +353,7 @@ func (p *popup) layout(gtx layout.Context) bool {
 
 	paint.FillShape(gtx.Ops, popupBgColor, clip.Rect(full).Op())
 	p.layoutImage(gtx, full)
+	p.layoutVideoBadge(gtx, full)
 	p.layoutToast(gtx, full, now)
 
 	// Remaining-time indicator in the mat below the image.
@@ -342,6 +392,7 @@ func (p *popup) handleInput(gtx layout.Context, full image.Rectangle) bool {
 			key.Filter{Focus: p, Name: key.NameEscape},
 			key.Filter{Focus: p, Name: "C", Required: key.ModShortcut},
 			key.Filter{Focus: p, Name: "S", Required: key.ModShortcut},
+			key.Filter{Focus: p, Name: "T", Required: key.ModShortcut},
 		)
 		if !ok {
 			return false
@@ -369,6 +420,11 @@ func (p *popup) handleInput(gtx layout.Context, full image.Rectangle) bool {
 				p.menuOpen = false
 			case "C":
 				p.copy()
+			case "T":
+				if p.canTrim() {
+					p.trim = true
+					return true
+				}
 			case "S":
 				p.save()
 			}
@@ -452,14 +508,18 @@ func (p *popup) layoutControls(gtx layout.Context, full image.Rectangle) {
 	if saved {
 		saveLabel = "Saved"
 	}
-	items := []struct {
+	type menuEntry struct {
 		btn      *widget.Clickable
 		label    string
 		shortcut string
 		enabled  bool
-	}{
+	}
+	items := []menuEntry{
 		{&p.copyItem, "Copy", "Ctrl+C", !busy},
 		{&p.saveItem, saveLabel, "Ctrl+S", !busy && !saved},
+	}
+	if p.canTrim() {
+		items = append(items, menuEntry{&p.trimItem, "Trim…", "Ctrl+T", !busy})
 	}
 
 	itemH, menuW := gtx.Dp(30), gtx.Dp(150)
@@ -542,3 +602,32 @@ func (p *popup) centredLabel(gtx layout.Context, text string, size unit.Sp, c co
 	call.Add(gtx.Ops)
 	st.Pop()
 }
+
+// layoutVideoBadge marks recordings with a play symbol and their length.
+func (p *popup) layoutVideoBadge(gtx layout.Context, full image.Rectangle) {
+	v := p.item.Video
+	if v == nil {
+		return
+	}
+	secs := int(v.Duration.Round(time.Second).Seconds())
+	label := fmt.Sprintf("▶ %d:%02d", secs/60, secs%60)
+	if ext := strings.ToUpper(strings.TrimPrefix(filepath.Ext(v.Path), ".")); ext != "" {
+		label += "  " + ext
+	}
+	img := p.imageRect(gtx, full)
+	pad := image.Pt(gtx.Dp(8), gtx.Dp(4))
+	macro := op.Record(gtx.Ops)
+	l := material.Label(p.th, unit.Sp(12), label)
+	l.Color = ui.Text
+	dims := l.Layout(gtx)
+	call := macro.Stop()
+	size := dims.Size.Add(pad.Mul(2))
+	pos := img.Min.Add(image.Pt(gtx.Dp(6), gtx.Dp(6)))
+	ui.FillRRect(gtx.Ops, image.Rectangle{Min: pos, Max: pos.Add(size)}, gtx.Dp(4), chipColor)
+	st := op.Offset(pos.Add(pad)).Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	st.Pop()
+}
+
+// canTrim reports whether Trim… applies to this item.
+func (p *popup) canTrim() bool { return p.item.Video != nil && p.actions.CanTrim }

@@ -2,7 +2,7 @@
 
 An open-source screenshot and screen-recording tool for **Linux** (Wayland and X11) and **Windows**, inspired by CleanShot X.
 
-> Status: early development. Capture with in-place annotation, the Quick Access popup, and the background daemon (tray, hotkeys, settings, autostart) work.
+> Status: early development. Capture with in-place annotation, screen recording (MP4/GIF, pause/resume, trim), the Quick Access popup, and the background daemon (tray, hotkeys, settings, autostart) work.
 
 ## Planned features
 - Area, window and full-screen capture with a frozen-screen selection overlay, magnifier and window snapping
@@ -20,6 +20,9 @@ goshot capture area --no-save         # Enter copies without saving; the popup s
 goshot capture screen                 # save all screens to the screenshot folder
 goshot capture screen -o shot.jpg -c  # save to a file and copy to the clipboard
 goshot capture screen -c --no-save    # clipboard only
+goshot record area                    # select an area and record it (bar: pause/resume, restart, stop, cancel)
+goshot record screen                  # record all screens
+goshot record stop                    # stop the daemon's recording and save it
 goshot settings                       # open the settings window
 goshot quit                           # stop the daemon
 goshot -v -config my.toml ...         # debug logging, alternative config file
@@ -29,7 +32,8 @@ goshot -v -config my.toml ...         # debug logging, alternative config file
 
 Run `goshot` (or `goshot daemon`) once, or turn on **Start goshot when I log in** in Settings. Only one daemon runs per user. A second `goshot` reports that one is already running.
 
-- **Tray menu:** Capture Area, Capture Screen, Open Screenshots Folder, Settings…, Quit.
+- **Tray menu:** Capture Area, Capture Screen, Record Area, Record Screen, Stop Recording, Open Screenshots Folder, Settings…, Quit.
+- **Recording:** a countdown, then a bar at the top of the screen with the timer (pauses excluded), Pause/Resume, Restart, Stop and Cancel. Pressing the record hotkey (default **Ctrl+Print**) again stops it. The popup offers Copy (as a file), Save and **Trim…**: a preview with play/scrub/frame-step, a filmstrip and in/out handles. Recording needs `ffmpeg`; on Wayland it also needs `gst-launch-1.0` with the PipeWire plugin and the desktop's ScreenCast portal.
 - **Hotkeys:** **Print** captures an area and **Shift+Print** captures the full screen. You can change both in Settings.
   - X11 and Windows register them directly.
   - On Wayland they use the desktop's GlobalShortcuts portal, and the desktop may ask you to confirm. If the portal isn't available, goshot shows a notification. Instead, bind `goshot capture area` in your desktop's keyboard shortcut settings; it hands the capture to the running daemon.
@@ -53,6 +57,14 @@ show_popup = true
 [hotkeys]         # empty string disables a hotkey
 capture_area = "Print"
 capture_screen = "Shift+Print"
+record_area = "Ctrl+Print"   # press again to stop
+record_screen = ""
+
+[recording]
+format = "mp4"    # mp4 or gif
+fps = 30
+cursor = true
+countdown = "3s"
 ```
 ### Capture backends
 

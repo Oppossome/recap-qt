@@ -130,3 +130,20 @@ func TestHandToolDragsSelection(t *testing.T) {
 		t.Fatalf("shape min = %v, want (120,100)", got)
 	}
 }
+
+func TestSelectOnlyFinishesOnSelection(t *testing.T) {
+	o := newOverlayUI(Input{Image: image.NewRGBA(image.Rect(0, 0, 1200, 900)), SelectOnly: true})
+	var r input.Router
+	frames(o, &r, 2)
+	r.Queue(
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(100, 100)},
+		pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(400, 300)},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: f32.Pt(400, 300)},
+	)
+	if res := frames(o, &r, 1); res != outcomeFinished {
+		t.Fatalf("outcome %v, want finished", res)
+	}
+	if o.annotation.active || o.result.Rect != image.Rect(100, 100, 401, 301) || o.result.Image != nil {
+		t.Fatalf("annotating %v result %+v", o.annotation.active, o.result)
+	}
+}
