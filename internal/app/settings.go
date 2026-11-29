@@ -4,9 +4,9 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/Oppossome/goshot/internal/autostart"
 	"github.com/Oppossome/goshot/internal/config"
-	"github.com/Oppossome/goshot/internal/settings"
+	"github.com/Oppossome/goshot/internal/gui/settings"
+	"github.com/Oppossome/goshot/internal/platform/autostart"
 )
 
 // ShowSettings opens the settings window for the config at path and blocks

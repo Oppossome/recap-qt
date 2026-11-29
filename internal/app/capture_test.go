@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/Oppossome/goshot/internal/config"
-	"github.com/Oppossome/goshot/internal/overlay"
+	"github.com/Oppossome/goshot/internal/gui/overlay"
 )
 
 func TestCaptureScreenOptionsValidate(t *testing.T) {

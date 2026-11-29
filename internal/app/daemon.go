@@ -8,12 +8,12 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/Oppossome/goshot/internal/capture"
 	"github.com/Oppossome/goshot/internal/config"
-	"github.com/Oppossome/goshot/internal/hotkey"
 	"github.com/Oppossome/goshot/internal/ipc"
-	"github.com/Oppossome/goshot/internal/notify"
-	"github.com/Oppossome/goshot/internal/tray"
+	"github.com/Oppossome/goshot/internal/platform/capture"
+	"github.com/Oppossome/goshot/internal/platform/hotkey"
+	"github.com/Oppossome/goshot/internal/platform/notify"
+	"github.com/Oppossome/goshot/internal/platform/tray"
 )
 
 // ErrBusy is returned when a capture is requested while one is running.
@@ -260,12 +260,7 @@ func hotkeyBindings(cfg config.Config) []hotkey.Binding {
 func (d *Daemon) applyHotkeys(cfg config.Config) {
 	d.hotkeysMu.Lock()
 	defer d.hotkeysMu.Unlock()
-	if d.hotkeys != nil {
-		if err := d.hotkeys.Close(); err != nil {
-			slog.Warn("unregister hotkeys", "err", err)
-		}
-		d.hotkeys = nil
-	}
+	d.closeHotkeysLocked()
 	mgr, err := hotkey.Register(d.ctx, hotkeyBindings(cfg), func(id string) { d.Trigger(ipc.Command(id)) })
 	d.hotkeys = mgr
 	switch {
@@ -283,6 +278,11 @@ func (d *Daemon) applyHotkeys(cfg config.Config) {
 func (d *Daemon) closeHotkeys() {
 	d.hotkeysMu.Lock()
 	defer d.hotkeysMu.Unlock()
+	d.closeHotkeysLocked()
+}
+
+// closeHotkeysLocked unregisters the current hotkeys. d.hotkeysMu must be held.
+func (d *Daemon) closeHotkeysLocked() {
 	if d.hotkeys != nil {
 		if err := d.hotkeys.Close(); err != nil {
 			slog.Warn("unregister hotkeys", "err", err)

@@ -13,9 +13,9 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/Oppossome/goshot/internal/capture"
-	"github.com/Oppossome/goshot/internal/hotkey"
 	"github.com/Oppossome/goshot/internal/output"
+	"github.com/Oppossome/goshot/internal/platform/capture"
+	"github.com/Oppossome/goshot/internal/platform/hotkey"
 )
 
 // Config is goshot's user configuration.

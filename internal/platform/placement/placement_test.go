@@ -1,0 +1,54 @@
+package placement
+
+import (
+	"image"
+	"testing"
+)
+
+func TestBottomLeft(t *testing.T) {
+	work := image.Rect(0, 0, 1920, 1040) // taskbar below 1040
+	size := image.Pt(300, 200)
+	cases := []struct {
+		name string
+		work image.Rectangle
+		slot int
+		want image.Point
+	}{
+		{"slot 0", work, 0, image.Pt(16, 1040-16-200)},
+		{"slot 1 stacks above", work, 1, image.Pt(16, 1040-16-200-212)},
+		{"second monitor with offset", image.Rect(1920, 100, 3840, 1180), 0, image.Pt(1936, 1180-16-200)},
+		{"too many slots clamps to top", work, 10, image.Pt(16, 0)},
+		{"work area smaller than popup", image.Rect(0, 0, 200, 100), 0, image.Pt(0, 0)},
+	}
+	for _, c := range cases {
+		if got := bottomLeft(c.work, size, popupMargin, popupGap, c.slot); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestContainingRect(t *testing.T) {
+	a, b := image.Rect(0, 0, 100, 100), image.Rect(100, 0, 200, 100)
+	if r, ok := containingRect([]image.Rectangle{a, b}, image.Pt(150, 50)); !ok || r != b {
+		t.Errorf("got %v %v", r, ok)
+	}
+	if r, ok := containingRect([]image.Rectangle{a, b}, image.Pt(500, 500)); !ok || r != a {
+		t.Errorf("fallback: got %v %v", r, ok)
+	}
+	if _, ok := containingRect(nil, image.Pt(0, 0)); ok {
+		t.Error("empty: expected !ok")
+	}
+}
+
+func TestTopCenter(t *testing.T) {
+	pos := TopCenter(12)
+	if got := pos(image.Rect(1920, 0, 3840, 1080), image.Pt(400, 50)); got != image.Pt(1920+760, 12) {
+		t.Errorf("got %v", got)
+	}
+	if got := pos(image.Rect(0, 30, 300, 1000), image.Pt(400, 50)); got != image.Pt(0, 42) {
+		t.Errorf("wider than work area: got %v", got)
+	}
+	if got := PopupPosition(1, 1)(image.Rect(0, 0, 1920, 1040), image.Pt(300, 200)); got != image.Pt(16, 1040-16-200-212) {
+		t.Errorf("popup slot 1: got %v", got)
+	}
+}

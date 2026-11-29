@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/Oppossome/goshot/internal/clipboard"
 	"github.com/Oppossome/goshot/internal/config"
 	"github.com/Oppossome/goshot/internal/output"
+	"github.com/Oppossome/goshot/internal/platform/clipboard"
 )
 
 // CaptureScreenOptions configures a non-interactive full-desktop capture.

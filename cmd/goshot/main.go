@@ -12,10 +12,10 @@ import (
 	"os/signal"
 
 	"github.com/Oppossome/goshot/internal/app"
-	"github.com/Oppossome/goshot/internal/capture"
 	"github.com/Oppossome/goshot/internal/config"
+	"github.com/Oppossome/goshot/internal/gui/ui"
 	"github.com/Oppossome/goshot/internal/ipc"
-	"github.com/Oppossome/goshot/internal/ui"
+	"github.com/Oppossome/goshot/internal/platform/capture"
 )
 
 var version = "dev"
@@ -230,27 +230,11 @@ func parseCaptureArea(args []string, stdout, stderr io.Writer, cfgPath func() (s
 	if err != nil {
 		return command{}, err
 	}
-	return command{gui: true, run: func(ctx context.Context) error {
-		if !*local {
-			path, ok, err := app.ForwardCapture(ctx, ipc.CmdCaptureArea, *noSave, string(backend))
-			if ok {
-				if err != nil {
-					return err
-				}
-				return printPath(stdout, path)
-			}
-			slog.Debug("no daemon running; capturing in this process")
-		}
-		cfg, err := loadConfig(cfgPath, backend)
-		if err != nil {
-			return err
-		}
-		res, err := app.CaptureArea(ctx, app.CaptureAreaOptions{Config: cfg, NoSave: *noSave})
-		if err != nil {
-			return err
-		}
-		return printPath(stdout, res.Path)
-	}}, nil
+	return forwardOrRunLocally(ipc.CmdCaptureArea, *noSave, *local, backend, stdout, cfgPath,
+		func(ctx context.Context, cfg config.Config) (string, error) {
+			res, err := app.CaptureArea(ctx, app.CaptureAreaOptions{Config: cfg, NoSave: *noSave})
+			return res.Path, err
+		}), nil
 }
 
 func parseRecord(args []string, stdout, stderr io.Writer, cfgPath func() (string, error)) (command, error) {
@@ -268,25 +252,37 @@ func parseRecord(args []string, stdout, stderr io.Writer, cfgPath func() (string
 	if fullScreen {
 		cmd = ipc.CmdRecordScreen
 	}
+	return forwardOrRunLocally(cmd, *noSave, *local, backend, stdout, cfgPath,
+		func(ctx context.Context, cfg config.Config) (string, error) {
+			return app.Record(ctx, app.RecordOptions{Config: cfg, FullScreen: fullScreen, NoSave: *noSave})
+		}), nil
+}
+
+// forwardOrRunLocally builds a GUI command that hands cmd to the running
+// daemon, or (with --local, or when no daemon runs) calls runLocal with the
+// loaded config. Either way it prints the saved path, if any.
+func forwardOrRunLocally(cmd ipc.Command, noSave, local bool, backend capture.Backend, stdout io.Writer,
+	cfgPath func() (string, error), runLocal func(context.Context, config.Config) (string, error),
+) command {
 	return command{gui: true, run: func(ctx context.Context) error {
-		if !*local {
-			path, ok, err := app.ForwardCapture(ctx, cmd, *noSave, string(backend))
+		if !local {
+			path, ok, err := app.ForwardCapture(ctx, cmd, noSave, string(backend))
 			if ok {
 				if err != nil {
 					return err
 				}
 				return printPath(stdout, path)
 			}
-			slog.Debug("no daemon running; recording in this process")
+			slog.Debug("no daemon running; running in this process", "command", cmd)
 		}
 		cfg, err := loadConfig(cfgPath, backend)
 		if err != nil {
 			return err
 		}
-		path, err := app.Record(ctx, app.RecordOptions{Config: cfg, FullScreen: fullScreen, NoSave: *noSave})
+		path, err := runLocal(ctx, cfg)
 		if err != nil {
 			return err
 		}
 		return printPath(stdout, path)
-	}}, nil
+	}}
 }

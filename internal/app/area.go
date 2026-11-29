@@ -7,12 +7,12 @@ import (
 	"image"
 	"log/slog"
 
-	"github.com/Oppossome/goshot/internal/capture"
-	"github.com/Oppossome/goshot/internal/clipboard"
 	"github.com/Oppossome/goshot/internal/config"
-	"github.com/Oppossome/goshot/internal/overlay"
-	"github.com/Oppossome/goshot/internal/quickaccess"
-	"github.com/Oppossome/goshot/internal/winutil"
+	"github.com/Oppossome/goshot/internal/gui/overlay"
+	"github.com/Oppossome/goshot/internal/gui/quickaccess"
+	"github.com/Oppossome/goshot/internal/platform/capture"
+	"github.com/Oppossome/goshot/internal/platform/clipboard"
+	"github.com/Oppossome/goshot/internal/platform/placement"
 )
 
 // ErrCancelled is returned when the user cancels an interactive capture.
@@ -69,9 +69,9 @@ func CaptureFullScreen(ctx context.Context, opts CaptureAreaOptions) (CaptureAre
 // startPopupPlacement prepares Quick Access popup positioning and returns
 // its cleanup.
 func startPopupPlacement() func() {
-	stop, err := winutil.StartPlacement()
+	stop, err := placement.StartPlacement()
 	switch {
-	case errors.Is(err, winutil.ErrCompositorPlaced):
+	case errors.Is(err, placement.ErrCompositorPlaced):
 		slog.Info("this compositor decides where the Quick Access popup appears")
 	case err != nil:
 		slog.Warn("Quick Access popup positioning unavailable; the compositor will place it", "err", err)

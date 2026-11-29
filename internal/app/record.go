@@ -13,13 +13,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Oppossome/goshot/internal/clipboard"
 	"github.com/Oppossome/goshot/internal/config"
-	"github.com/Oppossome/goshot/internal/overlay"
-	"github.com/Oppossome/goshot/internal/quickaccess"
-	"github.com/Oppossome/goshot/internal/record"
-	"github.com/Oppossome/goshot/internal/recordhud"
-	"github.com/Oppossome/goshot/internal/trim"
+	"github.com/Oppossome/goshot/internal/gui/overlay"
+	"github.com/Oppossome/goshot/internal/gui/quickaccess"
+	"github.com/Oppossome/goshot/internal/gui/recordhud"
+	"github.com/Oppossome/goshot/internal/gui/trim"
+	"github.com/Oppossome/goshot/internal/platform/clipboard"
+	"github.com/Oppossome/goshot/internal/platform/record"
 )
 
 // RecordOptions configures a screen recording.
