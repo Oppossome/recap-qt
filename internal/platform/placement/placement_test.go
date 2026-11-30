@@ -53,40 +53,6 @@ func TestTopCenter(t *testing.T) {
 	}
 }
 
-func TestPinTitle(t *testing.T) {
-	cases := []struct {
-		pin   Pin
-		title string
-	}{
-		{Pin{Slot: 2, HasOrigin: true, Origin: image.Pt(-1920, 340), Opacity: 70}, "goshot pin 2 at -1920,340 opacity 70"},
-		{Pin{Slot: 0, Opacity: 100}, "goshot pin 0 opacity 100"},
-	}
-	for _, c := range cases {
-		if got := PinTitle(c.pin); got != c.title {
-			t.Errorf("title = %q, want %q", got, c.title)
-		}
-		if got, ok := ParsePinTitle(c.title); !ok || got != c.pin {
-			t.Errorf("parse %q = %+v, %v", c.title, got, ok)
-		}
-	}
-	for _, bad := range []string{
-		"goshot quick access 0",
-		"goshot pin 2",
-		"goshot pin x at 1,2 opacity 3",
-		"goshot pin 2 at 1,2 opacity 70 extra",
-	} {
-		if _, ok := ParsePinTitle(bad); ok {
-			t.Errorf("%q: expected no match", bad)
-		}
-	}
-}
-
-func TestCenter(t *testing.T) {
-	if got := Center()(image.Rect(100, 0, 1100, 800), image.Pt(200, 100)); got != image.Pt(500, 350) {
-		t.Errorf("got %v", got)
-	}
-}
-
 func TestRecordingPartTitle(t *testing.T) {
 	cases := []struct {
 		part   RecordingPart
@@ -105,7 +71,7 @@ func TestRecordingPartTitle(t *testing.T) {
 			t.Errorf("ParseRecordingPartTitle(%q) = %q, %v, %v", c.title, part, origin, ok)
 		}
 	}
-	for _, bad := range []string{RecordingTitle, "goshot recording frame 4 at 1,2", "goshot recording bar", "goshot pin 0 opacity 100"} {
+	for _, bad := range []string{RecordingTitle, "goshot recording frame 4 at 1,2", "goshot recording bar"} {
 		if _, _, ok := ParseRecordingPartTitle(bad); ok {
 			t.Errorf("ParseRecordingPartTitle(%q) matched", bad)
 		}
@@ -128,7 +94,7 @@ func TestHandleConstructors(t *testing.T) {
 }
 
 func TestPlaceRejectsUnknownHandle(t *testing.T) {
-	if err := Place(Handle{}, Center()); err == nil {
+	if err := Place(Handle{}, TopCenter(0)); err == nil {
 		t.Error("Place(unknown handle) succeeded, want an error")
 	}
 }

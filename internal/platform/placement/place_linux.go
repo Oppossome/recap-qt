@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"math"
 	"os"
 
 	"github.com/jezek/xgb"
@@ -130,66 +129,10 @@ func internAtom(conn *xgb.Conn, name string) (xproto.Atom, error) {
 	return r.Atom, nil
 }
 
-// PlacePin moves a pin window to position (global screen pixels) and keeps
-// it above other windows. On Wayland the KWin script does this from the
-// title, so it returns ErrCompositorPlaced.
-func PlacePin(h Handle, position Position) error {
-	return Place(h, position)
-}
-
-// SetOpacity makes a window translucent (alpha 0–1). On KDE Wayland the
-// KWin script applies the opacity in the pin's title, so it returns
-// ErrCompositorPlaced; other Wayland compositors return ErrUnsupported.
-func SetOpacity(h Handle, alpha float64) error {
-	switch h.Kind {
-	case HandleX11:
-		return setOpacityX11(xproto.Window(h.XID), alpha)
-	case HandleWayland:
-		if detectPlacement(os.Getenv) == placementKWinScript {
-			return ErrCompositorPlaced
-		}
-		return fmt.Errorf("window opacity: %w", ErrUnsupported)
-	default:
-		return fmt.Errorf("unsupported window handle %v", h.Kind)
-	}
-}
-
-func setOpacityX11(win xproto.Window, alpha float64) error {
-	conn, err := xgb.NewConn()
-	if err != nil {
-		return fmt.Errorf("connect to X server: %w", err)
-	}
-	defer conn.Close()
-	atom, err := internAtom(conn, "_NET_WM_WINDOW_OPACITY")
-	if err != nil {
-		return err
-	}
-	v := uint32(math.Round(math.Max(0, math.Min(1, alpha)) * math.MaxUint32))
-	data := make([]byte, 4)
-	xgb.Put32(data, v)
-	if err := xproto.ChangePropertyChecked(conn, xproto.PropModeReplace, win, atom, xproto.AtomCardinal, 32, 1, data).Check(); err != nil {
-		return fmt.Errorf("set _NET_WM_WINDOW_OPACITY: %w", err)
-	}
-	return nil
-}
-
 // CanPlaceAt reports whether windows can be put at exact positions in this
 // session: on X11 directly, on KDE Wayland through the KWin script (titles
 // such as RecordingPartTitle). Other Wayland compositors place windows
 // themselves.
 func CanPlaceAt() bool {
 	return detectPlacement(os.Getenv) != placementCompositor
-}
-
-// CanSetOpacity reports whether SetOpacity can work for this window: on
-// X11 and on KDE Wayland (through the KWin script).
-func CanSetOpacity(h Handle) bool {
-	switch h.Kind {
-	case HandleX11:
-		return true
-	case HandleWayland:
-		return detectPlacement(os.Getenv) == placementKWinScript
-	default:
-		return false
-	}
 }

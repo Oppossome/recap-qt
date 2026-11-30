@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"path/filepath"
 
 	"github.com/Oppossome/goshot/internal/app"
 	"github.com/Oppossome/goshot/internal/config"
@@ -32,12 +31,11 @@ commands:
   record screen    record all screens
   record stop      stop the daemon's current recording and save it
   ocr              select an area and copy its text (needs tesseract)
-  pin FILE         float a PNG or JPEG image above other windows
   settings         open the settings window
   quit             stop the running daemon
   version          print the version
 
-capture area, ocr and pin use the running daemon when there is one.
+capture area and ocr use the running daemon when there is one.
 `
 
 // command is a parsed invocation ready to run.
@@ -139,8 +137,6 @@ func parse(args []string, stdout, stderr io.Writer) (command, error) {
 		return parseRecord(rest[1:], stdout, stderr, cfgPath)
 	case len(rest) >= 1 && rest[0] == "ocr":
 		return parseOCR(rest[1:], stdout, stderr, cfgPath)
-	case len(rest) >= 1 && rest[0] == "pin":
-		return parsePin(rest[1:], stderr, cfgPath)
 	case len(rest) == 1 && rest[0] == "quit":
 		return command{run: app.QuitDaemon}, nil
 	case len(rest) == 1 && rest[0] == "version":
@@ -331,38 +327,4 @@ func printText(w io.Writer, text string) error {
 		return fmt.Errorf("print text: %w", err)
 	}
 	return nil
-}
-
-func parsePin(args []string, stderr io.Writer, cfgPath func() (string, error)) (command, error) {
-	fs := flag.NewFlagSet("pin", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, "usage: goshot pin [--local] FILE.png|FILE.jpg") }
-	local := fs.Bool("local", false, "show the pin in this process even if the daemon is running")
-	if err := fs.Parse(args); err != nil {
-		return command{}, err
-	}
-	if fs.NArg() != 1 {
-		fs.Usage()
-		return command{}, flag.ErrHelp
-	}
-	path, err := filepath.Abs(fs.Arg(0))
-	if err != nil {
-		return command{}, fmt.Errorf("resolve %s: %w", fs.Arg(0), err)
-	}
-	if err := app.CheckImageFile(path); err != nil {
-		return command{}, err
-	}
-	return command{gui: true, run: func(ctx context.Context) error {
-		if !*local {
-			if ok, err := app.ForwardPin(ctx, path); ok {
-				return err
-			}
-			slog.Debug("no daemon running; pinning in this process")
-		}
-		cfg, err := loadConfig(cfgPath, "")
-		if err != nil {
-			return err
-		}
-		return app.PinFile(ctx, path, app.PinLocally(cfg))
-	}}, nil
 }

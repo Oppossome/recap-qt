@@ -103,8 +103,6 @@ const (
 	ActionNone Action = iota
 	// ActionCommit saves, copies and shows the Quick Access popup (Enter).
 	ActionCommit
-	// ActionPin pins the capture without saving or copying (Ctrl+P).
-	ActionPin
 	// ActionCancel abandons the capture.
 	ActionCancel
 )

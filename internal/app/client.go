@@ -66,10 +66,3 @@ func ForwardOCR(ctx context.Context, backend string) (text string, ok bool, err 
 	}
 	return resp.Text, true, nil
 }
-
-// ForwardPin asks a running daemon to pin the image file at path (an
-// absolute path). ok is false when no daemon is running.
-func ForwardPin(ctx context.Context, path string) (ok bool, err error) {
-	_, ok, err = callDaemon(ctx, ipc.Request{Command: ipc.CmdPin, Path: path})
-	return ok, err
-}

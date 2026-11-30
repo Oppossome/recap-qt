@@ -14,7 +14,7 @@ import (
 
 // annotToolbar is the tool pill shown by the selection while annotating:
 // the tools, a style button that opens the style panel, undo and redo, and
-// Pin, Cancel and Done.
+// Cancel and Done.
 type annotToolbar struct {
 	pill     *kit.ToolPill
 	ctrl     *editor.Controller
@@ -26,8 +26,8 @@ type annotToolbar struct {
 	shownStyle color.NRGBA
 }
 
-// newAnnotToolbar builds the toolbar inside parent. act receives Pin,
-// Cancel and Done; changed runs after any other change.
+// newAnnotToolbar builds the toolbar inside parent. act receives Cancel
+// and Done; changed runs after any other change.
 func newAnnotToolbar(parent *qt.QWidget, ctrl *editor.Controller, act func(editor.Action), changed func()) *annotToolbar {
 	t := &annotToolbar{pill: kit.NewToolPill(), ctrl: ctrl}
 	t.pill.SetParent(parent)
@@ -39,7 +39,6 @@ func newAnnotToolbar(parent *qt.QWidget, ctrl *editor.Controller, act func(edito
 		changed()
 	})
 	t.pill.AddSeparator()
-	t.pill.AddTool(icons.MapsPlace, "Pin (Ctrl+P)", false).OnClicked(func() { act(editor.ActionPin) })
 	t.pill.AddTool(icons.NavigationClose, "Cancel (Esc)", false).OnClicked(func() { act(editor.ActionCancel) })
 	done := t.pill.AddTool(icons.ActionDone, "Done (Enter)", false)
 	done.OnClicked(func() { act(editor.ActionCommit) })

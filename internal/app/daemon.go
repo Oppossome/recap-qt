@@ -38,8 +38,6 @@ type Daemon struct {
 	recMu   sync.Mutex
 	recStop chan struct{} // non-nil while recording
 
-	pins pinSet
-
 	hotkeysMu sync.Mutex
 	hotkeys   hotkey.Manager
 	quit      chan struct{}
@@ -72,7 +70,6 @@ func RunDaemon(ctx context.Context, cfgPath string) error {
 		RecordArea:    func() { d.triggerFromTray(ipc.CmdRecordArea) },
 		RecordScreen:  func() { d.triggerFromTray(ipc.CmdRecordScreen) },
 		CaptureText:   func() { d.triggerFromTray(ipc.CmdOCR) },
-		CloseAllPins:  d.pins.closeAll,
 		StopRecording: func() { d.stopRecording() },
 		OpenFolder:    d.openSaveFolder,
 		Settings:      d.OpenSettings,
@@ -88,11 +85,9 @@ func RunDaemon(ctx context.Context, cfgPath string) error {
 	case <-d.quit:
 		slog.Info("quit requested")
 	case err := <-serveErr:
-		d.pins.closeAll()
 		return err
 	}
 	cancel()
-	d.pins.closeAll()
 	return <-serveErr
 }
 
@@ -142,11 +137,6 @@ func (d *Daemon) handle(_ context.Context, req ipc.Request) ipc.Response {
 		return ipc.Response{}
 	case ipc.CmdQuit:
 		d.Quit()
-		return ipc.Response{}
-	case ipc.CmdPin:
-		if err := PinFile(d.ctx, req.Path, d.pin(d.reloadConfig())); err != nil {
-			return ipc.Response{Error: err.Error()}
-		}
 		return ipc.Response{}
 	case ipc.CmdCaptureArea, ipc.CmdCaptureScreen, ipc.CmdRecordArea, ipc.CmdRecordScreen, ipc.CmdRecordStop, ipc.CmdOCR:
 		res, err := d.capture(req)
@@ -373,4 +363,9 @@ func (d *Daemon) OpenSettings() {
 			notifyError(d.ctx, "Could not open goshot settings", err)
 		}
 	}()
+}
+
+// captureOptions are the area-capture options for a request.
+func (d *Daemon) captureOptions(cfg config.Config, req ipc.Request, onPopup func()) CaptureAreaOptions {
+	return CaptureAreaOptions{Config: cfg, ConfigPath: d.cfgPath, NoSave: req.NoSave, OnPopup: onPopup}
 }

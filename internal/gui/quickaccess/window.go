@@ -116,14 +116,12 @@ const (
 	Trim
 	// OCR means the user chose Copy Text on an image.
 	OCR
-	// Pin means the user chose Pin on an image.
-	Pin
 	// Edit means the user chose Edit… on an image: annotate and beautify.
 	Edit
 )
 
 // Show displays the popup and blocks until it is dismissed or the user picks
-// an action that needs another window (Trim, OCR, Pin, Edit).
+// an action that needs another window (Trim, OCR, Edit).
 func Show(ctx context.Context, item Item, opts Options, actions Actions) (Outcome, error) {
 	if item.Image == nil || item.Image.Rect.Empty() {
 		return Dismissed, errors.New("quickaccess: no image")
@@ -359,7 +357,6 @@ const (
 	keyTrim
 	keyOCR
 	keyEdit
-	keyPin
 	keyGIF
 )
 
@@ -386,8 +383,6 @@ func popupKey(k ui.Key) keyAction {
 		return keyTrim
 	case qt.Key_E:
 		return keyEdit
-	case qt.Key_P:
-		return keyPin
 	case qt.Key_G:
 		return keyGIF
 	default:
@@ -416,8 +411,6 @@ func (p *popup) handleKey(k ui.Key) bool {
 		p.finish(OCR)
 	case keyEdit:
 		p.finish(Edit)
-	case keyPin:
-		p.finish(Pin)
 	case keyGIF:
 		p.convert()
 	}
@@ -440,7 +433,7 @@ func offers(item Item, a Actions, o Outcome) bool {
 		return video && a.CanTrim
 	case OCR:
 		return !video && a.CanOCR
-	case Pin, Edit:
+	case Edit:
 		return !video
 	default:
 		return false

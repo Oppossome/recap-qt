@@ -69,7 +69,7 @@ func TestOffers(t *testing.T) {
 		{"ocr without tesseract", Item{}, Actions{}, OCR, false},
 		{"ocr on image", Item{}, Actions{CanOCR: true}, OCR, true},
 		{"edit on recording", video, Actions{}, Edit, false},
-		{"pin on image", Item{}, Actions{}, Pin, true},
+		{"edit on image", Item{}, Actions{}, Edit, true},
 	} {
 		if got := offers(tc.item, tc.a, tc.o); got != tc.want {
 			t.Errorf("%s: offers = %v, want %v", tc.name, got, tc.want)

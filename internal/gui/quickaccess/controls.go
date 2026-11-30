@@ -101,7 +101,6 @@ func (p *popup) toolPill() *kit.ToolPill {
 		tip     string
 	}{
 		{Edit, icons.ImageEdit, "Edit… (Ctrl+E)"},
-		{Pin, icons.MapsPlace, "Pin (Ctrl+P)"},
 		{OCR, icons.EditorTextFields, "Copy Text (Ctrl+Shift+C)"},
 		{Trim, icons.ContentContentCut, "Trim… (Ctrl+T)"},
 	} {

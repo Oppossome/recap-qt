@@ -89,8 +89,6 @@ func (o *overlayUI) annotationKey(k ui.Key) outcome {
 		return outcomePending
 	case k.IsEnter() && k.Plain():
 		return o.finish(editor.ActionCommit)
-	case k.Ctrl() && k.Code == qt.Key_P:
-		return o.finish(editor.ActionPin)
 	}
 	editor.HandleKey(k, a.ctrl)
 	return outcomePending
@@ -99,14 +97,11 @@ func (o *overlayUI) annotationKey(k ui.Key) outcome {
 // finish turns a toolbar/keyboard action into the overlay's result.
 func (o *overlayUI) finish(act editor.Action) outcome {
 	a := &o.annotation
-	var action Action
 	switch act {
 	case editor.ActionCancel:
 		return outcomeCancelled
 	case editor.ActionCommit:
-		action = Commit
-	case editor.ActionPin:
-		action = PinOnly
+		// render the result below
 	default:
 		return outcomePending
 	}
@@ -118,7 +113,7 @@ func (o *overlayUI) finish(act editor.Action) outcome {
 		o.resultErr = fmt.Errorf("render capture: %w", err)
 		return outcomeFinished
 	}
-	o.result = Result{Image: img, Rect: a.sel, Action: action, Base: o.selectionPixels(), Shapes: selectionShapes(st, a.sel.Min)}
+	o.result = Result{Image: img, Rect: a.sel, Base: o.selectionPixels(), Shapes: selectionShapes(st, a.sel.Min)}
 	return outcomeFinished
 }
 

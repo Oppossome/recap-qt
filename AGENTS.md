@@ -10,7 +10,7 @@ Follow the official Go module layout guidance (https://go.dev/doc/modules/layout
 - **`cmd/<name>/`**: One directory per executable, each with a thin `main` package that only parses config/flags and wires up code from `internal/`. Keep business logic out of `cmd/`.
 - **`internal/`**: All application and library code. The Go compiler blocks imports of `internal/` from outside this module, so prefer it by default. It is grouped by role:
   - top level: core logic with no UI or OS specifics (`app` flows and daemon, `config`, `ipc`, `output`, `annotate` document model with `annotate/render`).
-  - **`internal/gui/`**: every Qt window, the shared helpers (`ui`) and design-system widgets (`kit`, built from `doc/design-system`), the tray (`tray`), and the windows (`overlay`, `editor`, `quickaccess`, `recordhud`, `trim`, `settings`, `pin`).
+  - **`internal/gui/`**: every Qt window, the shared helpers (`ui`) and design-system widgets (`kit`, built from `doc/design-system`), the tray (`tray`), and the windows (`overlay`, `editor`, `quickaccess`, `recordhud`, `trim`, `settings`).
   - **`internal/platform/`**: OS and desktop integrations (`capture`, `record`, `clipboard`, `hotkey`, `notify`, `autostart`, `portal`, `placement`, `session`). `platform/*` must never import `gui/*`.
 - **`tools/`**: Supporting dev tools and scripts for the project. Pin Go tool dependencies with the `tool` directive in `go.mod` (`go get -tool <pkg>`), not a `tools.go` blank-import file.
 - **No `pkg/`** and no other template directories (`api/`, `configs/`, `build/`, etc.) unless there's a concrete need. Add structure only when the project requires it.

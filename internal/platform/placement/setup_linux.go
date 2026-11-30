@@ -28,7 +28,7 @@ func detectPlacement(env func(string) string) placementMode {
 	}
 }
 
-// The KWin script is shared: popups and pins each hold a reference, and it
+// The KWin script is shared: popups and recording windows each hold a reference, and it
 // is unloaded when the last one is released.
 var (
 	scriptMu   sync.Mutex
@@ -36,7 +36,7 @@ var (
 	script     *kwinScript
 )
 
-// StartPlacement prepares popup and pin positioning for the session and
+// StartPlacement prepares popup and recording window positioning for the session and
 // returns a function that undoes it. Calls may overlap; each must call its
 // stop function once. It returns ErrCompositorPlaced (with a no-op stop
 // function) when windows cannot be positioned in this session.

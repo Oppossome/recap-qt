@@ -3,6 +3,8 @@ package editor
 import (
 	"image"
 	"log/slog"
+	"strings"
+	"sync"
 
 	qt "github.com/mappu/miqt/qt6"
 
@@ -49,12 +51,16 @@ func PaintTextBox(p *qt.QPainter, ctrl *Controller, v Viewport) {
 }
 
 // TextInput is the live text box shown while a text annotation is
-// edited: a frameless line edit placed over the canvas widget.
+// edited: a frameless multi-line field placed over the canvas widget.
+// Enter starts a new line; Ctrl+Enter or Esc finishes the text.
 type TextInput struct {
-	edit   *qt.QLineEdit
+	edit   *qt.QPlainTextEdit
 	ctrl   *Controller
 	target *TextEdit
 	px     int
+	// loading is set while Sync puts the controller's text into the field,
+	// so that change is not echoed back.
+	loading bool
 	// onChange runs after the text changed or editing ended, so the host
 	// can repaint and take focus back.
 	onChange func()
@@ -62,19 +68,36 @@ type TextInput struct {
 
 // NewTextInput adds a hidden text field to host (the canvas).
 func NewTextInput(host *qt.QWidget, ctrl *Controller, onChange func()) *TextInput {
-	in := &TextInput{edit: qt.NewQLineEdit(host), ctrl: ctrl, onChange: onChange}
-	in.edit.SetFrame(false)
+	in := &TextInput{edit: qt.NewQPlainTextEdit(host), ctrl: ctrl, onChange: onChange}
+	in.edit.SetFrameShape(qt.QFrame__NoFrame)
+	in.edit.SetLineWrapMode(qt.QPlainTextEdit__NoWrap)
+	in.edit.SetVerticalScrollBarPolicy(qt.ScrollBarAlwaysOff)
+	in.edit.SetHorizontalScrollBarPolicy(qt.ScrollBarAlwaysOff)
+	in.edit.SetTabChangesFocus(true)
+	in.edit.Document().SetDocumentMargin(0)
 	in.edit.SetVisible(false)
-	in.edit.OnTextEdited(func(s string) {
-		if in.ctrl.Text() == nil {
+	in.edit.OnTextChanged(func() {
+		if in.loading || in.ctrl.Text() == nil {
 			return
 		}
-		in.ctrl.SetText(s)
+		in.ctrl.SetText(plainText(in.edit.ToPlainText()))
 		in.onChange()
 	})
-	in.edit.OnReturnPressed(in.Commit)
+	in.edit.OnKeyPressEvent(func(super func(*qt.QKeyEvent), ev *qt.QKeyEvent) {
+		if k := ui.KeyOf(ev); k.IsEnter() && k.Ctrl() {
+			in.Commit()
+			return
+		}
+		super(ev)
+	})
 	return in
 }
+
+// lineBreaks turns Qt's line and paragraph separators into newlines.
+var lineBreaks = strings.NewReplacer("\u2028", "\n", "\u2029", "\n")
+
+// plainText is the field's text with newlines as the only line breaks.
+func plainText(s string) string { return lineBreaks.Replace(s) }
 
 // Commit finishes the text being edited.
 func (in *TextInput) Commit() {
@@ -109,20 +132,51 @@ func (in *TextInput) Sync(v Viewport) {
 	px := textPx(t, v.Scale)
 	if t != in.target || px != in.px {
 		in.px = px
-		in.edit.SetFont(ui.Font(px, true))
+		in.edit.SetFont(annotationFont(px))
 		c := t.Style.Color
-		in.edit.SetStyleSheet("background: transparent; border: none; padding: 0; color: " + ui.CSS(c) + ";")
+		in.edit.SetStyleSheet("QPlainTextEdit { background: transparent; border: none; padding: 0; color: " + ui.CSS(c) + "; }")
 	}
 	if t != in.target {
 		in.target = t
-		in.edit.SetText(t.Text)
+		in.loading = true
+		in.edit.SetPlainText(t.Text)
+		in.loading = false
 		in.edit.SetVisible(true)
 		in.edit.SetFocus()
-		in.edit.End(false)
+		in.edit.MoveCursor(qt.QTextCursor__End)
 	}
+	// The field starts where the renderer draws the first line and is as
+	// tall as the box, plus room on the right for the next character.
 	at := image.Pt(int(float64(box.Min.X)+pad), int(float64(box.Min.Y)+pad))
-	w := max(box.Dx()+px*2, 60)
-	in.edit.SetGeometry(at.X, at.Y, w, px+px/2)
+	in.edit.SetGeometry(at.X, at.Y, max(box.Dx()+px*2, 60), box.Dy())
+	// Typing a new line may have scrolled the field before it grew.
+	in.edit.VerticalScrollBar().SetValue(0)
+	in.edit.HorizontalScrollBar().SetValue(0)
+}
+
+var (
+	annotationFontOnce   sync.Once
+	annotationFontFamily string
+)
+
+// annotationFont is the Qt font matching the renderer's annotation font at
+// px pixels, so the text being typed fits the box measured for it.
+func annotationFont(px int) *qt.QFont {
+	annotationFontOnce.Do(func() {
+		id := qt.QFontDatabase_AddApplicationFontFromData(annotate.FontTTF())
+		families := qt.QFontDatabase_ApplicationFontFamilies(id)
+		if id < 0 || len(families) == 0 {
+			slog.Error("could not load the annotation font into Qt; typed text may not match the text box")
+			return
+		}
+		annotationFontFamily = families[0]
+	})
+	f := ui.Font(px, true)
+	if annotationFontFamily != "" {
+		f.SetFamily(annotationFontFamily)
+	}
+	f.SetHintingPreference(qt.QFont__PreferNoHinting)
+	return f
 }
 
 // textBox is where the live text box sits over the canvas, in window

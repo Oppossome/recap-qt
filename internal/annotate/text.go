@@ -88,3 +88,7 @@ func LayoutText(text string, size float64) (TextLayout, error) {
 }
 
 func fixedToFloat(v fixed.Int26_6) float64 { return float64(v) / 64 }
+
+// FontTTF is the annotation font file, so a toolkit that shows text being
+// typed can use the same glyphs and metrics as the renderer.
+func FontTTF() []byte { return gobold.TTF }

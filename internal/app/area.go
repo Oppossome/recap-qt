@@ -28,9 +28,6 @@ type CaptureAreaOptions struct {
 	// NoSave skips saving when committing with Enter, overriding the
 	// config; the capture can still be saved from the Quick Access popup.
 	NoSave bool
-	// Pin shows pins (Ctrl+P in the overlay, Pin in the popup); nil pins
-	// in this process and blocks until the pin closes.
-	Pin Pinner
 	// OnPopup, if set, is called once the capture is finished and its
 	// Quick Access popup is about to show, so the daemon can accept the
 	// next capture while the popup stays up.
@@ -47,13 +44,6 @@ func beginPopup(onPopup func()) *quickaccess.Slot {
 	return quickaccess.NewSlot()
 }
 
-func (o CaptureAreaOptions) pinner() Pinner {
-	if o.Pin != nil {
-		return o.Pin
-	}
-	return PinLocally(o.Config)
-}
-
 // CaptureAreaResult reports what the capture produced.
 type CaptureAreaResult struct {
 	Path string // empty unless saved
@@ -62,9 +52,9 @@ type CaptureAreaResult struct {
 
 // CaptureArea opens the capture screen in Screenshot mode: the user selects
 // an area or window and annotates it in place. Committing with Enter saves,
-// copies and shows the Quick Access popup; Ctrl+C only copies, Ctrl+S only
-// saves and Ctrl+P only pins. The user may switch to another mode instead
-// (see Interactive). It must run inside ui.Run because it opens windows.
+// copies and shows the Quick Access popup; Ctrl+C only copies and Ctrl+S
+// only saves. The user may switch to another mode instead (see
+// Interactive). It must run inside ui.Run because it opens windows.
 func CaptureArea(ctx context.Context, opts CaptureAreaOptions) (CaptureAreaResult, error) {
 	res, err := Interactive(ctx, InteractiveOptions{CaptureAreaOptions: opts, Mode: overlay.ModeScreenshot})
 	return CaptureAreaResult{Path: res.Path, Rect: res.Rect}, err
@@ -80,7 +70,7 @@ func CaptureFullScreen(ctx context.Context, opts CaptureAreaOptions) (CaptureAre
 	}
 	stop := startPopupPlacement()
 	defer stop()
-	path, err := finishCapture(ctx, opts, frozen.image, nil, frozen.origin, overlay.Commit)
+	path, err := finishCapture(ctx, opts, frozen.image, nil)
 	return CaptureAreaResult{Path: path, Rect: frozen.image.Rect}, err
 }
 
@@ -101,16 +91,12 @@ func startPopupPlacement() func() {
 	}
 }
 
-// finishCapture saves, copies and shows the popup for img as action and
-// the config dictate, then handles the popup's Copy Text, Pin and
-// Edit…. src, when set, is img before its annotations were rendered, so
-// Edit… keeps them editable. origin is where img was captured, in global
-// screen pixels. It returns the saved path, if any.
-func finishCapture(ctx context.Context, opts CaptureAreaOptions, img *image.RGBA, src *editSource, origin image.Point, action overlay.Action) (string, error) {
+// finishCapture saves, copies and shows the popup for img as the config
+// dictates, then handles the popup's Copy Text and Edit…. src, when set,
+// is img before its annotations were rendered, so Edit… keeps them
+// editable. It returns the saved path, if any.
+func finishCapture(ctx context.Context, opts CaptureAreaOptions, img *image.RGBA, src *editSource) (string, error) {
 	cfg := opts.Config
-	if action == overlay.PinOnly {
-		return "", opts.pinner()(ctx, img, &origin)
-	}
 	save, copyImg, popup := commitPlan(cfg.AfterCapture, opts.NoSave)
 	saveImage := saver(cfg)
 	var path string
@@ -167,8 +153,6 @@ func finishCapture(ctx context.Context, opts CaptureAreaOptions, img *image.RGBA
 				slog.Error("copy text", "err", err)
 				notifyError(ctx, "Could not copy the text", err)
 			}
-		case quickaccess.Pin:
-			return path, opts.pinner()(ctx, img, &origin)
 		case quickaccess.Edit:
 			out, ok, err := editCapture(ctx, opts, img, src)
 			if err != nil {

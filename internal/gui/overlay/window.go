@@ -33,17 +33,6 @@ type Input struct {
 	SystemAudioAvailable bool
 }
 
-// Action is how the user finished an annotated capture.
-type Action int
-
-// Capture actions.
-const (
-	// Commit saves, copies and shows the Quick Access popup (Enter / ✓).
-	Commit Action = iota
-	// PinOnly pins the capture without saving or copying (Ctrl+P).
-	PinOnly
-)
-
 // Result is a finished capture.
 type Result struct {
 	// Mode is the mode the user captured with. Only ModeScreenshot
@@ -58,8 +47,7 @@ type Result struct {
 	Base   *image.RGBA
 	Shapes annotate.State
 	// Rect is the selection in image pixels.
-	Rect   image.Rectangle
-	Action Action
+	Rect image.Rectangle
 }
 
 // Capture shows the fullscreen overlay: the user selects an area or window,

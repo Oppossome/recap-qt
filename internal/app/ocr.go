@@ -93,21 +93,6 @@ func firstLine(text string) string {
 	return line
 }
 
-// ocrStatus runs copyText for the pin's Copy Text and returns a short
-// status message.
-func ocrStatus(cfg config.Config) func(ctx context.Context, img image.Image) (string, error) {
-	return func(ctx context.Context, img image.Image) (string, error) {
-		text, err := copyText(ctx, cfg, img)
-		switch {
-		case errors.Is(err, ErrNoText):
-			return "No text found", nil
-		case err != nil:
-			return "", err
-		}
-		return textSummary(text), nil
-	}
-}
-
 func notifyInfo(ctx context.Context, summary, body string) {
 	err := notify.Send(ctx, notify.Notification{Summary: summary, Body: body, Urgency: notify.Normal})
 	switch {

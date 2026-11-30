@@ -66,8 +66,8 @@ func TestEscapeDeselectsThenCancels(t *testing.T) {
 
 func TestEnterCommits(t *testing.T) {
 	o, _ := annotatingOverlay(t)
-	if res := o.key(key(qt.Key_Return, 0)); res != outcomeFinished || o.result.Action != Commit {
-		t.Fatalf("outcome %v action %v err %v", res, o.result.Action, o.resultErr)
+	if res := o.key(key(qt.Key_Return, 0)); res != outcomeFinished {
+		t.Fatalf("outcome %v err %v", res, o.resultErr)
 	}
 	if o.result.Image.Rect.Size() != image.Pt(300, 200) {
 		t.Fatalf("result size %v", o.result.Image.Rect.Size())
@@ -137,16 +137,13 @@ func TestRightClickCancelsSelection(t *testing.T) {
 	}
 }
 
-func TestCtrlPPinsWithoutPenTool(t *testing.T) {
+func TestCtrlPDoesNothing(t *testing.T) {
 	o, c := annotatingOverlay(t)
-	if res := o.key(key(qt.Key_P, qt.ControlModifier)); res != outcomeFinished {
-		t.Fatalf("Ctrl+P: outcome %v, want finished", res)
-	}
-	if o.result.Action != PinOnly || o.result.Image == nil {
-		t.Fatalf("Ctrl+P: action %v, image %v", o.result.Action, o.result.Image != nil)
+	if res := o.key(key(qt.Key_P, qt.ControlModifier)); res != outcomePending {
+		t.Fatalf("Ctrl+P: outcome %v, want pending", res)
 	}
 	if c.Tool() == editor.ToolPen {
-		t.Error("Ctrl+P also selected the pen tool")
+		t.Error("Ctrl+P selected the pen tool")
 	}
 }
 

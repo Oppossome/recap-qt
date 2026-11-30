@@ -19,7 +19,6 @@ type Menu struct {
 	RecordArea    func()
 	RecordScreen  func()
 	CaptureText   func()
-	CloseAllPins  func()
 	StopRecording func()
 	OpenFolder    func()
 	Settings      func()
@@ -68,8 +67,6 @@ func menu(m Menu) *qt.QMenu {
 		{title: "Record Area", tip: "Select an area to record", action: m.RecordArea},
 		{title: "Record Screen", tip: "Record all screens", action: m.RecordScreen},
 		{title: "Stop Recording", tip: "Stop and save the current recording", action: m.StopRecording},
-		{separator: true},
-		{title: "Close All Pins", tip: "Close every pinned capture", action: m.CloseAllPins},
 		{separator: true},
 		{title: "Open Screenshots Folder", action: m.OpenFolder},
 		{title: "Settings…", action: m.Settings},

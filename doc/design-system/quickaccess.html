@@ -178,13 +178,13 @@
       <figure><img src="img/current-quickaccess.png" alt="Current goshot Quick Access popup: a capture thumbnail with a menu and close button in the top-right corner, and a dropdown listing Copy, Save, Copy Text, Pin and Edit." width="600" height="450"><figcaption>Today: hover, open ☰, then pick. Copy and Save are two clicks away and the menu covers the capture.</figcaption></figure>
       <ol class="changes">
         <li><b>Copy and Save on the capture</b><span>Hover shows a scrim with two buttons in the middle. One click, no menu. The accent goes to whichever of the two hasn't happened yet.</span></li>
-        <li><b>The rest in a tool pill</b><span>Edit, Pin and Copy Text (or Trim and Convert to GIF for recordings) sit under the main buttons in the editor's tool pill style, each with a tooltip that names its shortcut.</span></li>
+        <li><b>The rest in a tool pill</b><span>Edit and Copy Text (or Trim and Convert to GIF for recordings) sit under the main buttons in the editor's tool pill style, each with a tooltip that names its shortcut.</span></li>
         <li><b>Status chips</b><span>"Copied" and "Saved" chips in the top-left say what Enter already did, using the same chip as the recording's length badge. Today the popup never learns that the capture was auto-copied.</span></li>
         <li><b>Save turns into Show in folder</b><span>Once a file exists, the second button opens the folder with the file selected instead of sitting there disabled as "Saved".</span></li>
         <li><b>Drag out as a file</b><span>Drag the capture or recording into any program and it arrives exactly like a file dragged from a folder: a chat attaches it, a browser uploads it, a file manager copies it in, an editor opens it. Unsaved captures are written to a temporary file first, named as Save would name it. A drop counts as done: the popup closes.</span></li>
         <li><b>A result line, not a toast</b><span>"Copied to clipboard" or "Saved shot-1402.png" grows under the card instead of covering it. Errors stay in danger red and stop the timer until you act or close.</span></li>
         <li><b>Convert to GIF</b><span>Recordings saved as MP4 get a GIF button. It converts in the popup: a spinner in the result line, then the length chip reads GIF and Copy, Save and drag-out use the GIF. The button disappears once the file is a GIF, including when the recording format is already GIF.</span></li>
-        <li><b>Shortcuts for everything</b><span><kbd>Ctrl</kbd><kbd>E</kbd> Edit, <kbd>Ctrl</kbd><kbd>P</kbd> Pin, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>C</kbd> Copy Text and <kbd>Ctrl</kbd><kbd>G</kbd> Convert to GIF join Copy, Save and Trim. Keyboard focus shows the actions just like hover.</span></li>
+        <li><b>Shortcuts for everything</b><span><kbd>Ctrl</kbd><kbd>E</kbd> Edit, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>C</kbd> Copy Text and <kbd>Ctrl</kbd><kbd>G</kbd> Convert to GIF join Copy, Save and Trim. Keyboard focus shows the actions just like hover.</span></li>
         <li><b>Popups stack</b><span>Each new capture gets the next slot above the last, up to three; a fourth closes the oldest. <code>Options.Slot</code> exists today but is always 0.</span></li>
       </ol>
     </div>
@@ -198,7 +198,7 @@
       <div><b>Primary button</b><span>Copy is accent-filled unless the capture is already on the clipboard; then Save is. When both are done neither is, and Copy reads "Copy again".</span></div>
       <div><b>Convert to GIF</b><span>Stays in the popup and stops its timer until done. The clipboard still holds the MP4, so Copied clears. A saved MP4 is kept and the GIF is written next to it. The master MP4 stays, so Trim afterwards trims it and converts again.</span></div>
       <div><b>Drag out</b><span>Starts after the pointer moves 8 px with the button down, so a click still focuses the popup. The drag offers only the file (like a file manager does) and only as a copy, so a file manager never moves the saved file away. Dropping on goshot's own popups or the desktop panel does nothing. A cancelled drag leaves the popup as it was.</span></div>
-      <div><b>Leaving for another window</b><span>Edit, Pin, Copy Text and Trim close the popup as today. Cancelling Edit or Trim brings it back in the same slot with its chips intact.</span></div>
+      <div><b>Leaving for another window</b><span>Edit, Copy Text and Trim close the popup as today. Cancelling Edit or Trim brings it back in the same slot with its chips intact.</span></div>
       <div><b>Stacking</b><span>Slots are filled bottom-up. When a popup closes, the ones above slide down. The timer of each popup runs on its own.</span></div>
     </div>
   </section>
@@ -224,7 +224,7 @@
         <tr><td>Drag out as a file</td><td><code>QDrag</code> from the card's mouse-move handler, past <code>QApplication::startDragDistance</code>. <code>QMimeData::setUrls</code> with the file's <code>file://</code> URL; Qt turns that into <code>text/uri-list</code> on Wayland and X11 and a <code>CF_HDROP</code> file list on Windows, which is what file managers send. The drag pixmap is the thumbnail. <code>exec(Qt::CopyAction)</code> only. The file is the saved path, the recording's current file (MP4 or GIF), or for an unsaved capture a new <code>Actions.DragFile func(img image.Image) (string, error)</code> that writes it under <code>$XDG_CACHE_HOME/goshot/drag/</code> (<code>%LOCALAPPDATA%</code> on Windows). Those files must outlive the drop, since the receiver may read them later; the daemon clears ones older than a day at startup. Sandboxed (Flatpak) receivers can't read host paths, so check whether Qt adds the <code>application/vnd.portal.filetransfer</code> type for us and add it through <code>internal/platform/portal</code> if not.</td></tr>
         <tr><td>Result line</td><td>Replaces <code>kit.Toast</code> here; the popup grows by 28 dp, so on layer-shell <code>Margins.Bottom</code> stays put and the popup grows upward.</td></tr>
         <tr><td>Convert to GIF</td><td>New <code>Actions.ConvertGIF func(ctx) (Converted, error)</code>, run through <code>p.run</code> like Copy and Save. <code>internal/app/record.go</code> implements it with <code>record.ToGIF</code> on the master MP4 (as <code>outputFile</code> does) and updates <code>file</code> and <code>saved</code>; the popup swaps <code>Item.Video.Path</code>. Offered only while that path is not a <code>.gif</code>.</td></tr>
-        <tr><td>Shortcuts</td><td>Extend <code>popupKey</code> and <code>keys_test.go</code> with <code>keyEdit</code>, <code>keyPin</code>, <code>keyOCR</code>, <code>keyGIF</code>.</td></tr>
+        <tr><td>Shortcuts</td><td>Extend <code>popupKey</code> and <code>keys_test.go</code> with <code>keyEdit</code>, <code>keyOCR</code>, <code>keyGIF</code>.</td></tr>
         <tr><td>Stacking</td><td><code>quickaccess.Slot</code> in <code>internal/gui/quickaccess/stack.go</code>: a capture takes one with <code>NewSlot</code> and keeps it across Edit… and Trim…, so its popup comes back in place. Popups move with <code>ui.SetLayerMargins</code>, or <code>placement.PlacePopup</code> with the height of the popups below where layer-shell is missing. The daemon releases its capture lock when a popup shows (<code>CaptureAreaOptions.OnPopup</code>), and <code>HideAll</code> keeps popups out of the next capture until its own popup appears.</td></tr>
       </table>
     </div>
@@ -241,7 +241,6 @@
     save: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.5 7L8 10.5 11.5 7M3 13.5h10"/></svg>',
     folder: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2 4.5a1 1 0 011-1h3l1.5 1.5H13a1 1 0 011 1v6a1 1 0 01-1 1H3a1 1 0 01-1-1z"/></svg>',
     edit: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3 13l1-3.5 7-7 2.5 2.5-7 7z"/></svg>',
-    pin: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5"/></svg>',
     text: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 5V3h7v2M6 3v9M4.5 12h3M9.5 8V7h4v1M11.5 7v6M10.5 13h2"/></svg>',
     trim: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="4.5" cy="11.5" r="2"/><circle cx="11.5" cy="11.5" r="2"/><path d="M5.8 10L12 2.5M10.2 10L4 2.5"/></svg>',
     x: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
@@ -267,7 +266,6 @@
       ? `<button class="tool" data-act="trim" data-tip="Trim…  Ctrl+T">${SVG.trim}</button>` +
         (s.format === "gif" ? "" : `<button class="tool" data-act="gif" data-tip="Convert to GIF  Ctrl+G" ${s.busy ? "disabled" : ""}><span class="gif">GIF</span></button>`)
       : `<button class="tool" data-act="edit" data-tip="Edit…  Ctrl+E">${SVG.edit}</button>` +
-        `<button class="tool" data-act="pin" data-tip="Pin  Ctrl+P">${SVG.pin}</button>` +
         `<button class="tool" data-act="ocr" data-tip="Copy Text  Ctrl+Shift+C">${SVG.text}</button>`;
     const chips = (video ? `<span class="chip">${SVG.play} 0:12 · ${(s.format || "mp4").toUpperCase()}</span>` : "") +
       (s.copied ? `<span class="chip done">${SVG.check} Copied</span>` : "") +
@@ -313,7 +311,6 @@
       else if (e.ctrlKey && k === "c") a = "copy";
       else if (e.ctrlKey && k === "s") a = p.saved ? "reveal" : "save";
       else if (e.ctrlKey && k === "e") a = p.kind === "shot" ? "edit" : null;
-      else if (e.ctrlKey && k === "p") a = p.kind === "shot" ? "pin" : null;
       else if (e.ctrlKey && k === "t") a = p.kind === "rec" ? "trim" : null;
       else if (e.ctrlKey && k === "g") a = p.kind === "rec" && p.format !== "gif" ? "gif" : null;
       if (!a) return;
@@ -356,7 +353,6 @@
         p.saved = true; return say(p, "Saved " + p.name);
       case "reveal": return say(p, "Opened the folder");
       case "edit": return leave(p, "Opens the editor");
-      case "pin": return leave(p, "Pinned to the screen");
       case "ocr": return leave(p, "Copied 14 lines of text");
       case "trim": return leave(p, "Opens Trim");
       case "gif": return convert(p);

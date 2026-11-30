@@ -61,20 +61,20 @@ func Interactive(ctx context.Context, opts InteractiveOptions) (InteractiveResul
 		rememberAudio(ctx, opts.ConfigPath, cfg, capt.Audio)
 		res.Path, err = opts.record(ctx, frozen, capt)
 	default:
-		res.Path, err = finishScreenshot(ctx, opts.CaptureAreaOptions, frozen, capt)
+		res.Path, err = finishScreenshot(ctx, opts.CaptureAreaOptions, capt)
 	}
 	return res, err
 }
 
 // finishScreenshot beautifies (if configured) and finishes an annotated
 // capture.
-func finishScreenshot(ctx context.Context, opts CaptureAreaOptions, frozen frozenScreen, capt overlay.Result) (string, error) {
+func finishScreenshot(ctx context.Context, opts CaptureAreaOptions, capt overlay.Result) (string, error) {
 	img := capt.Image
 	var src *editSource
 	if capt.Base != nil {
 		src = &editSource{base: capt.Base, shapes: capt.Shapes}
 	}
-	if capt.Action != overlay.PinOnly && opts.Config.AfterCapture.Beautify {
+	if opts.Config.AfterCapture.Beautify {
 		var err error
 		if img, err = autoBeautify(img, opts.Config); err != nil {
 			return "", err
@@ -82,7 +82,7 @@ func finishScreenshot(ctx context.Context, opts CaptureAreaOptions, frozen froze
 		// The framed image no longer matches the annotations' base.
 		src = nil
 	}
-	return finishCapture(ctx, opts, img, src, frozen.origin.Add(capt.Rect.Min), capt.Action)
+	return finishCapture(ctx, opts, img, src)
 }
 
 func (o InteractiveOptions) record(ctx context.Context, frozen frozenScreen, capt overlay.Result) (string, error) {

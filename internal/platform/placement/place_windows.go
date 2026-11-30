@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"math"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -15,15 +14,14 @@ import (
 var ErrCompositorPlaced = errors.New("window placement is controlled by the compositor")
 
 var (
-	user32                         = windows.NewLazySystemDLL("user32.dll")
-	procGetCursorPos               = user32.NewProc("GetCursorPos")
-	procMonitorFromPoint           = user32.NewProc("MonitorFromPoint")
-	procGetMonitorInfoW            = user32.NewProc("GetMonitorInfoW")
-	procGetWindowRect              = user32.NewProc("GetWindowRect")
-	procSetWindowPos               = user32.NewProc("SetWindowPos")
-	procGetWindowLongPtrW          = user32.NewProc("GetWindowLongPtrW")
-	procSetWindowLongPtrW          = user32.NewProc("SetWindowLongPtrW")
-	procSetLayeredWindowAttributes = user32.NewProc("SetLayeredWindowAttributes")
+	user32                = windows.NewLazySystemDLL("user32.dll")
+	procGetCursorPos      = user32.NewProc("GetCursorPos")
+	procMonitorFromPoint  = user32.NewProc("MonitorFromPoint")
+	procGetMonitorInfoW   = user32.NewProc("GetMonitorInfoW")
+	procGetWindowRect     = user32.NewProc("GetWindowRect")
+	procSetWindowPos      = user32.NewProc("SetWindowPos")
+	procGetWindowLongPtrW = user32.NewProc("GetWindowLongPtrW")
+	procSetWindowLongPtrW = user32.NewProc("SetWindowLongPtrW")
 )
 
 const (
@@ -36,8 +34,6 @@ const (
 	wsExToolWindow          = 0x00000080
 	wsExNoActivate          = 0x08000000
 	wsExTopmost             = 0x00000008
-	wsExLayered             = 0x00080000
-	lwaAlpha                = 0x2
 )
 
 type point struct{ X, Y int32 }
@@ -62,12 +58,6 @@ func PlacePopup(h Handle, below int, scale float32) error {
 // it above other windows.
 func Place(h Handle, position Position) error {
 	return place(h, position, wsExToolWindow|wsExNoActivate|wsExTopmost)
-}
-
-// PlacePin moves a pin window to position and keeps it topmost. Unlike
-// popups, pins take keyboard focus when clicked.
-func PlacePin(h Handle, position Position) error {
-	return place(h, position, wsExToolWindow|wsExTopmost)
 }
 
 // CanPlaceAt reports whether windows can be put at exact positions; on
@@ -115,27 +105,4 @@ func hwndOf(h Handle) (uintptr, error) {
 		return 0, fmt.Errorf("unsupported window handle %v", h.Kind)
 	}
 	return h.HWND, nil
-}
-
-// SetOpacity makes a window translucent (alpha 0–1) with WS_EX_LAYERED.
-func SetOpacity(h Handle, alpha float64) error {
-	hwnd, err := hwndOf(h)
-	if err != nil {
-		return err
-	}
-	style, _, _ := procGetWindowLongPtrW.Call(hwnd, gwlExStyle)
-	if style&wsExLayered == 0 {
-		_, _, _ = procSetWindowLongPtrW.Call(hwnd, gwlExStyle, style|wsExLayered)
-	}
-	a := uintptr(math.Round(math.Max(0, math.Min(1, alpha)) * 255))
-	if r, _, err := procSetLayeredWindowAttributes.Call(hwnd, 0, a, lwaAlpha); r == 0 {
-		return fmt.Errorf("SetLayeredWindowAttributes: %w", err)
-	}
-	return nil
-}
-
-// CanSetOpacity reports whether SetOpacity can work; layered windows are
-// always available on Windows.
-func CanSetOpacity(h Handle) bool {
-	return h.Kind == HandleWin32
 }

@@ -23,7 +23,7 @@ func TestPopupKey(t *testing.T) {
 		{qt.Key_S, ctrl | shift, keyNone},
 		{qt.Key_T, ctrl, keyTrim},
 		{qt.Key_E, ctrl, keyEdit},
-		{qt.Key_P, ctrl, keyPin},
+		{qt.Key_P, ctrl, keyNone},
 		{qt.Key_G, ctrl, keyGIF},
 		{qt.Key_C, ctrl | alt, keyNone},
 		{qt.Key_C, 0, keyNone},

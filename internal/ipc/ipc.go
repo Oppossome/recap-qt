@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -34,14 +33,13 @@ const (
 	CmdRecordScreen  Command = "record-screen"
 	CmdRecordStop    Command = "record-stop"
 	CmdOCR           Command = "ocr"
-	CmdPin           Command = "pin"
 	CmdQuit          Command = "quit"
 )
 
 var commands = []Command{
 	CmdPing, CmdCaptureArea, CmdCaptureScreen, CmdSettings, CmdQuit,
 	CmdRecordArea, CmdRecordScreen, CmdRecordStop,
-	CmdOCR, CmdPin,
+	CmdOCR,
 }
 
 // Request is sent by a client.
@@ -52,8 +50,6 @@ type Request struct {
 	NoSave bool `json:"no_save,omitempty"`
 	// Backend overrides the capture backend; empty uses the config.
 	Backend string `json:"backend,omitempty"`
-	// Path is the image file to pin (CmdPin).
-	Path string `json:"path,omitempty"`
 }
 
 // Validate checks a decoded request.
@@ -63,9 +59,6 @@ func (r Request) Validate() error {
 	}
 	if !slices.Contains(commands, r.Command) {
 		return fmt.Errorf("unknown command %q", r.Command)
-	}
-	if r.Command == CmdPin && !filepath.IsAbs(r.Path) {
-		return fmt.Errorf("pin needs an absolute image path, got %q", r.Path)
 	}
 	return nil
 }
