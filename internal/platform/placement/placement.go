@@ -19,12 +19,12 @@ const (
 )
 
 // bottomLeft returns the top-left origin for a popup of size placed in the
-// bottom-left corner of workArea. Slot 0 is the lowest popup; each further
-// slot stacks one popup height plus gap above the previous. The result is
+// bottom-left corner of workArea, raised by below pixels for the popups
+// stacked under it. The result is
 // clamped so the popup never leaves the work area.
-func bottomLeft(workArea image.Rectangle, size image.Point, margin, gap, slot int) image.Point {
+func bottomLeft(workArea image.Rectangle, size image.Point, margin, below int) image.Point {
 	x := workArea.Min.X + margin
-	y := workArea.Max.Y - margin - size.Y - slot*(size.Y+gap)
+	y := workArea.Max.Y - margin - size.Y - below
 	x = max(workArea.Min.X, min(x, workArea.Max.X-size.X))
 	y = max(workArea.Min.Y, min(y, workArea.Max.Y-size.Y))
 	return image.Pt(x, y)
@@ -55,10 +55,11 @@ func PopupTitle(slot int) string {
 // active monitor and the window size (all in device pixels).
 type Position func(work image.Rectangle, size image.Point) image.Point
 
-// PopupPosition places Quick Access popup number slot at the bottom-left.
-func PopupPosition(slot int, scale float32) Position {
+// PopupPosition places a Quick Access popup at the bottom-left, above
+// below logical pixels of stacked popups (their heights and gaps).
+func PopupPosition(below int, scale float32) Position {
 	return func(work image.Rectangle, size image.Point) image.Point {
-		return bottomLeft(work, size, int(PopupMargin*scale), int(PopupGap*scale), slot)
+		return bottomLeft(work, size, int(PopupMargin*scale), int(float32(below)*scale))
 	}
 }
 

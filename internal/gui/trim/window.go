@@ -112,8 +112,10 @@ type trimUI struct {
 
 func newTrimUI(ctx context.Context, opts Options) *trimUI {
 	t := &trimUI{opts: opts, rng: NewRange(opts.Frames, opts.FPS)}
-	t.player = newPlayer(opts.Path, decodeSize(opts.Size), opts.FPS, func() { ui.Post(t.refresh) })
 	t.win = ui.NewWindow(ui.WindowOptions{Title: WindowTitle, Width: windowWidth, Height: 700, MinWidth: 640, MinHeight: 480})
+	// The player's decoders outlive the window, so their refreshes are
+	// dropped once it has closed.
+	t.player = newPlayer(opts.Path, decodeSize(opts.Size), opts.FPS, func() { t.win.Post(t.refresh) })
 
 	t.stage = kit.NewStage(t.paintFrame)
 	sl := qt.NewQVBoxLayout(t.stage)
@@ -154,7 +156,7 @@ func newTrimUI(ctx context.Context, opts Options) *trimUI {
 		if err != nil {
 			slog.Warn("trim filmstrip", "err", err)
 		}
-		ui.Post(func() {
+		t.win.Post(func() {
 			for _, f := range frames {
 				t.strip = append(t.strip, ui.QImage(toRGBA(f)))
 			}

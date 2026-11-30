@@ -129,6 +129,28 @@ func TestWindowCloseReleasesWait(t *testing.T) {
 	ui.Invoke(w.Close) // a second Close must be harmless
 }
 
+func TestWindowPostSkipsClosedWindow(t *testing.T) {
+	w := ui.Call(func() *ui.Window {
+		w := ui.NewWindow(ui.WindowOptions{Title: "test", Width: 100, Height: 80})
+		w.Show()
+		return w
+	})
+	ran := make(chan string, 2)
+	w.Post(func() { ran <- "open" })
+	ui.Invoke(func() {}) // let the first post run
+	ui.Invoke(w.Close)
+	w.Post(func() { ran <- "closed" })
+	ui.Invoke(func() {}) // the second post would have run by now
+	close(ran)
+	var got []string
+	for s := range ran {
+		got = append(got, s)
+	}
+	if len(got) != 1 || got[0] != "open" {
+		t.Errorf("posts run = %v, want only the one before Close", got)
+	}
+}
+
 func TestColors(t *testing.T) {
 	p := ui.Call(ui.Colors)
 	if p.Fg == p.Bg {

@@ -31,6 +31,9 @@ type RecordOptions struct {
 	NoSave bool
 	// Stop delivers stop requests from outside the recording bar.
 	Stop <-chan struct{}
+	// OnPopup, if set, is called when the Quick Access popup is about to
+	// show (see CaptureAreaOptions.OnPopup).
+	OnPopup func()
 }
 
 // Record records every screen (FullScreen) or opens the capture screen in
@@ -41,7 +44,7 @@ func Record(ctx context.Context, opts RecordOptions) (string, error) {
 	cfg := opts.Config
 	if !opts.FullScreen {
 		res, err := Interactive(ctx, InteractiveOptions{
-			CaptureAreaOptions: CaptureAreaOptions{Config: cfg, NoSave: opts.NoSave},
+			CaptureAreaOptions: CaptureAreaOptions{Config: cfg, NoSave: opts.NoSave, OnPopup: opts.OnPopup},
 			Mode:               overlay.ModeRecord,
 			BeginRecording:     func() (<-chan struct{}, func()) { return opts.Stop, func() {} },
 		})
@@ -55,12 +58,13 @@ func Record(ctx context.Context, opts RecordOptions) (string, error) {
 	defer stop()
 	audio := configAudio(cfg)
 	return recordRegion(ctx, recordRequest{
-		cfg:    cfg,
-		frozen: frozen,
-		region: frozen.image.Rect,
-		audio:  record.Audio{System: audio.System, Mic: audio.Mic},
-		stop:   opts.Stop,
-		noSave: opts.NoSave,
+		cfg:     cfg,
+		frozen:  frozen,
+		region:  frozen.image.Rect,
+		audio:   record.Audio{System: audio.System, Mic: audio.Mic},
+		stop:    opts.Stop,
+		noSave:  opts.NoSave,
+		onPopup: opts.OnPopup,
 	})
 }
 
@@ -72,6 +76,8 @@ type recordRequest struct {
 	audio  record.Audio
 	stop   <-chan struct{} // stop requests from outside the recording bar
 	noSave bool
+	// onPopup is called when the Quick Access popup is about to show.
+	onPopup func()
 }
 
 // recordRegion records req.region with the recording bar, then finishes the
@@ -115,13 +121,15 @@ func recordRegion(ctx context.Context, req recordRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return finishRecording(ctx, cfg, mp4, req.noSave)
+	return finishRecording(ctx, cfg, mp4, req.noSave, req.onPopup)
 }
 
 // finishRecording converts (to GIF if configured), saves, copies and shows
-// the recording, handling Trim… from the popup.
-func finishRecording(ctx context.Context, cfg config.Config, mp4 string, noSave bool) (string, error) {
-	file, err := outputFile(ctx, cfg, mp4)
+// the recording, handling Trim… and Convert to GIF from the popup.
+// onPopup, if set, is called when the popup is about to show.
+func finishRecording(ctx context.Context, cfg config.Config, mp4 string, noSave bool, onPopup func()) (string, error) {
+	format := cfg.Recording.Format
+	file, err := outputFile(ctx, format, mp4)
 	if err != nil {
 		return "", err
 	}
@@ -134,6 +142,7 @@ func finishRecording(ctx context.Context, cfg config.Config, mp4 string, noSave 
 			return "", err
 		}
 	}
+	copied := false
 	copyRecording := func(ctx context.Context, path string) error {
 		// The clipboard holds a path, so it must outlive this function's
 		// temporary folder.
@@ -141,7 +150,11 @@ func finishRecording(ctx context.Context, cfg config.Config, mp4 string, noSave 
 		if err != nil {
 			return err
 		}
-		return clipboard.WriteFile(ctx, durable)
+		if err := clipboard.WriteFile(ctx, durable); err != nil {
+			return err
+		}
+		copied = true
+		return nil
 	}
 	if copyFile {
 		if err := copyRecording(ctx, file); err != nil {
@@ -151,6 +164,8 @@ func finishRecording(ctx context.Context, cfg config.Config, mp4 string, noSave 
 	if !popup {
 		return saved, nil
 	}
+	slot := beginPopup(onPopup)
+	defer slot.Release()
 
 	for trims := 0; ; trims++ {
 		thumb, err := thumbnail(ctx, mp4)
@@ -162,8 +177,8 @@ func finishRecording(ctx context.Context, cfg config.Config, mp4 string, noSave 
 			return saved, err
 		}
 		outcome, err := quickaccess.Show(ctx,
-			quickaccess.Item{Image: thumb, SavedPath: saved, Video: &quickaccess.Video{Path: file, Duration: dur}},
-			quickaccess.Options{Timeout: cfg.PopupTimeout.Duration},
+			quickaccess.Item{Image: thumb, SavedPath: saved, Copied: copied, Video: &quickaccess.Video{Path: file, Duration: dur}},
+			quickaccess.Options{Slot: slot, Timeout: cfg.PopupTimeout.Duration},
 			quickaccess.Actions{
 				CopyFile: copyRecording,
 				SaveFile: func(path string) (string, error) {
@@ -172,6 +187,17 @@ func finishRecording(ctx context.Context, cfg config.Config, mp4 string, noSave 
 						saved = p
 					}
 					return p, err
+				},
+				Reveal:   revealFile,
+				DragFile: func() (string, error) { return dragCopy(file) },
+				ConvertGIF: func(ctx context.Context) (quickaccess.Converted, error) {
+					gif, gifSaved, err := convertRecording(ctx, mp4, saved)
+					if err != nil {
+						return quickaccess.Converted{}, err
+					}
+					// Trim… now trims the MP4 and converts again.
+					format, file, saved, copied = config.RecordGIF, gif, gifSaved, false
+					return quickaccess.Converted{Path: gif, SavedPath: gifSaved}, nil
 				},
 				CanTrim: true,
 			})
@@ -186,7 +212,8 @@ func finishRecording(ctx context.Context, cfg config.Config, mp4 string, noSave 
 			continue // trim cancelled: back to the popup
 		}
 		mp4 = trimmed
-		if file, err = outputFile(ctx, cfg, mp4); err != nil {
+		copied = false // the clipboard holds the untrimmed recording
+		if file, err = outputFile(ctx, format, mp4); err != nil {
 			return saved, err
 		}
 		if saved != "" {
@@ -197,10 +224,10 @@ func finishRecording(ctx context.Context, cfg config.Config, mp4 string, noSave 
 	}
 }
 
-// outputFile is the file the user gets for the master MP4: the MP4 itself,
-// or a GIF converted from it.
-func outputFile(ctx context.Context, cfg config.Config, mp4 string) (string, error) {
-	if cfg.Recording.Format != config.RecordGIF {
+// outputFile is the file the user gets for the master MP4 in format: the
+// MP4 itself, or a GIF converted from it.
+func outputFile(ctx context.Context, format config.RecordFormat, mp4 string) (string, error) {
+	if format != config.RecordGIF {
 		return mp4, nil
 	}
 	gif := strings.TrimSuffix(mp4, filepath.Ext(mp4)) + ".gif"
@@ -208,6 +235,24 @@ func outputFile(ctx context.Context, cfg config.Config, mp4 string) (string, err
 		return "", fmt.Errorf("convert to GIF: %w", err)
 	}
 	return gif, nil
+}
+
+// convertRecording converts the master MP4 to a GIF for Convert to GIF.
+// When the recording was saved, the GIF is saved next to it under the
+// same name, and the saved MP4 is kept. It returns the GIF and the saved
+// GIF, if any.
+func convertRecording(ctx context.Context, mp4, saved string) (gif, gifSaved string, err error) {
+	if gif, err = outputFile(ctx, config.RecordGIF, mp4); err != nil {
+		return "", "", err
+	}
+	if saved == "" {
+		return gif, "", nil
+	}
+	gifSaved = strings.TrimSuffix(saved, filepath.Ext(saved)) + ".gif"
+	if err := copyFileTo(gif, gifSaved); err != nil {
+		return "", "", fmt.Errorf("save GIF: %w", err)
+	}
+	return gif, gifSaved, nil
 }
 
 // trimRecording opens the trim window for mp4 and writes the kept range
@@ -280,11 +325,11 @@ func durableCopy(path, saved string) (string, error) {
 	if saved != "" {
 		return saved, nil
 	}
-	cache, err := os.UserCacheDir()
+	dir, err := cacheDir("recordings")
 	if err != nil {
-		return "", fmt.Errorf("find cache folder: %w", err)
+		return "", err
 	}
-	dst := filepath.Join(cache, "goshot", "recordings", recordingName(time.Now(), filepath.Ext(path)))
+	dst := filepath.Join(dir, recordingName(time.Now(), filepath.Ext(path)))
 	if err := copyFileTo(path, dst); err != nil && !errors.Is(err, os.ErrExist) {
 		return "", err
 	}

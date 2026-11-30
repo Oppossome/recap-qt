@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"fmt"
 	"image"
 	"image/color"
+	"time"
 
 	qt "github.com/mappu/miqt/qt6"
 )
@@ -34,4 +36,14 @@ func DrawBadge(p *qt.QPainter, text string, px int, bg color.NRGBA, place func(s
 	p.SetPen(QColor(Colors().Fg))
 	p.DrawText7(r.Min.X, r.Min.Y, r.Dx(), r.Dy(), int(qt.AlignCenter), text)
 	p.Restore()
+}
+
+// FormatDuration renders d as M:SS, or H:MM:SS from an hour, for
+// recording lengths.
+func FormatDuration(d time.Duration) string {
+	s := int(d.Seconds())
+	if s >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
+	}
+	return fmt.Sprintf("%d:%02d", s/60, s%60)
 }

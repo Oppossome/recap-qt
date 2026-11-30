@@ -31,6 +31,20 @@ type CaptureAreaOptions struct {
 	// Pin shows pins (Ctrl+P in the overlay, Pin in the popup); nil pins
 	// in this process and blocks until the pin closes.
 	Pin Pinner
+	// OnPopup, if set, is called once the capture is finished and its
+	// Quick Access popup is about to show, so the daemon can accept the
+	// next capture while the popup stays up.
+	OnPopup func()
+}
+
+// beginPopup calls onPopup, if set, and reserves the place in the stack
+// that the capture's popup keeps across Edit… and Trim…. Release the slot
+// when done.
+func beginPopup(onPopup func()) *quickaccess.Slot {
+	if onPopup != nil {
+		onPopup()
+	}
+	return quickaccess.NewSlot()
 }
 
 func (o CaptureAreaOptions) pinner() Pinner {
@@ -107,21 +121,31 @@ func finishCapture(ctx context.Context, opts CaptureAreaOptions, img *image.RGBA
 		}
 		path = p
 	}
+	copied := false
 	if copyImg {
 		if err := clipboard.WriteImage(ctx, img); err != nil {
 			return path, fmt.Errorf("copy to clipboard: %w", err)
 		}
+		copied = true
 	}
 	if !popup {
 		return path, nil
 	}
+	slot := beginPopup(opts.OnPopup)
+	defer slot.Release()
 	canOCR := ocr.RequireTesseract() == nil
 	for {
 		outcome, err := quickaccess.Show(ctx,
-			quickaccess.Item{Image: img, SavedPath: path},
-			quickaccess.Options{Timeout: cfg.PopupTimeout.Duration},
+			quickaccess.Item{Image: img, SavedPath: path, Copied: copied},
+			quickaccess.Options{Slot: slot, Timeout: cfg.PopupTimeout.Duration},
 			quickaccess.Actions{
-				Copy: clipboard.WriteImage,
+				Copy: func(ctx context.Context, img image.Image) error {
+					if err := clipboard.WriteImage(ctx, img); err != nil {
+						return err
+					}
+					copied = true
+					return nil
+				},
 				Save: func(img image.Image) (string, error) {
 					p, err := saveImage(img)
 					if err == nil {
@@ -129,13 +153,16 @@ func finishCapture(ctx context.Context, opts CaptureAreaOptions, img *image.RGBA
 					}
 					return p, err
 				},
-				CanOCR: canOCR,
+				Reveal:   revealFile,
+				DragFile: func() (string, error) { return dragImage(cfg, img) },
+				CanOCR:   canOCR,
 			})
 		if err != nil {
 			return path, err
 		}
 		switch outcome {
 		case quickaccess.OCR:
+			copied = false // the clipboard now holds the text
 			if _, err := copyText(ctx, cfg, img); err != nil && !errors.Is(err, ErrNoText) {
 				slog.Error("copy text", "err", err)
 				notifyError(ctx, "Could not copy the text", err)
@@ -154,6 +181,8 @@ func finishCapture(ctx context.Context, opts CaptureAreaOptions, img *image.RGBA
 			if err := updateCapture(ctx, img, path, cfg.AfterCapture.Copy); err != nil {
 				return path, err
 			}
+			// The clipboard holds the edited image only if it was copied again.
+			copied = cfg.AfterCapture.Copy
 		default:
 			return path, nil
 		}

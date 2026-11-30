@@ -3,6 +3,8 @@ package kit
 import (
 	"image"
 
+	"golang.org/x/exp/shiny/materialdesign/icons"
+
 	qt "github.com/mappu/miqt/qt6"
 
 	"github.com/Oppossome/goshot/internal/gui/ui"
@@ -168,3 +170,25 @@ func PrimaryButton(text string) *qt.QPushButton {
 
 // Button returns a plain button.
 func Button(text string) *qt.QPushButton { return qt.NewQPushButton3(text) }
+
+// LinkButton returns a borderless button that reads as an accent link,
+// for a secondary action inside a line of text such as Retry.
+func LinkButton(text string) *qt.QPushButton {
+	b := qt.NewQPushButton3(text)
+	Name(b.QObject, "kitLink")
+	b.SetFocusPolicy(qt.NoFocus)
+	pointer(b.QWidget)
+	return b
+}
+
+// CloseButton returns a small round ✕ button for closing a floating panel.
+func CloseButton(size int, tooltip string) *qt.QToolButton {
+	b := qt.NewQToolButton2()
+	Name(b.QObject, "kitClose")
+	b.SetIcon(ui.Icon(icons.NavigationClose, size/2, ui.Colors().Fg))
+	b.SetToolTip(tooltip)
+	b.SetFixedSize2(size, size)
+	b.SetFocusPolicy(qt.NoFocus)
+	pointer(b.QWidget)
+	return b
+}

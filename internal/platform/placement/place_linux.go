@@ -19,8 +19,8 @@ var ErrCompositorPlaced = errors.New("window placement is controlled by the comp
 // PlacePopup moves a popup window to the bottom-left of the monitor under
 // the pointer and keeps it above other windows. scale converts the layout
 // constants to device pixels.
-func PlacePopup(h Handle, slot int, scale float32) error {
-	return Place(h, PopupPosition(slot, scale))
+func PlacePopup(h Handle, below int, scale float32) error {
+	return Place(h, PopupPosition(below, scale))
 }
 
 // Place moves a window to position on the monitor under the pointer and keeps

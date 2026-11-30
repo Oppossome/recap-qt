@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>goshot Quick Access Design</title>
+<link rel="stylesheet" href="system.css">
+<style>
+  /* The mock desktop the popups appear on. Not part of the app. */
+  .desk { position: relative; width: 980px; height: 600px; flex: none; border-radius: var(--r-win); overflow: hidden; background: linear-gradient(140deg, #2b3a55, #3e5c76 55%, #748cab); box-shadow: var(--shadow), 0 0 0 1px var(--border-strong); user-select: none; }
+  .desk .panel { position: absolute; inset: auto 0 0 0; height: 36px; background: rgba(16, 18, 24, .72); backdrop-filter: blur(12px); display: flex; align-items: center; gap: 8px; padding: 0 12px; }
+  .desk .panel i { width: 20px; height: 20px; border-radius: 5px; background: rgba(255,255,255,.18); }
+  .desk .panel .clock { margin-left: auto; color: rgba(255,255,255,.8); font: 500 12px/1 var(--font); font-variant-numeric: tabular-nums; }
+
+  /* A chat app on the desktop: the drop target that shows drag-out working. */
+  .chat { position: absolute; right: 36px; top: 32px; width: 380px; height: 470px; background: #f4f5f7; color: #1d1e22; border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.35); display: flex; flex-direction: column; overflow: hidden; font: 13px/1.4 var(--font); }
+  .chat .top { height: 40px; display: flex; align-items: center; padding: 0 14px; font-weight: 600; border-bottom: 1px solid rgba(0,0,0,.08); }
+  .chat .log { flex: 1; padding: 14px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+  .chat .msg { align-self: flex-start; background: #fff; border-radius: 10px; padding: 8px 10px; max-width: 80%; box-shadow: 0 1px 1px rgba(0,0,0,.06); }
+  .chat .msg.me { align-self: flex-end; background: #d8e7ff; }
+  .chat .msg.att { padding: 4px; width: 220px; }
+  .chat .msg.att .thumb { border-radius: 7px; }
+  .chat .msg.att small { display: block; padding: 4px 4px 0; color: #5f6168; }
+  .chat .compose { margin: 10px; height: 36px; border-radius: 8px; background: #fff; border: 1px solid rgba(0,0,0,.1); color: #9a9ca3; display: flex; align-items: center; padding: 0 10px; }
+  .chat.over, .files.over { outline: 3px dashed var(--accent); outline-offset: -6px; }
+  .chat .file { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 4px; }
+  .chat .file .thumb { width: 56px; flex: none; border-radius: 5px; }
+  .chat .file small { display: block; color: #5f6168; }
+
+  /* A file manager: the second drop target. A drop copies the file into the folder. */
+  .files { position: absolute; left: 340px; top: 32px; width: 200px; height: 250px; background: #fbfbfc; color: #1d1e22; border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.35); overflow: hidden; font: 12px/1.3 var(--font); display: flex; flex-direction: column; }
+  .files .top { height: 34px; display: flex; align-items: center; padding: 0 12px; font-weight: 600; border-bottom: 1px solid rgba(0,0,0,.08); }
+  .files .grid { flex: 1; padding: 10px; display: grid; grid-template-columns: repeat(2, 1fr); align-content: start; gap: 10px 6px; overflow-y: auto; }
+  .files .item { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; word-break: break-all; }
+  .files .item .thumb, .files .item .doc { width: 64px; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+  .files .item .doc { height: 40px; background: #e3e5e9; }
+  .files .item.new span { background: #d8e7ff; border-radius: 4px; padding: 0 3px; }
+
+  /* Popups stack up from the bottom-left corner, newest at the bottom. */
+  .stack { position: absolute; left: 16px; bottom: 52px; display: flex; flex-direction: column-reverse; gap: 12px; }
+
+  /* ---------- The proposed popup ---------- */
+  .qa { position: relative; width: 300px; padding: 6px; background: var(--bg); border-radius: var(--r-lg); box-shadow: var(--shadow), 0 0 0 1px var(--border-strong); font-family: var(--font); font-size: var(--t-body); color: var(--fg); outline: none; transition: transform .22s var(--ease), opacity .22s var(--ease); }
+  .qa.enter { transform: translateX(-24px); opacity: 0; }
+  .qa.leave { transform: translateX(-24px); opacity: 0; pointer-events: none; }
+  .qa:focus-visible { box-shadow: var(--shadow), 0 0 0 2px var(--accent); }
+  .qa .card { position: relative; border-radius: var(--r-md); overflow: hidden; cursor: grab; }
+  .qa .card:active { cursor: grabbing; }
+  .qa .thumb { display: block; width: 100%; }
+
+  /* Always visible: what already happened to this capture. */
+  .qa .chips { position: absolute; left: 8px; top: 8px; display: flex; gap: 4px; pointer-events: none; z-index: 1; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; font: 600 var(--t-caption)/1 var(--font); font-variant-numeric: tabular-nums; color: var(--fg); background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(8px); border: 1px solid var(--border); padding: 5px 8px; border-radius: 99px; white-space: nowrap; }
+  .chip svg { width: 11px; height: 11px; }
+  .chip.done svg { color: var(--accent); }
+
+  /* Shown on hover or keyboard focus: a scrim with the actions on it. */
+  .qa .over { position: absolute; inset: 0; background: color-mix(in srgb, var(--bg) 58%, transparent); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; opacity: 0; transition: opacity .15s var(--ease); pointer-events: none; }
+  .qa:hover .over, .qa:focus-within .over, .qa.pinned .over { opacity: 1; pointer-events: auto; }
+  .qa .main { display: flex; gap: 8px; }
+  .qa .main .btn { min-width: 112px; justify-content: center; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+  .qa .more { display: inline-flex; gap: 2px; padding: 3px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+  .qa .more .tool { width: 30px; height: 30px; }
+  .qa .x { position: absolute; right: 8px; top: 8px; width: 24px; height: 24px; border-radius: 99px; border: 1px solid var(--border); background: color-mix(in srgb, var(--bg) 82%, transparent); color: var(--fg-muted); display: grid; place-items: center; cursor: pointer; padding: 0; }
+  .qa .x svg { width: 12px; height: 12px; }
+  .qa .x:hover { color: var(--fg); }
+
+  /* Remaining time along the card's bottom edge, as today. */
+  .qa .timer { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(0,0,0,.38); }
+  .qa .timer i { display: block; height: 100%; background: var(--accent); }
+
+  /* Result line: replaces the toast that covered the capture. */
+  .qa .result { display: flex; align-items: center; gap: 6px; height: 0; overflow: hidden; font-size: var(--t-small); color: var(--fg-muted); transition: height .18s var(--ease), margin .18s var(--ease); }
+  .qa .result.show { height: 22px; margin-top: 6px; }
+  .qa .result b { color: var(--fg); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .qa .result svg { width: 13px; height: 13px; flex: none; color: var(--accent); }
+  .qa .result.err svg, .qa .result.err b { color: var(--danger); }
+  .qa .result a { margin-left: auto; color: var(--accent); cursor: pointer; white-space: nowrap; }
+  .qa .result.busy svg { animation: qa-spin .9s linear infinite; }
+  @keyframes qa-spin { to { transform: rotate(360deg); } }
+  .tool .gif { font: 700 9px/1 var(--font); letter-spacing: .02em; border: 1.5px solid currentColor; border-radius: 3px; padding: 2px 2px 1px; }
+
+  /* Tooltips with keycaps (the real popup uses QToolTip rich text). */
+  [data-tip] { position: relative; }
+  [data-tip]:hover::after { content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); white-space: nowrap; font: 500 var(--t-caption)/1 var(--font); color: var(--fg); background: var(--surface-hover); border: 1px solid var(--border-strong); border-radius: var(--r-sm); padding: 5px 7px; box-shadow: 0 4px 12px rgba(0,0,0,.3); pointer-events: none; z-index: 5; }
+
+  /* Mock capture contents. */
+  .shot { aspect-ratio: 16 / 10; background: #1e1f24; display: grid; grid-template-rows: 9% 1fr; }
+  .shot .bar { background: #2b2d33; }
+  .shot .main2 { display: grid; grid-template-columns: 22% 1fr; }
+  .shot .side { background: #25272c; }
+  .shot .code { padding: 7% 6%; display: flex; flex-direction: column; gap: 9px; }
+  .shot .code b { height: 5px; border-radius: 2px; background: #6b7280; }
+  .shot .code b:first-child { background: #3d8bff; }
+  .rec { aspect-ratio: 16 / 9; position: relative; background: linear-gradient(135deg, #1d3557, #457b9d 60%, #a8dadc); }
+  .rec::before { content: ""; position: absolute; left: 14%; top: 14%; width: 62%; height: 64%; background: #f4f5f7; border-radius: 3px; }
+  .rec::after { content: ""; position: absolute; left: 58%; top: 52%; width: 8px; height: 8px; border-radius: 99px; background: #fff; box-shadow: 0 0 0 2px rgba(0,0,0,.4); }
+
+  /* Mockup controls under the desktop. */
+  .demo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3) var(--s5); justify-content: center; margin-top: var(--s4); font-size: 14px; color: var(--page-muted); }
+  .demo-bar label { display: inline-flex; align-items: center; gap: var(--s2); }
+  .demo-bar .btn { color: var(--page-fg); background: var(--page-card); }
+
+  /* States gallery. */
+  .states { display: grid; grid-template-columns: repeat(auto-fill, minmax(312px, 1fr)); gap: var(--s4); }
+  .states figure { margin: 0; background: var(--page-card); border: 1px solid var(--border); border-radius: var(--r-lg); padding: var(--s4); display: flex; flex-direction: column; align-items: center; gap: var(--s3); }
+  .states figcaption { font-size: 14px; color: var(--page-muted); align-self: stretch; }
+  .states figcaption b { display: block; color: var(--page-fg); }
+  .states .qa { pointer-events: none; }
+  .flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: var(--s3); }
+  .flow div { background: var(--page-card); border: 1px solid var(--border); border-radius: var(--r-lg); padding: var(--s4); font-size: 14px; }
+  .flow b { display: block; margin-bottom: 4px; }
+  .flow span { color: var(--page-muted); }
+  .compare img { max-width: 380px; }
+  .notdoing { color: var(--page-muted); font-size: 14px; max-width: 72ch; padding-left: 1.2em; }
+  .notdoing li + li { margin-top: 6px; }
+  .notdoing b { color: var(--page-fg); }
+</style>
+</head>
+<body>
+<nav class="doc-nav">
+  <div class="brand">goshot <span>design system</span></div>
+  <a href="settings.html">Settings</a>
+  <a href="editor.html">Editor</a>
+  <a href="trim.html">Trim</a>
+  <a href="quickaccess.html" aria-current="page">Quick Access</a>
+  <button data-theme-toggle>Theme</button>
+</nav>
+
+<main>
+  <header class="lede">
+    <h1>Quick Access</h1>
+    <p>The popup in the corner is where most captures end, yet every action sits behind a ☰ that only shows on hover, and the popup can't tell you whether the capture was already copied or saved. This puts Copy and Save on the capture, shows what already happened, lets you drag it into any program as a file, lets a recording become a GIF without a trip to Settings, and makes room for more than one popup.</p>
+  </header>
+
+  <section class="doc-section">
+    <h2>Proposed popup</h2>
+    <p class="sub">The mockup works. Hover a popup to see its actions; the timer stops while you do. Drag the capture into the chat or the file manager: both receive a file, as if it came from a folder. Click a popup, then use <kbd>Ctrl</kbd><kbd>C</kbd>, <kbd>Ctrl</kbd><kbd>S</kbd>, <kbd>Ctrl</kbd><kbd>E</kbd>, <kbd>Ctrl</kbd><kbd>P</kbd>, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>C</kbd> or <kbd>Esc</kbd>. Finish a recording and press the GIF button to convert it. Take a few captures to see them stack.</p>
+    <div class="stage-wrap">
+      <div class="desk" id="desk">
+        <div class="chat" id="chat">
+          <div class="top"># design-review</div>
+          <div class="log" id="log">
+            <div class="msg">Can you send a screenshot of the new branch list?</div>
+          </div>
+          <div class="compose">Drop a capture here…</div>
+        </div>
+        <div class="files" id="files">
+          <div class="top">📁 Documents</div>
+          <div class="grid" id="grid">
+            <div class="item"><div class="doc"></div><span>notes.txt</span></div>
+            <div class="item"><div class="doc"></div><span>budget.ods</span></div>
+          </div>
+        </div>
+        <div class="stack" id="stack"></div>
+        <div class="panel"><i></i><i></i><i></i><span class="clock">14:02</span></div>
+      </div>
+    </div>
+    <div class="demo-bar">
+      <button class="btn" id="new-shot">Take screenshot</button>
+      <button class="btn" id="new-rec">Finish recording</button>
+      <label><button class="sw" role="switch" aria-checked="true" id="auto-copy"></button> Copy on Enter</label>
+      <label><button class="sw" role="switch" aria-checked="false" id="auto-save"></button> Save on Enter</label>
+      <label><button class="sw" role="switch" aria-checked="false" id="freeze"></button> Stop timers</label>
+    </div>
+  </section>
+
+  <section class="doc-section">
+    <h2>Anatomy and states</h2>
+    <p class="sub">One 300 dp card. The capture is the popup: nothing covers it until the pointer or keyboard focus arrives.</p>
+    <div class="states" id="states"></div>
+  </section>
+
+  <section class="doc-section">
+    <h2>What changes</h2>
+    <p class="sub">Compared with today's popup, shown with its ☰ menu open.</p>
+    <div class="compare">
+      <figure><img src="img/current-quickaccess.png" alt="Current goshot Quick Access popup: a capture thumbnail with a menu and close button in the top-right corner, and a dropdown listing Copy, Save, Copy Text, Pin and Edit." width="600" height="450"><figcaption>Today: hover, open ☰, then pick. Copy and Save are two clicks away and the menu covers the capture.</figcaption></figure>
+      <ol class="changes">
+        <li><b>Copy and Save on the capture</b><span>Hover shows a scrim with two buttons in the middle. One click, no menu. The accent goes to whichever of the two hasn't happened yet.</span></li>
+        <li><b>The rest in a tool pill</b><span>Edit, Pin and Copy Text (or Trim and Convert to GIF for recordings) sit under the main buttons in the editor's tool pill style, each with a tooltip that names its shortcut.</span></li>
+        <li><b>Status chips</b><span>"Copied" and "Saved" chips in the top-left say what Enter already did, using the same chip as the recording's length badge. Today the popup never learns that the capture was auto-copied.</span></li>
+        <li><b>Save turns into Show in folder</b><span>Once a file exists, the second button opens the folder with the file selected instead of sitting there disabled as "Saved".</span></li>
+        <li><b>Drag out as a file</b><span>Drag the capture or recording into any program and it arrives exactly like a file dragged from a folder: a chat attaches it, a browser uploads it, a file manager copies it in, an editor opens it. Unsaved captures are written to a temporary file first, named as Save would name it. A drop counts as done: the popup closes.</span></li>
+        <li><b>A result line, not a toast</b><span>"Copied to clipboard" or "Saved shot-1402.png" grows under the card instead of covering it. Errors stay in danger red and stop the timer until you act or close.</span></li>
+        <li><b>Convert to GIF</b><span>Recordings saved as MP4 get a GIF button. It converts in the popup: a spinner in the result line, then the length chip reads GIF and Copy, Save and drag-out use the GIF. The button disappears once the file is a GIF, including when the recording format is already GIF.</span></li>
+        <li><b>Shortcuts for everything</b><span><kbd>Ctrl</kbd><kbd>E</kbd> Edit, <kbd>Ctrl</kbd><kbd>P</kbd> Pin, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>C</kbd> Copy Text and <kbd>Ctrl</kbd><kbd>G</kbd> Convert to GIF join Copy, Save and Trim. Keyboard focus shows the actions just like hover.</span></li>
+        <li><b>Popups stack</b><span>Each new capture gets the next slot above the last, up to three; a fourth closes the oldest. <code>Options.Slot</code> exists today but is always 0.</span></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="doc-section">
+    <h2>Behaviour</h2>
+    <p class="sub">The rules the mockup follows.</p>
+    <div class="flow">
+      <div><b>Timer</b><span>Runs from the configured "Hide it after". Pauses on hover, keyboard focus, an open tooltip, a drag in progress and an error. Restarts from full after a successful action, so you can do two things in a row.</span></div>
+      <div><b>Primary button</b><span>Copy is accent-filled unless the capture is already on the clipboard; then Save is. When both are done neither is, and Copy reads "Copy again".</span></div>
+      <div><b>Convert to GIF</b><span>Stays in the popup and stops its timer until done. The clipboard still holds the MP4, so Copied clears. A saved MP4 is kept and the GIF is written next to it. The master MP4 stays, so Trim afterwards trims it and converts again.</span></div>
+      <div><b>Drag out</b><span>Starts after the pointer moves 8 px with the button down, so a click still focuses the popup. The drag offers only the file (like a file manager does) and only as a copy, so a file manager never moves the saved file away. Dropping on goshot's own popups or the desktop panel does nothing. A cancelled drag leaves the popup as it was.</span></div>
+      <div><b>Leaving for another window</b><span>Edit, Pin, Copy Text and Trim close the popup as today. Cancelling Edit or Trim brings it back in the same slot with its chips intact.</span></div>
+      <div><b>Stacking</b><span>Slots are filled bottom-up. When a popup closes, the ones above slide down. The timer of each popup runs on its own.</span></div>
+    </div>
+  </section>
+
+  <section class="doc-section">
+    <h2>Not in this proposal</h2>
+    <ul class="notdoing">
+      <li><b>Playing recordings on hover.</b> It needs a decoder in the popup; the thumbnail and length chip stay.</li>
+      <li><b>A capture history.</b> Stacking covers the "I took three in a row" case without a new window.</li>
+      <li><b>Delete.</b> Closing an unsaved capture already discards it; deleting a saved file from a 300 dp popup is too easy to hit by mistake.</li>
+    </ul>
+  </section>
+
+  <section class="doc-section">
+    <h2>Implementation</h2>
+    <p class="sub">Built in Qt 6 through miqt in <code>internal/gui/quickaccess</code> (<code>window.go</code>, <code>controls.go</code>, <code>actions.go</code>, <code>drag.go</code>, <code>stack.go</code>) unless noted.</p>
+    <div class="table-scroll">
+      <table class="map">
+        <tr><th>Change</th><th>Where</th></tr>
+        <tr><td>Overlay with Copy / Save and the tool pill, replacing <code>controlPill</code> and <code>kit.Menu</code></td><td><code>kit.ToolPill</code> for the secondary actions; two <code>QPushButton</code>s named like <code>kit.ActionBar</code>'s so the accent rule is shared. The scrim is painted in <code>paint</code>.</td></tr>
+        <tr><td>Status chips</td><td><code>kit.Badge</code>, already used by <code>videoBadge</code>. Needs <code>Item.Copied bool</code>, set by <code>internal/app/area.go</code> and <code>record.go</code> from <code>commitPlan</code>.</td></tr>
+        <tr><td>Show in folder</td><td>New <code>Actions.Reveal func(path string) error</code>; on Linux the FileManager1 D-Bus <code>ShowItems</code> call with an <code>xdg-open</code> of the folder as the fallback.</td></tr>
+        <tr><td>Drag out as a file</td><td><code>QDrag</code> from the card's mouse-move handler, past <code>QApplication::startDragDistance</code>. <code>QMimeData::setUrls</code> with the file's <code>file://</code> URL; Qt turns that into <code>text/uri-list</code> on Wayland and X11 and a <code>CF_HDROP</code> file list on Windows, which is what file managers send. The drag pixmap is the thumbnail. <code>exec(Qt::CopyAction)</code> only. The file is the saved path, the recording's current file (MP4 or GIF), or for an unsaved capture a new <code>Actions.DragFile func(img image.Image) (string, error)</code> that writes it under <code>$XDG_CACHE_HOME/goshot/drag/</code> (<code>%LOCALAPPDATA%</code> on Windows). Those files must outlive the drop, since the receiver may read them later; the daemon clears ones older than a day at startup. Sandboxed (Flatpak) receivers can't read host paths, so check whether Qt adds the <code>application/vnd.portal.filetransfer</code> type for us and add it through <code>internal/platform/portal</code> if not.</td></tr>
+        <tr><td>Result line</td><td>Replaces <code>kit.Toast</code> here; the popup grows by 28 dp, so on layer-shell <code>Margins.Bottom</code> stays put and the popup grows upward.</td></tr>
+        <tr><td>Convert to GIF</td><td>New <code>Actions.ConvertGIF func(ctx) (Converted, error)</code>, run through <code>p.run</code> like Copy and Save. <code>internal/app/record.go</code> implements it with <code>record.ToGIF</code> on the master MP4 (as <code>outputFile</code> does) and updates <code>file</code> and <code>saved</code>; the popup swaps <code>Item.Video.Path</code>. Offered only while that path is not a <code>.gif</code>.</td></tr>
+        <tr><td>Shortcuts</td><td>Extend <code>popupKey</code> and <code>keys_test.go</code> with <code>keyEdit</code>, <code>keyPin</code>, <code>keyOCR</code>, <code>keyGIF</code>.</td></tr>
+        <tr><td>Stacking</td><td><code>quickaccess.Slot</code> in <code>internal/gui/quickaccess/stack.go</code>: a capture takes one with <code>NewSlot</code> and keeps it across Edit… and Trim…, so its popup comes back in place. Popups move with <code>ui.SetLayerMargins</code>, or <code>placement.PlacePopup</code> with the height of the popups below where layer-shell is missing. The daemon releases its capture lock when a popup shows (<code>CaptureAreaOptions.OnPopup</code>), and <code>HideAll</code> keeps popups out of the next capture until its own popup appears.</td></tr>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script src="system.js"></script>
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const MAX = 3, TIMEOUT = 10000;
+  const SVG = {
+    copy: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1 1 0 00-1-1h-6a1 1 0 00-1 1v6a1 1 0 001 1h.5"/></svg>',
+    save: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.5 7L8 10.5 11.5 7M3 13.5h10"/></svg>',
+    folder: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2 4.5a1 1 0 011-1h3l1.5 1.5H13a1 1 0 011 1v6a1 1 0 01-1 1H3a1 1 0 01-1-1z"/></svg>',
+    edit: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3 13l1-3.5 7-7 2.5 2.5-7 7z"/></svg>',
+    pin: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5"/></svg>',
+    text: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 5V3h7v2M6 3v9M4.5 12h3M9.5 8V7h4v1M11.5 7v6M10.5 13h2"/></svg>',
+    trim: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="4.5" cy="11.5" r="2"/><circle cx="11.5" cy="11.5" r="2"/><path d="M5.8 10L12 2.5M10.2 10L4 2.5"/></svg>',
+    x: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+    spin: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 2a6 6 0 105.2 3"/></svg>',
+    check: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3 3 7-7"/></svg>',
+    play: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M5 3l8 5-8 5z"/></svg>',
+    warn: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8" cy="8" r="6"/><path d="M8 4.8v3.6M8 11v.2"/></svg>',
+  };
+  let seq = 0, clock = 2;
+  const popups = [];
+
+  const shotHTML = () => '<div class="shot thumb"><div class="bar"></div><div class="main2"><div class="side"></div><div class="code"><b style="width:40%"></b><b style="width:72%"></b><b style="width:58%"></b><b style="width:84%"></b><b style="width:30%"></b></div></div></div>';
+  const recHTML = () => '<div class="rec thumb"></div>';
+
+  // Builds a popup's DOM from its state. Used live and for the states gallery.
+  function build(s) {
+    const el = document.createElement("div");
+    el.className = "qa";
+    el.tabIndex = 0;
+    const video = s.kind === "rec";
+    const primary = !s.copied ? "copy" : !s.saved ? "save" : "";
+    const tools = video
+      ? `<button class="tool" data-act="trim" data-tip="Trim…  Ctrl+T">${SVG.trim}</button>` +
+        (s.format === "gif" ? "" : `<button class="tool" data-act="gif" data-tip="Convert to GIF  Ctrl+G" ${s.busy ? "disabled" : ""}><span class="gif">GIF</span></button>`)
+      : `<button class="tool" data-act="edit" data-tip="Edit…  Ctrl+E">${SVG.edit}</button>` +
+        `<button class="tool" data-act="pin" data-tip="Pin  Ctrl+P">${SVG.pin}</button>` +
+        `<button class="tool" data-act="ocr" data-tip="Copy Text  Ctrl+Shift+C">${SVG.text}</button>`;
+    const chips = (video ? `<span class="chip">${SVG.play} 0:12 · ${(s.format || "mp4").toUpperCase()}</span>` : "") +
+      (s.copied ? `<span class="chip done">${SVG.check} Copied</span>` : "") +
+      (s.saved ? `<span class="chip done">${SVG.check} Saved</span>` : "");
+    el.innerHTML =
+      `<div class="card" draggable="true">${video ? recHTML() : shotHTML()}` +
+        `<div class="chips">${chips}</div>` +
+        `<div class="over">` +
+          `<div class="main">` +
+            `<button class="btn ${primary === "copy" ? "primary" : ""}" data-act="copy" data-tip="Ctrl+C">${SVG.copy} ${s.copied ? "Copy again" : "Copy"}</button>` +
+            (s.saved
+              ? `<button class="btn" data-act="reveal" data-tip="Open the folder">${SVG.folder} Show</button>`
+              : `<button class="btn ${primary === "save" ? "primary" : ""}" data-act="save" data-tip="Ctrl+S">${SVG.save} Save</button>`) +
+          `</div>` +
+          `<div class="more">${tools}</div>` +
+          `<button class="x" data-act="close" title="Close (Esc)">${SVG.x}</button>` +
+        `</div>` +
+        `<div class="timer"><i style="width:${s.left * 100}%"></i></div>` +
+      `</div>` +
+      `<div class="result ${s.result ? "show" : ""} ${s.error ? "err" : ""} ${s.busy ? "busy" : ""}">${s.result ? (s.error ? SVG.warn : s.busy ? SVG.spin : SVG.check) + `<b>${s.result}</b>` + (s.error ? '<a data-act="save">Retry</a>' : "") : ""}</div>`;
+    return el;
+  }
+
+  function render(p) {
+    const focused = p.el && p.el.contains(document.activeElement);
+    const el = build(p);
+    if (p.el) p.el.replaceWith(el); else $("stack").appendChild(el);
+    p.el = el;
+    wire(p);
+    if (focused) el.focus();
+  }
+
+  function wire(p) {
+    const el = p.el;
+    el.addEventListener("mouseenter", () => { p.hover = true; });
+    el.addEventListener("mouseleave", () => { p.hover = false; });
+    el.addEventListener("click", (e) => { const b = e.target.closest("[data-act]"); if (b) act(p, b.dataset.act); });
+    el.addEventListener("keydown", (e) => {
+      const k = e.key.toLowerCase();
+      let a = null;
+      if (e.key === "Escape") a = "close";
+      else if (e.ctrlKey && e.shiftKey && k === "c") a = p.kind === "shot" ? "ocr" : null;
+      else if (e.ctrlKey && k === "c") a = "copy";
+      else if (e.ctrlKey && k === "s") a = p.saved ? "reveal" : "save";
+      else if (e.ctrlKey && k === "e") a = p.kind === "shot" ? "edit" : null;
+      else if (e.ctrlKey && k === "p") a = p.kind === "shot" ? "pin" : null;
+      else if (e.ctrlKey && k === "t") a = p.kind === "rec" ? "trim" : null;
+      else if (e.ctrlKey && k === "g") a = p.kind === "rec" && p.format !== "gif" ? "gif" : null;
+      if (!a) return;
+      e.preventDefault();
+      act(p, a);
+    });
+    const card = el.querySelector(".card");
+    card.addEventListener("dragstart", (e) => { p.dragging = true; e.dataTransfer.setData("text/plain", "goshot:" + p.id); e.dataTransfer.effectAllowed = "copy"; });
+    card.addEventListener("dragend", () => { p.dragging = false; });
+  }
+
+  function say(p, msg, error) {
+    p.result = msg; p.error = !!error;
+    if (!error) p.left = 1; // a successful action restarts the timer
+    render(p);
+  }
+
+  // Convert to GIF: runs in the popup, which stays open and keeps its slot.
+  // The clipboard still holds the MP4, so Copied resets; a saved MP4 gets
+  // the GIF written next to it and the popup now points at the GIF.
+  function convert(p) {
+    if (p.format === "gif") return;
+    p.busy = true;
+    say(p, "Converting to GIF… 0:12 at 15 fps");
+    setTimeout(() => {
+      if (!popups.includes(p)) return;
+      p.busy = false; p.format = "gif"; p.copied = false;
+      p.name = p.name.replace(/\.mp4$/, ".gif");
+      say(p, p.saved ? "Saved " + p.name + " · 2.4 MB" : "Converted to GIF · 2.4 MB");
+    }, 1600);
+  }
+
+  function act(p, a) {
+    if (p.busy && a !== "close") return;
+    switch (a) {
+      case "copy": p.copied = true; return say(p, p.kind === "rec" ? "Copied the file" : "Copied to clipboard");
+      case "save":
+        // Every third save fails in the mockup, to show the error state.
+        if (++seq % 3 === 0 && !p.error) return say(p, "Could not save: folder is read-only", true);
+        p.saved = true; return say(p, "Saved " + p.name);
+      case "reveal": return say(p, "Opened the folder");
+      case "edit": return leave(p, "Opens the editor");
+      case "pin": return leave(p, "Pinned to the screen");
+      case "ocr": return leave(p, "Copied 14 lines of text");
+      case "trim": return leave(p, "Opens Trim");
+      case "gif": return convert(p);
+      case "close": return leave(p);
+    }
+  }
+
+  function leave(p, note) {
+    const i = popups.indexOf(p);
+    if (i < 0) return;
+    popups.splice(i, 1);
+    p.el.classList.add("leave");
+    setTimeout(() => p.el.remove(), 220);
+    if (note) flash(note);
+  }
+
+  function flash(text) {
+    const m = document.createElement("div");
+    m.className = "msg me"; m.style.opacity = ".6"; m.textContent = "goshot: " + text;
+    $("log").appendChild(m); $("log").scrollTop = 1e6;
+    setTimeout(() => m.remove(), 2200);
+  }
+
+  function spawn(kind) {
+    if (popups.length >= MAX) leave(popups[0]);
+    const p = {
+      id: Date.now() + Math.random(), kind,
+      name: (kind === "rec" ? "recording-14" : "shot-14") + String(clock++).padStart(2, "0") + (kind === "rec" ? ".mp4" : ".png"),
+      copied: $("auto-copy").getAttribute("aria-checked") === "true",
+      saved: $("auto-save").getAttribute("aria-checked") === "true",
+      format: kind === "rec" ? "mp4" : "png",
+      left: 1, result: "", error: false,
+    };
+    popups.push(p);
+    render(p);
+    p.el.classList.add("enter");
+    void p.el.offsetWidth; // commit the start state so the slide-in runs
+    p.el.classList.remove("enter");
+  }
+
+  // Drop targets: every program gets the same thing, a file. Unsaved
+  // captures carry a temporary file with the name Save would give them.
+  const size = (p) => p.kind === "shot" ? "184 KB" : p.format === "gif" ? "2.4 MB" : "1.1 MB";
+  const receive = {
+    chat: (p) => {
+      const m = document.createElement("div");
+      m.className = "msg me file";
+      m.innerHTML = (p.kind === "rec" ? recHTML() : shotHTML()) + `<div><b>${p.name}</b><small>${size(p)}</small></div>`;
+      $("log").appendChild(m); $("log").scrollTop = 1e6;
+    },
+    files: (p) => {
+      const it = document.createElement("div");
+      it.className = "item new";
+      it.innerHTML = (p.kind === "rec" ? recHTML() : shotHTML()) + `<span>${p.name}</span>`;
+      $("grid").appendChild(it); $("grid").scrollTop = 1e6;
+    },
+  };
+  for (const [id, show] of Object.entries(receive)) {
+    const target = $(id);
+    target.addEventListener("dragover", (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; target.classList.add("over"); });
+    target.addEventListener("dragleave", (e) => { if (!target.contains(e.relatedTarget)) target.classList.remove("over"); });
+    target.addEventListener("drop", (e) => {
+      e.preventDefault(); target.classList.remove("over");
+      const pid = Number((e.dataTransfer.getData("text/plain") || "").replace("goshot:", ""));
+      const p = popups.find((q) => q.id === pid);
+      if (!p) return;
+      show(p);
+      leave(p);
+    });
+  }
+
+  // Timers: paused while hovered, focused, dragging or showing an error.
+  let last = performance.now();
+  function tick(now) {
+    const dt = now - last; last = now;
+    const frozen = $("freeze").getAttribute("aria-checked") === "true";
+    for (const p of popups.slice()) {
+      const paused = frozen || p.hover || p.dragging || p.error || p.busy || p.el.contains(document.activeElement);
+      if (paused) continue;
+      p.left -= dt / TIMEOUT;
+      if (p.left <= 0) { leave(p); continue; }
+      const bar = p.el.querySelector(".timer i");
+      if (bar) bar.style.width = p.left * 100 + "%";
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  $("new-shot").addEventListener("click", () => spawn("shot"));
+  $("new-rec").addEventListener("click", () => spawn("rec"));
+  spawn("shot");
+
+  // States gallery: static popups built by the same function.
+  const states = [
+    ["Resting", "Just the capture, the timer and any chips. Copy on Enter is on, so it says Copied.", { kind: "shot", copied: true, left: .7 }],
+    ["Hover", "Scrim, Copy and Save, the tool pill and ✕. Save is the accent because Copy already happened.", { kind: "shot", copied: true, left: .7, open: true }],
+    ["After Save", "Save became Show; the result line names the file. The timer restarted.", { kind: "shot", copied: true, saved: true, left: 1, open: true, result: "Saved shot-1402.png" }],
+    ["Error", "Danger-coloured result with Retry. The timer is stopped until you act.", { kind: "shot", left: .4, result: "Could not save: folder is read-only", error: true }],
+    ["Recording", "The length chip stays; the tool pill holds Trim and Convert to GIF.", { kind: "rec", format: "mp4", left: .5, open: true }],
+    ["Converting", "The result line spins and the timer stops. Other actions wait.", { kind: "rec", format: "mp4", left: .5, busy: true, result: "Converting to GIF… 0:12 at 15 fps" }],
+    ["Converted", "The chip reads GIF and the GIF button is gone. Copy is the accent again: the clipboard still holds the MP4.", { kind: "rec", format: "gif", saved: true, left: 1, open: true, result: "Saved recording-1402.gif · 2.4 MB" }],
+  ];
+  for (const [title, text, s] of states) {
+    const fig = document.createElement("figure");
+    const el = build(s);
+    if (s.open) el.classList.add("pinned");
+    el.tabIndex = -1;
+    fig.appendChild(el);
+    const cap = document.createElement("figcaption");
+    cap.innerHTML = `<b>${title}</b>${text}`;
+    fig.appendChild(cap);
+    $("states").appendChild(fig);
+  }
+})();
+</script>
+</body>
+</html>

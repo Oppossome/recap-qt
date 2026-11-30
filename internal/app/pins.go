@@ -80,6 +80,6 @@ func (d *Daemon) pin(cfg config.Config) Pinner {
 }
 
 // captureOptions are the area-capture options for a request.
-func (d *Daemon) captureOptions(cfg config.Config, req ipc.Request) CaptureAreaOptions {
-	return CaptureAreaOptions{Config: cfg, ConfigPath: d.cfgPath, NoSave: req.NoSave, Pin: d.pin(cfg)}
+func (d *Daemon) captureOptions(cfg config.Config, req ipc.Request, onPopup func()) CaptureAreaOptions {
+	return CaptureAreaOptions{Config: cfg, ConfigPath: d.cfgPath, NoSave: req.NoSave, Pin: d.pin(cfg), OnPopup: onPopup}
 }

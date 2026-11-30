@@ -3,20 +3,15 @@ package quickaccess
 import (
 	"context"
 	"errors"
-	"fmt"
 	"image"
 	"image/color"
 	"log/slog"
-	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
 	qt "github.com/mappu/miqt/qt6"
-	"golang.org/x/exp/shiny/materialdesign/icons"
 	xdraw "golang.org/x/image/draw"
 
-	"github.com/Oppossome/goshot/internal/gui/kit"
 	"github.com/Oppossome/goshot/internal/gui/ui"
 	"github.com/Oppossome/goshot/internal/platform/placement"
 )
@@ -27,7 +22,10 @@ type Item struct {
 	Image *image.RGBA
 	// SavedPath is the file the capture was already written to, if any.
 	SavedPath string
-	// Video is set for recordings: Copy and Save then act on the file.
+	// Copied reports that the capture is already on the clipboard.
+	Copied bool
+	// Video is set for recordings: Copy, Save and drag-out then act on the
+	// file.
 	Video *Video
 }
 
@@ -37,8 +35,18 @@ type Video struct {
 	Duration time.Duration
 }
 
+// Converted is a recording after Convert to GIF.
+type Converted struct {
+	// Path is the GIF the popup now shows.
+	Path string
+	// SavedPath is the saved GIF, written next to the saved MP4; empty if
+	// the recording was not saved.
+	SavedPath string
+}
+
 // Actions performs the popup's operations; injected so this package does not
-// depend on clipboard/output details.
+// depend on clipboard/output details. Every function runs off the main
+// thread, one at a time.
 type Actions struct {
 	Copy func(ctx context.Context, img image.Image) error
 	// Save writes the image and returns the path it was written to.
@@ -46,6 +54,14 @@ type Actions struct {
 	// CopyFile and SaveFile handle recordings (Video items).
 	CopyFile func(ctx context.Context, path string) error
 	SaveFile func(path string) (string, error)
+	// Reveal shows a saved file in the file manager; nil hides Show.
+	Reveal func(path string) error
+	// DragFile writes the unsaved capture or recording to a file that
+	// outlives the popup, for dragging out; nil allows dragging only once
+	// saved.
+	DragFile func() (string, error)
+	// ConvertGIF converts an MP4 recording; nil hides Convert to GIF.
+	ConvertGIF func(ctx context.Context) (Converted, error)
 	// CanTrim offers Trim… for recordings; Show then returns Trim.
 	CanTrim bool
 	// CanOCR offers Copy Text for images; Show then returns OCR. It is
@@ -55,58 +71,38 @@ type Actions struct {
 
 // Options configures the popup.
 type Options struct {
-	// Slot stacks multiple popups; 0 is the bottom-most.
-	Slot int
+	// Slot is the popup's place in the stack; nil takes a new one for this
+	// popup only.
+	Slot *Slot
 	// Timeout is how long the popup stays without interaction.
 	Timeout time.Duration
 }
 
 const (
-	popupWidthDp     = 300
-	popupMinHeightDp = 110
-	popupMaxHeightDp = 300
-	thumbPixelsMax   = 900 // pre-scaled thumbnail width cap (covers 3x HiDPI)
-	framePadDp       = 6   // dark mat around the image
-	imageRadiusDp    = 8
-	controlMarginDp  = framePadDp + 6 // inset of the control pill from the edges
-	menuButtonDp     = 28
-	pillPadDp        = 3 // padding inside the control pill
-	menuGapDp        = 6 // between the control pill and the dropdown
-	menuItemDp       = 30
-	menuWidthDp      = 180
-	menuPadDp        = 4
-	menuSepDp        = 9 // separator row between Copy/Save and the rest
-	timerBarDp       = 3
-	tickMs           = 50 // timer bar animation and auto-close check
+	popupWidthDp   = 300
+	framePadDp     = 6 // mat around the card
+	cardWidthDp    = popupWidthDp - 2*framePadDp
+	cardMinDp      = 138 // fits the actions
+	cardMaxDp      = 288
+	resultDp       = 28  // result line under the card, with its gap
+	thumbPixelsMax = 900 // pre-scaled thumbnail width cap (covers 3x HiDPI)
+	imageRadiusDp  = 8
+	timerBarDp     = 3
+	tickMs         = 50 // timer bar animation and auto-close check
 )
 
 // timerTrack is the empty part of the timer bar, over the capture.
 var timerTrack = color.NRGBA{A: 0x60}
 
-// popupHeightDp sizes the popup so the image, inside its mat, keeps its
-// aspect ratio at a fixed width, clamped so very wide or tall captures
-// stay usable and the dropdown menu always fits.
-func popupHeightDp(imgW, imgH, menuItems int) int {
-	minH := max(popupMinHeightDp, menuBottomDp(menuItems)+framePadDp)
+// cardHeightDp sizes the card so the capture keeps its aspect ratio at
+// the fixed width, clamped so very wide or tall captures stay usable and
+// the actions always fit.
+func cardHeightDp(imgW, imgH int) int {
 	if imgW <= 0 || imgH <= 0 {
-		return minH
+		return cardMinDp
 	}
-	inner := float64(popupWidthDp - 2*framePadDp)
-	h := int(inner*float64(imgH)/float64(imgW)+0.5) + 2*framePadDp
-	return max(minH, min(h, popupMaxHeightDp))
-}
-
-// menuTopDp is where the dropdown menu starts, below the control pill.
-const menuTopDp = controlMarginDp + menuButtonDp + 2*pillPadDp + menuGapDp
-
-// menuBottomDp is where a menu of n items ends: rows, padding and, when
-// there are actions beyond Copy and Save, the separator.
-func menuBottomDp(n int) int {
-	h := menuTopDp + n*menuItemDp + 2*menuPadDp
-	if n > 2 {
-		h += menuSepDp
-	}
-	return h
+	h := int(float64(cardWidthDp)*float64(imgH)/float64(imgW) + 0.5)
+	return max(cardMinDp, min(h, cardMaxDp))
 }
 
 // Outcome is how the popup closed.
@@ -114,7 +110,7 @@ type Outcome int
 
 // Popup outcomes.
 const (
-	// Dismissed means closed or timed out.
+	// Dismissed means closed, timed out or dragged out.
 	Dismissed Outcome = iota
 	// Trim means the user chose Trim… on a recording.
 	Trim
@@ -132,6 +128,10 @@ func Show(ctx context.Context, item Item, opts Options, actions Actions) (Outcom
 	if item.Image == nil || item.Image.Rect.Empty() {
 		return Dismissed, errors.New("quickaccess: no image")
 	}
+	if opts.Slot == nil {
+		opts.Slot = NewSlot()
+		defer opts.Slot.Release()
+	}
 	thumb := thumbnail(item.Image)
 	back := backdrop(thumb)
 	p := ui.Call(func() *popup { return newPopup(ctx, item, opts, actions, thumb, back) })
@@ -148,23 +148,31 @@ type popup struct {
 	opts     Options
 	actions  Actions
 	thumb    *qt.QImage
-	thumbSz  image.Point
 	backdrop *qt.QImage
+	cardH    int
 	timer    *dismissTimer
 
-	win     *ui.Window
-	pill    *qt.QFrame
-	menuBtn *qt.QToolButton
-	menu    *kit.Menu
-	toast   *kit.Toast
-	// menuKey is the state the menu rows were built for.
-	menuKey menuKey
+	win *ui.Window
+	c   controls
 
-	hovered   bool
-	outcome   Outcome // why the popup is closing
-	tasks     sync.WaitGroup
-	savedPath string
+	layered bool // made a layer surface
+	placed  bool // offset and index are set
+	offset  int  // logical pixels of popups below
+	index   int  // position in the stack, from the bottom
+
+	hovered  bool
+	keyboard bool // the user pressed a key in the popup
+	dragging bool
+	pressAt  *qt.QPointF
+
 	busy      bool
+	copied    bool
+	savedPath string
+	dragPath  string // unsaved capture written out for dragging
+	result    result
+
+	outcome Outcome // why the popup is closing
+	tasks   sync.WaitGroup
 }
 
 func newPopup(ctx context.Context, item Item, opts Options, actions Actions, thumb, back *image.RGBA) *popup {
@@ -174,33 +182,23 @@ func newPopup(ctx context.Context, item Item, opts Options, actions Actions, thu
 		opts:      opts,
 		actions:   actions,
 		thumb:     ui.QImage(thumb),
-		thumbSz:   thumb.Rect.Size(),
 		backdrop:  ui.QImage(back),
+		cardH:     cardHeightDp(item.Image.Rect.Dx(), item.Image.Rect.Dy()),
 		timer:     newDismissTimer(time.Now(), opts.Timeout),
+		copied:    item.Copied,
 		savedPath: item.SavedPath,
 	}
-	height := popupHeightDp(item.Image.Rect.Dx(), item.Image.Rect.Dy(), menuItemCount(item, actions))
 	p.win = ui.NewWindow(ui.WindowOptions{
-		Title:       placement.PopupTitle(opts.Slot),
+		Title:       placement.PopupTitle(0),
 		Width:       popupWidthDp,
-		Height:      height,
+		Height:      p.heightDp(),
 		Undecorated: true,
 		Fixed:       true,
 	})
 	// Keep the popup above other windows and out of the task bar.
 	p.win.SetWindowFlags(p.win.WindowFlags() | qt.Tool | qt.WindowStaysOnTopHint)
-	if ui.LayerShellSupported() {
-		ui.MakeLayer(p.win.QWidget, ui.LayerOptions{
-			Namespace: "goshot-quick-access",
-			Anchor:    ui.Edges{Left: true, Bottom: true},
-			Margins: ui.Margins{
-				Left:   placement.PopupMargin,
-				Bottom: placement.PopupMargin + opts.Slot*(height+placement.PopupGap),
-			},
-			Keyboard: ui.KeyboardOnDemand,
-		})
-	} else {
-		p.win.OnShown(p.place)
+	if !ui.LayerShellSupported() {
+		p.win.OnShown(func() { p.placeNative(); p.win.SetFocus() })
 	}
 	p.win.SetFocusPolicy(qt.StrongFocus)
 	p.win.OnPaintEvent(func(_ func(*qt.QPaintEvent), _ *qt.QPaintEvent) {
@@ -208,36 +206,80 @@ func newPopup(ctx context.Context, item Item, opts Options, actions Actions, thu
 		defer painter.End()
 		p.paint(painter, image.Pt(p.win.Width(), p.win.Height()))
 	})
-	// A press on the background closes the menu.
-	p.win.OnMousePressEvent(func(_ func(*qt.QMouseEvent), _ *qt.QMouseEvent) { p.closeMenu() })
-	// Auto-close pauses while the user is interacting.
 	p.win.OnEnterEvent(func(super func(*qt.QEnterEvent), ev *qt.QEnterEvent) {
 		super(ev)
-		p.setHovered(true)
+		p.hovered = true
+		p.sync()
 	})
 	p.win.OnLeaveEvent(func(super func(*qt.QEvent), ev *qt.QEvent) {
 		super(ev)
-		p.setHovered(false)
+		p.hovered, p.keyboard = false, false
+		p.sync()
+	})
+	p.win.OnFocusOutEvent(func(super func(*qt.QFocusEvent), ev *qt.QFocusEvent) {
+		super(ev)
+		p.keyboard = false
+		p.sync()
 	})
 	ui.OnKey(p.win.QWidget, p.handleKey)
+	p.dragOut()
+	p.buildControls()
 
-	p.videoBadge()
-	p.toast = kit.NewToast(p.win.QWidget, framePadDp+timerBarDp+8)
-	p.controlPill()
-	p.menu = kit.NewMenu(p.win.QWidget, menuWidthDp)
-
+	p.win.OnClose(func() { p.opts.Slot.detach(p) })
+	p.opts.Slot.attach(p)
 	p.win.Every(tickMs, p.tick)
-	p.syncControls()
-	p.win.Show()
-	p.win.SetFocus()
+	p.sync()
+	if !stack.hidden {
+		p.win.Show()
+		p.win.SetFocus()
+	}
 	return p
 }
 
-// place positions the popup where layer-shell is unavailable (X11,
+// heightDp is the popup's height: the card in its mat, plus the result
+// line once there is one.
+func (p *popup) heightDp() int {
+	h := p.cardH + 2*framePadDp
+	if p.result.text != "" {
+		h += resultDp
+	}
+	return h
+}
+
+// place moves the popup offset logical pixels above the bottom margin;
+// index is its position in the stack, for the KWin script's title.
+func (p *popup) place(offset, index int) {
+	if p.placed && offset == p.offset && index == p.index {
+		return
+	}
+	p.placed, p.offset, p.index = true, offset, index
+	if ui.LayerShellSupported() {
+		anchor := ui.Edges{Left: true, Bottom: true}
+		m := ui.Margins{Left: placement.PopupMargin, Bottom: placement.PopupMargin + offset}
+		if p.layered {
+			ui.SetLayerMargins(p.win.QWidget, anchor, m)
+			return
+		}
+		ui.MakeLayer(p.win.QWidget, ui.LayerOptions{
+			Namespace: "goshot-quick-access",
+			Anchor:    anchor,
+			Margins:   m,
+			Keyboard:  ui.KeyboardOnDemand,
+		})
+		p.layered = true
+		return
+	}
+	p.win.SetWindowTitle(placement.PopupTitle(index))
+	if p.win.IsVisible() {
+		p.placeNative()
+	}
+}
+
+// placeNative positions the popup where layer-shell is unavailable (X11,
 // Windows, compositors with the KWin script or none).
-func (p *popup) place() {
+func (p *popup) placeNative() {
 	scale := float32(p.win.DevicePixelRatioF())
-	err := placement.PlacePopup(ui.NativeHandle(p.win.QWidget), p.opts.Slot, scale)
+	err := placement.PlacePopup(ui.NativeHandle(p.win.QWidget), p.offset, scale)
 	switch {
 	case err == nil:
 	case errors.Is(err, placement.ErrCompositorPlaced):
@@ -245,14 +287,38 @@ func (p *popup) place() {
 	default:
 		slog.Warn("could not position quick access popup", "err", err)
 	}
-	p.win.SetFocus()
 }
 
-// tick animates the timer bar and closes the popup once it runs out. The
-// bar stands still while paused, so nothing is repainted then.
+// resize applies a new height and moves the popups above.
+func (p *popup) resize() {
+	h := p.heightDp()
+	if h == p.win.Height() {
+		return
+	}
+	p.win.SetFixedSize2(popupWidthDp, h)
+	p.layoutControls()
+	if !ui.LayerShellSupported() && p.win.IsVisible() {
+		// Positioned by its top-left corner: keep the bottom edge in place.
+		p.placeNative()
+	}
+	restack()
+}
+
+// paused reports whether the timer stands still: while the user is
+// looking at or using the popup, while an action runs, while an error
+// waits to be read and while the popup is hidden.
+func (p *popup) paused() bool {
+	return p.hovered || p.keyboard || p.dragging || p.busy || p.result.failed || !p.win.IsVisible()
+}
+
+// tick animates the timer bar and the busy spinner and closes the popup
+// once the timer runs out.
 func (p *popup) tick() bool {
 	now := time.Now()
-	if p.hovered || p.menuOpen() {
+	if p.busy {
+		p.c.resultIcon.Update()
+	}
+	if p.paused() {
 		p.timer.Pause(now)
 		return true
 	}
@@ -261,36 +327,25 @@ func (p *popup) tick() bool {
 		p.win.Close()
 		return false
 	}
-	p.win.Update()
+	// Only the timer bar moves.
+	bar := p.timerRect()
+	p.win.Update2(bar.Min.X, bar.Min.Y, bar.Dx(), bar.Dy())
 	return true
 }
 
-func (p *popup) setHovered(h bool) {
-	p.hovered = h
-	p.syncControls()
+// restartTimer gives the user the full timeout again after an action.
+func (p *popup) restartTimer() {
+	p.timer = newDismissTimer(time.Now(), p.opts.Timeout)
 }
 
-// menuOpen reports whether the dropdown is open: the ☰ toggle holds that
-// state.
-func (p *popup) menuOpen() bool { return p.menuBtn.IsChecked() }
-
-// closeMenu closes the dropdown.
-func (p *popup) closeMenu() {
-	p.menuBtn.SetChecked(false)
-	p.syncControls()
-}
-
-// syncControls shows the corner controls only while the pointer is over
-// the popup or the menu is open, so the capture stays clean.
-func (p *popup) syncControls() {
-	open := p.menuOpen()
-	p.pill.SetVisible(p.hovered || open)
-	if open {
-		p.fillMenu()
-		p.menu.Move(p.win.Width()-controlMarginDp-p.menu.Width(), menuTopDp)
-		p.menu.Raise()
+// closed reports whether the window has closed.
+func (p *popup) closed() bool {
+	select {
+	case <-p.win.Done():
+		return true
+	default:
+		return false
 	}
-	p.menu.SetVisible(open)
 }
 
 // keyAction is what a key press does in the popup.
@@ -298,22 +353,28 @@ type keyAction int
 
 const (
 	keyNone keyAction = iota
-	keyCloseMenu
 	keyClose
 	keyCopy
 	keySave
 	keyTrim
+	keyOCR
+	keyEdit
+	keyPin
+	keyGIF
 )
 
 // popupKey maps a key press to an action.
-func popupKey(k ui.Key, menuOpen bool) keyAction {
+func popupKey(k ui.Key) keyAction {
 	if k.Code == qt.Key_Escape && k.Plain() {
-		if menuOpen {
-			return keyCloseMenu
-		}
 		return keyClose
 	}
-	if !k.Ctrl() {
+	if !k.Ctrl() || k.Mods&qt.AltModifier != 0 {
+		return keyNone
+	}
+	if k.Shift() {
+		if k.Code == qt.Key_C {
+			return keyOCR
+		}
 		return keyNone
 	}
 	switch k.Code {
@@ -323,263 +384,54 @@ func popupKey(k ui.Key, menuOpen bool) keyAction {
 		return keySave
 	case qt.Key_T:
 		return keyTrim
+	case qt.Key_E:
+		return keyEdit
+	case qt.Key_P:
+		return keyPin
+	case qt.Key_G:
+		return keyGIF
 	default:
 		return keyNone
 	}
 }
 
 func (p *popup) handleKey(k ui.Key) bool {
-	switch popupKey(k, p.menuOpen()) {
-	case keyCloseMenu:
-		p.closeMenu()
+	action := popupKey(k)
+	if action == keyNone {
+		return false
+	}
+	// Using the keyboard shows the actions, as hovering does.
+	p.keyboard = true
+	p.sync()
+	switch action {
 	case keyClose:
 		p.win.Close()
 	case keyCopy:
 		p.copy()
 	case keySave:
-		p.save()
+		p.saveOrReveal()
 	case keyTrim:
 		p.finish(Trim)
-	case keyNone:
-		return false
+	case keyOCR:
+		p.finish(OCR)
+	case keyEdit:
+		p.finish(Edit)
+	case keyPin:
+		p.finish(Pin)
+	case keyGIF:
+		p.convert()
 	}
 	return true
 }
 
-// finish closes the popup with an outcome the menu offers.
+// finish closes the popup with an outcome it offers.
 func (p *popup) finish(o Outcome) {
-	if !p.offers(o) {
+	if p.busy || !offers(p.item, p.actions, o) {
 		return
 	}
 	p.outcome = o
 	p.win.Close()
 }
-
-// fitSize scales (w,h) to fit within (bw,bh) keeping aspect, never upscaling.
-func fitSize(w, h, bw, bh int) (int, int) {
-	scale := min(1, min(float64(bw)/float64(w), float64(bh)/float64(h)))
-	return max(1, int(float64(w)*scale+0.5)), max(1, int(float64(h)*scale+0.5))
-}
-
-func thumbnail(src *image.RGBA) *image.RGBA {
-	b := src.Bounds()
-	w, h := fitSize(b.Dx(), b.Dy(), thumbPixelsMax, thumbPixelsMax*popupMaxHeightDp/popupWidthDp)
-	if w == b.Dx() && h == b.Dy() {
-		return src
-	}
-	dst := image.NewRGBA(image.Rect(0, 0, w, h))
-	xdraw.CatmullRom.Scale(dst, dst.Rect, src, b, xdraw.Src, nil)
-	return dst
-}
-
-// run executes an action off the main thread and shows its outcome as a
-// short-lived toast.
-func (p *popup) run(fn func() (string, error)) {
-	if p.busy {
-		return
-	}
-	p.busy = true
-	p.syncControls()
-	p.tasks.Add(1)
-	go func() {
-		defer p.tasks.Done()
-		msg, err := fn()
-		if err != nil {
-			slog.Error("quick access action failed", "err", err)
-			msg = "Error: " + err.Error()
-		}
-		ui.Post(func() {
-			p.busy = false
-			p.toast.Show(msg)
-			p.syncControls()
-		})
-	}()
-}
-
-func (p *popup) copy() {
-	p.closeMenu()
-	p.run(func() (string, error) {
-		var err error
-		if p.item.Video != nil {
-			err = p.actions.CopyFile(p.ctx, p.item.Video.Path)
-		} else {
-			err = p.actions.Copy(p.ctx, p.item.Image)
-		}
-		if err != nil {
-			return "", err
-		}
-		return "Copied to clipboard", nil
-	})
-}
-
-func (p *popup) save() {
-	p.closeMenu()
-	if p.savedPath != "" {
-		return
-	}
-	p.run(func() (string, error) {
-		var (
-			path string
-			err  error
-		)
-		if p.item.Video != nil {
-			path, err = p.actions.SaveFile(p.item.Video.Path)
-		} else {
-			path, err = p.actions.Save(p.item.Image)
-		}
-		if err != nil {
-			return "", err
-		}
-		ui.Post(func() { p.savedPath = path; p.syncControls() })
-		return "Saved " + filepath.Base(path), nil
-	})
-}
-
-// cardRect is the rounded card inside the mat: the backdrop fills it and
-// the capture is fitted into it.
-func cardRect(full image.Rectangle) image.Rectangle {
-	return full.Inset(framePadDp)
-}
-
-// imageRect returns where the capture is drawn: fitted (keeping aspect) and
-// centred inside the card.
-func imageRect(full image.Rectangle, thumb image.Point) image.Rectangle {
-	area := cardRect(full)
-	scale := min(float64(area.Dx())/float64(thumb.X), float64(area.Dy())/float64(thumb.Y))
-	w, h := int(float64(thumb.X)*scale+0.5), int(float64(thumb.Y)*scale+0.5)
-	origin := image.Pt(area.Min.X+(area.Dx()-w)/2, area.Min.Y+(area.Dy()-h)/2)
-	return image.Rectangle{Min: origin, Max: origin.Add(image.Pt(w, h))}
-}
-
-// paint draws the mat, the blurred backdrop, the capture and the timer bar.
-func (p *popup) paint(painter *qt.QPainter, size image.Point) {
-	pal := ui.Colors()
-	full := image.Rectangle{Max: size}
-	ui.FillRect(painter, full, pal.Bg)
-	card := cardRect(full)
-	painter.SetRenderHint(qt.QPainter__SmoothPixmapTransform)
-
-	// The backdrop is stretched over the card, so captures with a different
-	// aspect ratio are not surrounded by empty space.
-	paintIn(painter, p.backdrop, card)
-
-	// The capture, with rounded corners and a faint edge so it reads as a
-	// card on the backdrop.
-	r := imageRect(full, p.thumbSz)
-	paintIn(painter, p.thumb, r)
-	ui.StrokeRRect(painter, r, imageRadiusDp, pal.Border)
-
-	// The remaining time as a thin bar along the card's bottom edge.
-	ui.ClipRRect(painter, card, imageRadiusDp)
-	track := image.Rect(card.Min.X, card.Max.Y-timerBarDp, card.Max.X, card.Max.Y)
-	ui.FillRect(painter, track, timerTrack)
-	if w := int(float32(track.Dx()) * p.timer.Fraction(time.Now())); w > 0 {
-		ui.FillRect(painter, image.Rect(track.Min.X, track.Min.Y, track.Min.X+w, track.Max.Y), pal.Accent)
-	}
-	painter.Restore()
-}
-
-// paintIn draws img stretched over r with the card's rounded corners.
-func paintIn(painter *qt.QPainter, img *qt.QImage, r image.Rectangle) {
-	ui.ClipRRect(painter, r, imageRadiusDp)
-	painter.DrawImage6(ui.QRect(r), img)
-	painter.Restore()
-}
-
-// videoBadge marks recordings with a play symbol and their length.
-func (p *popup) videoBadge() {
-	v := p.item.Video
-	if v == nil {
-		return
-	}
-	secs := int(v.Duration.Round(time.Second).Seconds())
-	text := fmt.Sprintf("▶ %d:%02d", secs/60, secs%60)
-	if ext := strings.ToUpper(strings.TrimPrefix(filepath.Ext(v.Path), ".")); ext != "" {
-		text += "  " + ext
-	}
-	l := kit.Badge(text)
-	l.SetParent(p.win.QWidget)
-	l.AdjustSize()
-	l.Move(framePadDp+8, framePadDp+8)
-}
-
-// controlPill builds the ☰ and ✕ buttons in the top-right corner.
-func (p *popup) controlPill() {
-	fg := ui.Colors().Fg
-	button := func(icon []byte, tip, name string) *qt.QToolButton {
-		b := qt.NewQToolButton2()
-		kit.Name(b.QObject, name)
-		b.SetIcon(ui.Icon(icon, 16, fg))
-		b.SetToolTip(tip)
-		b.SetFixedSize2(menuButtonDp, menuButtonDp)
-		b.SetFocusPolicy(qt.NoFocus)
-		ui.SetCursor(b.QWidget, qt.PointingHandCursor)
-		return b
-	}
-	p.menuBtn = button(icons.NavigationMenu, "Actions", "kitPillButton")
-	p.menuBtn.SetCheckable(true)
-	p.menuBtn.OnToggled(func(bool) { p.syncControls() })
-	closeBtn := button(icons.NavigationClose, "Close", "kitPillClose")
-	closeBtn.OnClicked(func() { p.win.Close() })
-
-	p.pill = qt.NewQFrame(p.win.QWidget)
-	kit.Name(p.pill.QObject, "kitPill")
-	l := qt.NewQHBoxLayout(p.pill.QWidget)
-	l.SetContentsMargins(pillPadDp, pillPadDp, pillPadDp, pillPadDp)
-	l.SetSpacing(2)
-	l.AddWidget(p.menuBtn.QWidget)
-	l.AddWidget(closeBtn.QWidget)
-	p.pill.AdjustSize()
-	p.pill.Move(popupWidthDp-controlMarginDp-p.pill.Width(), controlMarginDp)
-}
-
-// menuEntries lists the dropdown rows: Copy and Save first, then the
-// actions this item offers.
-func (p *popup) menuEntries() []kit.MenuItem {
-	saved, busy := p.savedPath != "", p.busy
-	save := kit.MenuItem{Icon: icons.ContentSave, Label: "Save", Shortcut: "Ctrl+S", Enabled: !busy && !saved, Do: p.save}
-	if saved {
-		save.Icon, save.Label = icons.ActionDone, "Saved"
-	}
-	items := []kit.MenuItem{{Icon: icons.ContentContentCopy, Label: "Copy", Shortcut: "Ctrl+C", Enabled: !busy, Do: p.copy}, save}
-	for _, extra := range []struct {
-		outcome Outcome
-		entry   kit.MenuItem
-	}{
-		{Trim, kit.MenuItem{Icon: icons.ContentContentCut, Label: "Trim…", Shortcut: "Ctrl+T", Enabled: !busy}},
-		{OCR, kit.MenuItem{Icon: icons.EditorTextFields, Label: "Copy Text", Enabled: !busy}},
-		{Pin, kit.MenuItem{Icon: icons.MapsPlace, Label: "Pin", Enabled: !busy}},
-		{Edit, kit.MenuItem{Icon: icons.ImageEdit, Label: "Edit…", Enabled: !busy}},
-	} {
-		if p.offers(extra.outcome) {
-			o := extra.outcome
-			extra.entry.Do = func() { p.finish(o) }
-			// A separator splits Copy and Save from the other actions.
-			extra.entry.Separator = len(items) == 2
-			items = append(items, extra.entry)
-		}
-	}
-	return items
-}
-
-// menuKey is what the menu rows show besides the fixed actions.
-type menuKey struct {
-	built, busy, saved bool
-}
-
-// fillMenu builds the dropdown rows when what they show changed.
-func (p *popup) fillMenu() {
-	key := menuKey{built: true, busy: p.busy, saved: p.savedPath != ""}
-	if key == p.menuKey {
-		return
-	}
-	p.menuKey = key
-	p.menu.SetItems(p.menuEntries(), menuItemDp)
-}
-
-// offers reports whether the menu offers the action that closes the popup
-// with outcome.
-func (p *popup) offers(o Outcome) bool { return offers(p.item, p.actions, o) }
 
 func offers(item Item, a Actions, o Outcome) bool {
 	video := item.Video != nil
@@ -595,13 +447,78 @@ func offers(item Item, a Actions, o Outcome) bool {
 	}
 }
 
-// menuItemCount is the number of rows in the dropdown menu.
-func menuItemCount(item Item, a Actions) int {
-	n := 2 // Copy, Save
-	for _, o := range []Outcome{Trim, OCR, Pin, Edit} {
-		if offers(item, a, o) {
-			n++
-		}
+// fitSize scales (w,h) to fit within (bw,bh) keeping aspect, never upscaling.
+func fitSize(w, h, bw, bh int) (int, int) {
+	scale := min(1, min(float64(bw)/float64(w), float64(bh)/float64(h)))
+	return max(1, int(float64(w)*scale+0.5)), max(1, int(float64(h)*scale+0.5))
+}
+
+func thumbnail(src *image.RGBA) *image.RGBA {
+	b := src.Bounds()
+	w, h := fitSize(b.Dx(), b.Dy(), thumbPixelsMax, thumbPixelsMax*cardMaxDp/cardWidthDp)
+	if w == b.Dx() && h == b.Dy() {
+		return src
 	}
-	return n
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	xdraw.CatmullRom.Scale(dst, dst.Rect, src, b, xdraw.Src, nil)
+	return dst
+}
+
+// cardRect is the rounded card inside the mat: the backdrop fills it and
+// the capture is fitted into it.
+func (p *popup) cardRect() image.Rectangle {
+	return image.Rect(framePadDp, framePadDp, popupWidthDp-framePadDp, framePadDp+p.cardH)
+}
+
+// timerRect is the timer bar along the card's bottom edge.
+func (p *popup) timerRect() image.Rectangle {
+	card := p.cardRect()
+	return image.Rect(card.Min.X, card.Max.Y-timerBarDp, card.Max.X, card.Max.Y)
+}
+
+// imageRect returns where the capture is drawn: fitted (keeping aspect) and
+// centred inside the card.
+func imageRect(card image.Rectangle, thumb image.Point) image.Rectangle {
+	scale := min(float64(card.Dx())/float64(thumb.X), float64(card.Dy())/float64(thumb.Y))
+	w, h := int(float64(thumb.X)*scale+0.5), int(float64(thumb.Y)*scale+0.5)
+	origin := image.Pt(card.Min.X+(card.Dx()-w)/2, card.Min.Y+(card.Dy()-h)/2)
+	return image.Rectangle{Min: origin, Max: origin.Add(image.Pt(w, h))}
+}
+
+// paint draws the mat, the blurred backdrop, the capture, the scrim under
+// the actions and the timer bar.
+func (p *popup) paint(painter *qt.QPainter, size image.Point) {
+	pal := ui.Colors()
+	ui.FillRect(painter, image.Rectangle{Max: size}, pal.Bg)
+	card := p.cardRect()
+	painter.SetRenderHint(qt.QPainter__SmoothPixmapTransform)
+
+	// The backdrop is stretched over the card, so captures with a different
+	// aspect ratio are not surrounded by empty space.
+	paintIn(painter, p.backdrop, card)
+
+	// The capture, with rounded corners and a faint edge so it reads as a
+	// card on the backdrop.
+	r := imageRect(card, image.Pt(p.thumb.Width(), p.thumb.Height()))
+	paintIn(painter, p.thumb, r)
+	ui.StrokeRRect(painter, r, imageRadiusDp, pal.Border)
+
+	ui.ClipRRect(painter, card, imageRadiusDp)
+	if p.actionsShown() {
+		ui.FillRect(painter, card, ui.WithAlpha(pal.Bg, 0.58))
+	}
+	// The remaining time as a thin bar along the card's bottom edge.
+	track := p.timerRect()
+	ui.FillRect(painter, track, timerTrack)
+	if w := int(float32(track.Dx()) * p.timer.Fraction(time.Now())); w > 0 {
+		ui.FillRect(painter, image.Rect(track.Min.X, track.Min.Y, track.Min.X+w, track.Max.Y), pal.Accent)
+	}
+	painter.Restore()
+}
+
+// paintIn draws img stretched over r with the card's rounded corners.
+func paintIn(painter *qt.QPainter, img *qt.QImage, r image.Rectangle) {
+	ui.ClipRRect(painter, r, imageRadiusDp)
+	painter.DrawImage6(ui.QRect(r), img)
+	painter.Restore()
 }

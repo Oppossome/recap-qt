@@ -63,6 +63,18 @@ func arrange(area, screen image.Rectangle, bar image.Point) arrangement {
 	return a
 }
 
+// snapSlackPx is the gap, in pixels, kept between the recorded area and
+// the frame. Under fractional scaling the compositor snaps each surface's
+// position and size to whole pixels, which can grow an edge by a pixel
+// into the area; the gap absorbs that so the frame is never recorded.
+const snapSlackPx = 1
+
+// frameArea is the area the frame surrounds, in dp: the recorded area (in
+// pixels) grown by snapSlackPx and rounded outward.
+func frameArea(area image.Rectangle, scale float32) image.Rectangle {
+	return toDp(area.Inset(-snapSlackPx), scale)
+}
+
 // toDp converts a rectangle in pixels to dp, rounding outward so the
 // result covers every pixel of r.
 func toDp(r image.Rectangle, scale float32) image.Rectangle {
@@ -133,13 +145,20 @@ func (f *frame) close() {
 	f.windows = nil
 }
 
+// pinnedLayer is the layer surface for a window placed at exact output
+// coordinates. ExclusiveZone -1 makes its margins count from the output's
+// edge; otherwise the compositor offsets them by the panels' reserved
+// space, and the frame and bar land below a top panel (or beside a left
+// one) instead of around the area.
+var pinnedLayer = ui.LayerOptions{Namespace: "goshot-recording", ExclusiveZone: -1}
+
 // placeWindow puts a window's top-left corner at units (compositor
 // coordinates) on layer-shell desktops, or at px (pixels) once it is shown
 // elsewhere. Where only the KWin script can move windows, the window title
 // does it.
 func placeWindow(w *ui.Window, units, px image.Point, what string) {
 	if ui.LayerShellSupported() {
-		ui.MakeLayer(w.QWidget, ui.LayerOptions{Namespace: "goshot-recording"})
+		ui.MakeLayer(w.QWidget, pinnedLayer)
 		ui.PlaceLayerAt(w.QWidget, units)
 		return
 	}

@@ -94,6 +94,17 @@ func (w *Window) Every(intervalMs uint, f func() bool) (stop func()) {
 	return stop
 }
 
+// Post runs f on the main thread like the package-level Post, unless the
+// window has closed by then: Qt deletes a closed window's widgets, so f
+// would touch freed memory. Use it from goroutines that outlive the window.
+func (w *Window) Post(f func()) {
+	Post(func() {
+		if !w.closed {
+			f()
+		}
+	})
+}
+
 // Done is closed once the window has closed.
 func (w *Window) Done() <-chan struct{} { return w.done }
 

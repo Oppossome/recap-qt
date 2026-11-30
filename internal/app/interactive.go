@@ -93,12 +93,13 @@ func (o InteractiveOptions) record(ctx context.Context, frozen frozenScreen, cap
 		defer end()
 	}
 	return recordRegion(ctx, recordRequest{
-		cfg:    o.Config,
-		frozen: frozen,
-		region: capt.Rect,
-		audio:  record.Audio{System: capt.Audio.System, Mic: capt.Audio.Mic},
-		stop:   stop,
-		noSave: o.NoSave,
+		cfg:     o.Config,
+		frozen:  frozen,
+		region:  capt.Rect,
+		audio:   record.Audio{System: capt.Audio.System, Mic: capt.Audio.Mic},
+		stop:    stop,
+		noSave:  o.NoSave,
+		onPopup: o.OnPopup,
 	})
 }
 

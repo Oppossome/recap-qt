@@ -11,6 +11,7 @@ import (
 
 	"github.com/Oppossome/goshot/internal/config"
 	"github.com/Oppossome/goshot/internal/gui/overlay"
+	"github.com/Oppossome/goshot/internal/gui/quickaccess"
 	"github.com/Oppossome/goshot/internal/gui/tray"
 	"github.com/Oppossome/goshot/internal/ipc"
 	"github.com/Oppossome/goshot/internal/platform/capture"
@@ -61,6 +62,7 @@ func RunDaemon(ctx context.Context, cfgPath string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d := &Daemon{ctx: ctx, cfgPath: cfgPath, cfg: cfg, quit: make(chan struct{})}
+	go cleanDragCache()
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- ipc.Serve(ctx, ln, d.handle) }()
@@ -175,7 +177,15 @@ func (d *Daemon) capture(req ipc.Request) (InteractiveResult, error) {
 	if !d.busy.CompareAndSwap(false, true) {
 		return InteractiveResult{}, ErrBusy
 	}
-	defer d.busy.Store(false)
+	// Popups from earlier captures stay out of this one. Once this capture's
+	// own popup shows, they come back and the next capture may start while
+	// the popups stay up.
+	restorePopups := quickaccess.HideAll()
+	detach := sync.OnceFunc(func() {
+		restorePopups()
+		d.busy.Store(false)
+	})
+	defer detach()
 
 	cfg := d.reloadConfig()
 	if req.Backend != "" {
@@ -189,29 +199,29 @@ func (d *Daemon) capture(req ipc.Request) (InteractiveResult, error) {
 	case ipc.CmdRecordScreen:
 		stop := d.beginRecording()
 		defer d.endRecording()
-		path, err := Record(d.ctx, RecordOptions{Config: cfg, FullScreen: true, NoSave: req.NoSave, Stop: stop})
+		path, err := Record(d.ctx, RecordOptions{Config: cfg, FullScreen: true, NoSave: req.NoSave, Stop: stop, OnPopup: detach})
 		return InteractiveResult{Path: path}, err
 	case ipc.CmdCaptureScreen:
-		res, err := CaptureFullScreen(d.ctx, d.captureOptions(cfg, req))
+		res, err := CaptureFullScreen(d.ctx, d.captureOptions(cfg, req, detach))
 		return InteractiveResult{Path: res.Path, Rect: res.Rect}, err
 	case ipc.CmdOCR:
 		// Fail before the capture screen, not after the user selected.
 		if _, err := ocrLanguages(d.ctx, cfg); err != nil {
 			return InteractiveResult{}, err
 		}
-		return d.interactive(cfg, req, overlay.ModeText)
+		return d.interactive(cfg, req, overlay.ModeText, detach)
 	case ipc.CmdRecordArea:
-		return d.interactive(cfg, req, overlay.ModeRecord)
+		return d.interactive(cfg, req, overlay.ModeRecord, detach)
 	default:
-		return d.interactive(cfg, req, overlay.ModeScreenshot)
+		return d.interactive(cfg, req, overlay.ModeScreenshot, detach)
 	}
 }
 
 // interactive opens the capture screen in mode. A recording started from
 // it is marked as running, so the record hotkey and tray item stop it.
-func (d *Daemon) interactive(cfg config.Config, req ipc.Request, mode overlay.Mode) (InteractiveResult, error) {
+func (d *Daemon) interactive(cfg config.Config, req ipc.Request, mode overlay.Mode, onPopup func()) (InteractiveResult, error) {
 	return Interactive(d.ctx, InteractiveOptions{
-		CaptureAreaOptions: d.captureOptions(cfg, req),
+		CaptureAreaOptions: d.captureOptions(cfg, req, onPopup),
 		Mode:               mode,
 		BeginRecording: func() (<-chan struct{}, func()) {
 			return d.beginRecording(), d.endRecording

@@ -54,8 +54,8 @@ type monitorInfo struct {
 // PlacePopup moves a popup to the bottom-left of the work area of the
 // monitor under the cursor, makes it topmost, keeps it out of the taskbar
 // and stops it from taking focus.
-func PlacePopup(h Handle, slot int, scale float32) error {
-	return Place(h, PopupPosition(slot, scale))
+func PlacePopup(h Handle, below int, scale float32) error {
+	return Place(h, PopupPosition(below, scale))
 }
 
 // Place moves a window to position on the monitor under the pointer and keeps

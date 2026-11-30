@@ -43,14 +43,11 @@ QLabel#kitBadge { color: %[6]s; background: %[15]s; border: 1px solid %[2]s; bor
 
 QFrame#kitActionBar { border-top: 1px solid %[2]s; }
 QFrame#kitMenu { background: %[17]s; border: 1px solid %[2]s; border-radius: 8px; }
-QPushButton#kitMenuRow { background: transparent; border: none; border-radius: 5px; padding: 0; min-height: 0; text-align: left; }
-QPushButton#kitMenuRow:hover { background: %[7]s; }
-QPushButton#kitMenuRow:disabled { color: %[3]s; }
-QFrame#kitPill { background: %[17]s; border: 1px solid %[2]s; border-radius: 17px; }
-QToolButton#kitPillButton { background: transparent; border: none; border-radius: 14px; }
-QToolButton#kitPillButton:hover, QToolButton#kitPillButton:checked { background: %[7]s; }
-QToolButton#kitPillClose:hover { background: %[4]s; border-radius: 14px; }
-QToolButton#kitPillClose { background: transparent; border: none; border-radius: 14px; }
+QToolButton#kitClose { background: %[15]s; border: 1px solid %[2]s; border-radius: 12px; }
+QToolButton#kitClose:hover { background: %[4]s; }
+QPushButton#kitLink { color: %[10]s; background: transparent; border: none; min-height: 0; padding: 0 2px; font-size: 12px; }
+QPushButton#kitLink:hover { text-decoration: underline; }
+QLabel#kitStrong { color: %[6]s; font-size: 12px; font-weight: 600; }
 QScrollArea#kitInspector { border: none; border-left: 1px solid %[2]s; }
 QListWidget#kitSidebar { background: transparent; border: none; border-right: 1px solid %[2]s; padding: 12px 8px; outline: none; }
 QListWidget#kitSidebar::item { color: %[3]s; border-radius: 8px; padding: 0 8px; }

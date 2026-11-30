@@ -82,3 +82,9 @@ func PlaceLayerAt(w *qt.QWidget, p image.Point) {
 	off := p.Sub(m.Bounds.Min)
 	C.goshot_layer_anchor(win, C.GOSHOT_ANCHOR_LEFT|C.GOSHOT_ANCHOR_TOP, C.int(off.X), 0, C.int(off.Y), 0)
 }
+
+// SetLayerMargins re-anchors a layer surface made by MakeLayer, for moving
+// it after it is shown (such as restacking popups).
+func SetLayerMargins(w *qt.QWidget, anchor Edges, m Margins) {
+	C.goshot_layer_anchor(nativeWindow(w), anchorBits(anchor), C.int(m.Left), C.int(m.Right), C.int(m.Top), C.int(m.Bottom))
+}

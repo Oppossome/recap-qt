@@ -64,34 +64,16 @@ func TestFitSize(t *testing.T) {
 	}
 }
 
-func TestPopupHeightDp(t *testing.T) {
+func TestCardHeightDp(t *testing.T) {
 	cases := []struct{ w, h, want int }{
-		{1600, 900, 174},  // 16:9: 162dp image + 12dp mat
-		{1000, 1000, 300}, // square clamps to max
-		{3000, 200, 126},  // very wide: tall enough for the 2-item menu
-		{0, 10, 126},      // degenerate input
+		{1600, 900, 162},  // 16:9 at 288dp wide
+		{1000, 1000, 288}, // square clamps to max
+		{3000, 200, 138},  // very wide: tall enough for the actions
+		{0, 10, 138},      // degenerate input
 	}
 	for _, c := range cases {
-		if got := popupHeightDp(c.w, c.h, 2); got != c.want {
-			t.Errorf("popupHeightDp(%d,%d) = %d, want %d", c.w, c.h, got, c.want)
+		if got := cardHeightDp(c.w, c.h); got != c.want {
+			t.Errorf("cardHeightDp(%d,%d) = %d, want %d", c.w, c.h, got, c.want)
 		}
-	}
-}
-
-func TestPopupHeightFitsMenu(t *testing.T) {
-	// A very wide image with the full image menu (Copy, Save, Copy Text,
-	// Pin, Edit) grows to fit the dropdown.
-	if got, want := popupHeightDp(3000, 200, 5), menuBottomDp(5)+framePadDp; got != want {
-		t.Errorf("got %d, want %d", got, want)
-	}
-	img := Item{}
-	if n := menuItemCount(img, Actions{CanOCR: true}); n != 5 {
-		t.Errorf("image menu: %d items", n)
-	}
-	if n := menuItemCount(img, Actions{}); n != 4 {
-		t.Errorf("image menu without tesseract: %d items", n)
-	}
-	if n := menuItemCount(Item{Video: &Video{}}, Actions{CanTrim: true, CanOCR: true}); n != 3 {
-		t.Errorf("video menu: %d items", n)
 	}
 }

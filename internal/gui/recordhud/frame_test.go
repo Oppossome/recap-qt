@@ -2,6 +2,7 @@ package recordhud
 
 import (
 	"image"
+	"math"
 	"testing"
 )
 
@@ -95,5 +96,36 @@ func TestArrangeFractionalScaleStaysOutsideArea(t *testing.T) {
 	}
 	if bar := px(image.Rectangle{Min: a.bar, Max: a.bar.Add(image.Pt(barWidthDp, barHeightDp))}); bar.Overlaps(area) {
 		t.Errorf("bar %v px overlaps the recorded area %v", bar, area)
+	}
+}
+
+// Windows placed at exact coordinates must ignore panels' reserved space,
+// or a top panel pushes the frame down off the recorded area.
+func TestPinnedLayerIgnoresPanels(t *testing.T) {
+	if pinnedLayer.ExclusiveZone != -1 {
+		t.Errorf("ExclusiveZone = %d, want -1", pinnedLayer.ExclusiveZone)
+	}
+}
+
+// The compositor snaps each surface to whole pixels, which can widen an
+// edge past its exact bounds by up to a pixel on either side. Even then the frame must stay out
+// of the recorded area, at every fractional scale and area offset.
+func TestFrameSurvivesPixelSnapping(t *testing.T) {
+	screen := image.Rect(0, 0, 2880, 1920)
+	for _, unit := range []float32{1, 1.25, 1.5, 1.7, 1.75, 2} {
+		for off := 300; off < 320; off++ {
+			area := image.Rect(off, off, off+1000, off+600)
+			a := arrange(frameArea(area, unit), toDp(screen, unit), image.Pt(barWidthDp, barHeightDp))
+			for _, e := range a.frame {
+				s := float64(unit)
+				snapped := image.Rect(
+					int(math.Floor(float64(e.Min.X)*s))-1, int(math.Floor(float64(e.Min.Y)*s))-1,
+					int(math.Ceil(float64(e.Max.X)*s))+1, int(math.Ceil(float64(e.Max.Y)*s))+1,
+				) // rounded outward, then grown a pixel each side
+				if snapped.Overlaps(area) {
+					t.Fatalf("scale %v, area %v: edge %v dp (%v px snapped) overlaps the area", unit, area, e, snapped)
+				}
+			}
+		}
 	}
 }

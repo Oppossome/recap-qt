@@ -74,3 +74,14 @@ func checkOnly[B interface{ SetChecked(bool) }](group *qt.QButtonGroup, buttons 
 	}
 	group.SetExclusive(true)
 }
+
+// Restyle changes w's object name and applies the stylesheet rules for the
+// new name; a plain Name after the widget is shown would not restyle it.
+func Restyle(w *qt.QWidget, name string) {
+	if w.ObjectName() == name {
+		return
+	}
+	Name(w.QObject, name)
+	w.Style().Unpolish(w)
+	w.Style().Polish(w)
+}

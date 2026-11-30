@@ -9,19 +9,19 @@ func TestBottomLeft(t *testing.T) {
 	work := image.Rect(0, 0, 1920, 1040) // taskbar below 1040
 	size := image.Pt(300, 200)
 	cases := []struct {
-		name string
-		work image.Rectangle
-		slot int
-		want image.Point
+		name  string
+		work  image.Rectangle
+		below int
+		want  image.Point
 	}{
-		{"slot 0", work, 0, image.Pt(16, 1040-16-200)},
-		{"slot 1 stacks above", work, 1, image.Pt(16, 1040-16-200-212)},
+		{"lowest popup", work, 0, image.Pt(16, 1040-16-200)},
+		{"stacked above another", work, 212, image.Pt(16, 1040-16-200-212)},
 		{"second monitor with offset", image.Rect(1920, 100, 3840, 1180), 0, image.Pt(1936, 1180-16-200)},
-		{"too many slots clamps to top", work, 10, image.Pt(16, 0)},
+		{"too high a stack clamps to top", work, 2000, image.Pt(16, 0)},
 		{"work area smaller than popup", image.Rect(0, 0, 200, 100), 0, image.Pt(0, 0)},
 	}
 	for _, c := range cases {
-		if got := bottomLeft(c.work, size, PopupMargin, PopupGap, c.slot); got != c.want {
+		if got := bottomLeft(c.work, size, PopupMargin, c.below); got != c.want {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
 	}
@@ -48,8 +48,8 @@ func TestTopCenter(t *testing.T) {
 	if got := pos(image.Rect(0, 30, 300, 1000), image.Pt(400, 50)); got != image.Pt(0, 42) {
 		t.Errorf("wider than work area: got %v", got)
 	}
-	if got := PopupPosition(1, 1)(image.Rect(0, 0, 1920, 1040), image.Pt(300, 200)); got != image.Pt(16, 1040-16-200-212) {
-		t.Errorf("popup slot 1: got %v", got)
+	if got := PopupPosition(212, 2)(image.Rect(0, 0, 3840, 2080), image.Pt(600, 400)); got != image.Pt(32, 2080-32-400-424) {
+		t.Errorf("stacked popup at scale 2: got %v", got)
 	}
 }
 

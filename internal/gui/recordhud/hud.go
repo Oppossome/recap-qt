@@ -70,7 +70,7 @@ func Run(ctx context.Context, ctrl *record.Controller, opts Options) (string, er
 		go func() {
 			select {
 			case <-opts.Stop:
-				ui.Post(h.requestStop)
+				h.win.Post(h.requestStop)
 			case <-h.win.Done():
 			}
 		}()
@@ -79,7 +79,7 @@ func Run(ctx context.Context, ctrl *record.Controller, opts Options) (string, er
 		for {
 			select {
 			case <-ctrl.Changes():
-				ui.Post(h.refresh)
+				h.win.Post(h.refresh)
 			case <-h.win.Done():
 				return
 			}
@@ -185,7 +185,7 @@ func (h *hud) placeWindows(opts Options) {
 				unit = float32(m.Scale)
 			}
 		}
-		a := arrange(toDp(opts.Area, unit), toDp(opts.Screen, unit), image.Pt(barWidthDp, barHeightDp))
+		a := arrange(frameArea(opts.Area, unit), toDp(opts.Screen, unit), image.Pt(barWidthDp, barHeightDp))
 		h.frame.setColour(h.frameColour(h.ctrl.State()))
 		h.frame.open(a.frame, unit)
 		if a.barBeside {
@@ -330,7 +330,7 @@ func (h *hud) refresh() {
 	recording := state == record.StateRecording
 	paused := state == record.StatePaused
 	finalizing := state == record.StateFinalizing
-	status := formatElapsed(h.ctrl.Elapsed())
+	status := ui.FormatDuration(h.ctrl.Elapsed())
 	switch {
 	case finalizing:
 		status = "Saving…"
@@ -390,7 +390,7 @@ func (h *hud) do(op func() error) {
 			h.err, h.done = err, true
 		}
 		h.mu.Unlock()
-		ui.Post(h.refresh)
+		h.win.Post(h.refresh)
 	}()
 }
 
@@ -454,15 +454,6 @@ func (h *hud) outcome() (string, error) {
 	default:
 		return "", ErrCancelled
 	}
-}
-
-// formatElapsed renders d as M:SS (or H:MM:SS).
-func formatElapsed(d time.Duration) string {
-	s := int(d.Seconds())
-	if s >= 3600 {
-		return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
-	}
-	return fmt.Sprintf("%d:%02d", s/60, s%60)
 }
 
 // dotLit reports whether the recording dot is bright: it blinks every half
