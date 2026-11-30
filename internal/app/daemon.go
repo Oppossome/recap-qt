@@ -38,6 +38,8 @@ type Daemon struct {
 	recMu   sync.Mutex
 	recStop chan struct{} // non-nil while recording
 
+	tray *tray.Tray
+
 	hotkeysMu sync.Mutex
 	hotkeys   hotkey.Manager
 	quit      chan struct{}
@@ -62,20 +64,18 @@ func RunDaemon(ctx context.Context, cfgPath string) error {
 	d := &Daemon{ctx: ctx, cfgPath: cfgPath, cfg: cfg, quit: make(chan struct{})}
 	go cleanDragCache()
 
-	serveErr := make(chan error, 1)
-	go func() { serveErr <- ipc.Serve(ctx, ln, d.handle) }()
-	stopTray := tray.Start(tray.Menu{
+	// The tray starts before IPC so every recording can update it.
+	d.tray = tray.Start(tray.Menu{
 		CaptureArea:   func() { d.triggerFromTray(ipc.CmdCaptureArea) },
 		CaptureScreen: func() { d.triggerFromTray(ipc.CmdCaptureScreen) },
-		RecordArea:    func() { d.triggerFromTray(ipc.CmdRecordArea) },
-		RecordScreen:  func() { d.triggerFromTray(ipc.CmdRecordScreen) },
-		CaptureText:   func() { d.triggerFromTray(ipc.CmdOCR) },
-		StopRecording: func() { d.stopRecording() },
+		Record:        d.toggleRecordingFromTray,
 		OpenFolder:    d.openSaveFolder,
 		Settings:      d.OpenSettings,
 		Quit:          d.Quit,
 	})
-	defer stopTray()
+	defer d.tray.Stop()
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- ipc.Serve(ctx, ln, d.handle) }()
 	d.applyHotkeys(cfg)
 	defer d.closeHotkeys()
 	slog.Info("goshot is running", "config", cfgPath)
@@ -219,12 +219,21 @@ func (d *Daemon) interactive(cfg config.Config, req ipc.Request, mode overlay.Mo
 	})
 }
 
+// toggleRecordingFromTray stops the running recording, or else opens the
+// capture screen to record an area.
+func (d *Daemon) toggleRecordingFromTray() {
+	if !d.stopRecording() {
+		d.triggerFromTray(ipc.CmdRecordArea)
+	}
+}
+
 // beginRecording marks a recording as running and returns the channel
 // that stopRecording closes.
 func (d *Daemon) beginRecording() <-chan struct{} {
 	d.recMu.Lock()
 	defer d.recMu.Unlock()
 	d.recStop = make(chan struct{})
+	d.tray.SetRecording(true)
 	return d.recStop
 }
 
@@ -232,6 +241,7 @@ func (d *Daemon) endRecording() {
 	d.recMu.Lock()
 	defer d.recMu.Unlock()
 	d.recStop = nil
+	d.tray.SetRecording(false)
 }
 
 func (d *Daemon) recording() bool {

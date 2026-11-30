@@ -12,26 +12,36 @@ import (
 )
 
 // Menu holds the actions behind the tray menu items. They run on their own
-// goroutines, so they may block.
+// goroutines, so they may block. Text capture and recording are also
+// reachable from Capture Area through the capture screen's mode bar.
 type Menu struct {
 	CaptureArea   func()
 	CaptureScreen func()
-	RecordArea    func()
-	RecordScreen  func()
-	CaptureText   func()
-	StopRecording func()
-	OpenFolder    func()
-	Settings      func()
-	Quit          func()
+	// Record starts an area recording, or stops the running one.
+	Record     func()
+	OpenFolder func()
+	Settings   func()
+	Quit       func()
 }
+
+// Labels of the record item, idle and while recording.
+const (
+	recordLabel = "Record Area"
+	stopLabel   = "Stop Recording"
+)
 
 // iconSizes are the pixmaps the tray picks from.
 var iconSizes = []int{16, 22, 24, 32, 48, 64}
 
-// Start shows the tray icon and returns a function that removes it. It
-// must not be called on the main thread.
-func Start(m Menu) (stop func()) {
-	icon := ui.Call(func() *qt.QSystemTrayIcon {
+// Tray is the tray icon and its menu.
+type Tray struct {
+	icon   *qt.QSystemTrayIcon
+	record *qt.QAction
+}
+
+// Start shows the tray icon. It must not be called on the main thread.
+func Start(m Menu) *Tray {
+	return ui.Call(func() *Tray {
 		if !qt.QSystemTrayIcon_IsSystemTrayAvailable() {
 			slog.Warn("no system tray; goshot runs without a tray icon")
 		}
@@ -39,54 +49,54 @@ func Start(m Menu) (stop func()) {
 		for _, s := range iconSizes {
 			qi.AddPixmap(ui.Pixmap(iconImage(s)))
 		}
-		icon := qt.NewQSystemTrayIcon2(qi)
-		icon.SetToolTip("goshot")
-		icon.SetContextMenu(menu(m))
-		icon.Show()
-		return icon
+		t := &Tray{icon: qt.NewQSystemTrayIcon2(qi)}
+		t.icon.SetToolTip("goshot")
+		t.icon.SetContextMenu(t.menu(m))
+		t.icon.Show()
+		return t
 	})
-	return func() {
-		ui.Invoke(func() {
-			icon.Hide()
-			icon.DeleteLater()
-		})
+}
+
+// SetRecording switches the record item between starting and stopping. It
+// does not wait for the main thread, so callers may hold locks.
+func (t *Tray) SetRecording(recording bool) {
+	ui.Post(func() { t.record.SetText(recordingLabel(recording)) })
+}
+
+// Stop removes the tray icon.
+func (t *Tray) Stop() {
+	ui.Invoke(func() {
+		t.icon.Hide()
+		t.icon.DeleteLater()
+	})
+}
+
+func recordingLabel(recording bool) string {
+	if recording {
+		return stopLabel
 	}
+	return recordLabel
 }
 
 // menu builds the tray's context menu.
-func menu(m Menu) *qt.QMenu {
-	items := []struct {
-		title, tip string
-		action     func()
-		separator  bool
-	}{
-		{title: "Capture Area", tip: "Select an area or window to capture", action: m.CaptureArea},
-		{title: "Capture Screen", tip: "Capture all screens", action: m.CaptureScreen},
-		{title: "Capture Text", tip: "Select an area and copy its text", action: m.CaptureText},
-		{separator: true},
-		{title: "Record Area", tip: "Select an area to record", action: m.RecordArea},
-		{title: "Record Screen", tip: "Record all screens", action: m.RecordScreen},
-		{title: "Stop Recording", tip: "Stop and save the current recording", action: m.StopRecording},
-		{separator: true},
-		{title: "Open Screenshots Folder", action: m.OpenFolder},
-		{title: "Settings…", action: m.Settings},
-		{separator: true},
-		{title: "Quit goshot", action: m.Quit},
-	}
+func (t *Tray) menu(m Menu) *qt.QMenu {
 	menu := qt.NewQMenu2()
-	menu.SetToolTipsVisible(true)
-	for _, it := range items {
-		if it.separator {
-			menu.AddSeparator()
-			continue
-		}
-		act := menu.AddActionWithText(it.title)
-		act.SetToolTip(it.tip)
-		if it.action == nil {
+	add := func(title string, action func()) *qt.QAction {
+		act := menu.AddActionWithText(title)
+		if action == nil {
 			act.SetEnabled(false)
-			continue
+			return act
 		}
-		act.OnTriggered(func() { go it.action() })
+		act.OnTriggered(func() { go action() })
+		return act
 	}
+	add("Capture Area", m.CaptureArea)
+	add("Capture Screen", m.CaptureScreen)
+	t.record = add(recordLabel, m.Record)
+	menu.AddSeparator()
+	add("Open Screenshots Folder", m.OpenFolder)
+	add("Settings…", m.Settings)
+	menu.AddSeparator()
+	add("Quit goshot", m.Quit)
 	return menu
 }
