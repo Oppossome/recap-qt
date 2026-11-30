@@ -10,9 +10,12 @@ import (
 	"time"
 
 	"github.com/Oppossome/goshot/internal/config"
+	historyui "github.com/Oppossome/goshot/internal/gui/history"
 	"github.com/Oppossome/goshot/internal/gui/overlay"
 	"github.com/Oppossome/goshot/internal/gui/quickaccess"
 	"github.com/Oppossome/goshot/internal/gui/tray"
+	"github.com/Oppossome/goshot/internal/gui/ui"
+	"github.com/Oppossome/goshot/internal/history"
 	"github.com/Oppossome/goshot/internal/ipc"
 	"github.com/Oppossome/goshot/internal/platform/capture"
 	"github.com/Oppossome/goshot/internal/platform/hotkey"
@@ -40,6 +43,9 @@ type Daemon struct {
 
 	tray *tray.Tray
 
+	// history keeps recent captures; nil when it could not be opened.
+	history *history.Store
+
 	hotkeysMu sync.Mutex
 	hotkeys   hotkey.Manager
 	quit      chan struct{}
@@ -63,17 +69,20 @@ func RunDaemon(ctx context.Context, cfgPath string) error {
 	defer cancel()
 	d := &Daemon{ctx: ctx, cfgPath: cfgPath, cfg: cfg, quit: make(chan struct{})}
 	go cleanDragCache()
+	d.history = startHistory(ctx, cfg)
 
 	// The tray starts before IPC so every recording can update it.
 	d.tray = tray.Start(tray.Menu{
 		CaptureArea:   func() { d.triggerFromTray(ipc.CmdCaptureArea) },
 		CaptureScreen: func() { d.triggerFromTray(ipc.CmdCaptureScreen) },
 		Record:        d.toggleRecordingFromTray,
+		History:       d.ToggleHistory,
 		OpenFolder:    d.openSaveFolder,
 		Settings:      d.OpenSettings,
 		Quit:          d.Quit,
 	})
 	defer d.tray.Stop()
+	d.tray.SetHistoryVisible(d.history != nil && cfg.History.Limit > 0)
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- ipc.Serve(ctx, ln, d.handle) }()
 	d.applyHotkeys(cfg)
@@ -98,9 +107,16 @@ func (d *Daemon) Quit() { d.quitOnce.Do(func() { close(d.quit) }) }
 // waits, so the menu has closed before the screen is frozen.
 const trayMenuCloseDelay = 400 * time.Millisecond
 
-// Trigger starts a capture from a hotkey or tray click. Errors are shown as
+// Trigger runs a command from a hotkey or tray click: History toggles its
+// overlay, everything else starts a capture. Errors are shown as
 // notifications since there is no terminal to report to.
-func (d *Daemon) Trigger(cmd ipc.Command) { d.triggerAfter(cmd, 0) }
+func (d *Daemon) Trigger(cmd ipc.Command) {
+	if cmd == ipc.CmdHistory {
+		d.ToggleHistory()
+		return
+	}
+	d.triggerAfter(cmd, 0)
+}
 
 // triggerFromTray starts a capture once the tray menu has closed.
 func (d *Daemon) triggerFromTray(cmd ipc.Command) { d.triggerAfter(cmd, trayMenuCloseDelay) }
@@ -135,6 +151,9 @@ func (d *Daemon) handle(_ context.Context, req ipc.Request) ipc.Response {
 	case ipc.CmdSettings:
 		d.OpenSettings()
 		return ipc.Response{}
+	case ipc.CmdHistory:
+		d.ToggleHistory()
+		return ipc.Response{}
 	case ipc.CmdQuit:
 		d.Quit()
 		return ipc.Response{}
@@ -167,10 +186,14 @@ func (d *Daemon) capture(req ipc.Request) (InteractiveResult, error) {
 	if !d.busy.CompareAndSwap(false, true) {
 		return InteractiveResult{}, ErrBusy
 	}
-	// Popups from earlier captures stay out of this one. Once this capture's
-	// own popup shows, they come back and the next capture may start while
-	// the popups stay up.
-	restorePopups := quickaccess.HideAll()
+	// History and the popups from earlier captures stay out of this one.
+	// Once this capture's own popup shows, the popups come back and the
+	// next capture may start while they stay up.
+	hidHistory := historyui.Hide()
+	restorePopups, hidPopups := quickaccess.HideAll()
+	if hidHistory || hidPopups {
+		time.Sleep(ui.HideSettle)
+	}
 	detach := sync.OnceFunc(func() {
 		restorePopups()
 		d.busy.Store(false)
@@ -189,7 +212,7 @@ func (d *Daemon) capture(req ipc.Request) (InteractiveResult, error) {
 	case ipc.CmdRecordScreen:
 		stop := d.beginRecording()
 		defer d.endRecording()
-		path, err := Record(d.ctx, RecordOptions{Config: cfg, FullScreen: true, NoSave: req.NoSave, Stop: stop, OnPopup: detach})
+		path, err := Record(d.ctx, RecordOptions{Config: cfg, FullScreen: true, NoSave: req.NoSave, Stop: stop, OnPopup: detach, History: d.history})
 		return InteractiveResult{Path: path}, err
 	case ipc.CmdCaptureScreen:
 		res, err := CaptureFullScreen(d.ctx, d.captureOptions(cfg, req, detach))
@@ -278,6 +301,7 @@ func (d *Daemon) reloadConfig() config.Config {
 		return d.cfg
 	}
 	d.cfg = cfg
+	d.applyHistoryLimit(cfg)
 	return cfg
 }
 
@@ -313,6 +337,7 @@ func hotkeyBindings(cfg config.Config) []hotkey.Binding {
 		{ID: string(ipc.CmdRecordArea), Description: "Record an area (press again to stop)", Key: parse(cfg.Hotkeys.RecordArea)},
 		{ID: string(ipc.CmdRecordScreen), Description: "Record all screens (press again to stop)", Key: parse(cfg.Hotkeys.RecordScreen)},
 		{ID: string(ipc.CmdOCR), Description: "Select an area and copy its text", Key: parse(cfg.Hotkeys.OCR)},
+		{ID: string(ipc.CmdHistory), Description: "Show recent captures (press again to close)", Key: parse(cfg.Hotkeys.History)},
 	}
 }
 
@@ -362,11 +387,12 @@ func (d *Daemon) OpenSettings() {
 	}
 	go func() {
 		defer d.settingsOpen.Store(false)
-		err := ShowSettings(d.ctx, d.cfgPath, d.reloadConfig(), func(cfg config.Config) {
+		err := ShowSettings(d.ctx, d.cfgPath, d.reloadConfig(), d.history, func(cfg config.Config) {
 			d.mu.Lock()
 			d.cfg = cfg
 			d.mu.Unlock()
 			d.applyHotkeys(cfg)
+			d.applyHistoryLimit(cfg)
 		})
 		if err != nil {
 			slog.Error("settings window", "err", err)
@@ -377,5 +403,5 @@ func (d *Daemon) OpenSettings() {
 
 // captureOptions are the area-capture options for a request.
 func (d *Daemon) captureOptions(cfg config.Config, req ipc.Request, onPopup func()) CaptureAreaOptions {
-	return CaptureAreaOptions{Config: cfg, ConfigPath: d.cfgPath, NoSave: req.NoSave, OnPopup: onPopup}
+	return CaptureAreaOptions{Config: cfg, ConfigPath: d.cfgPath, NoSave: req.NoSave, OnPopup: onPopup, History: d.history}
 }

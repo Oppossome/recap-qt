@@ -18,27 +18,6 @@ type result struct {
 	retry func()
 }
 
-// mainAction is the action that gets the accent: whichever of Copy and
-// Save has not happened yet.
-type mainAction int
-
-const (
-	mainNone mainAction = iota
-	mainCopy
-	mainSave
-)
-
-func primaryAction(copied, saved bool) mainAction {
-	switch {
-	case !copied:
-		return mainCopy
-	case !saved:
-		return mainSave
-	default:
-		return mainNone
-	}
-}
-
 // setResult shows text in the result line and resizes the popup when the
 // line first appears.
 func (p *popup) setResult(r result) {
@@ -187,18 +166,7 @@ func fileSize(path string) string {
 	if err != nil {
 		return ""
 	}
-	return " · " + formatBytes(info.Size())
-}
-
-func formatBytes(n int64) string {
-	switch {
-	case n >= 1<<20:
-		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
-	case n >= 1<<10:
-		return fmt.Sprintf("%d KB", n>>10)
-	default:
-		return fmt.Sprintf("%d B", n)
-	}
+	return " · " + ui.FormatBytes(info.Size())
 }
 
 // errNoDragFile means the capture cannot be dragged before it is saved.

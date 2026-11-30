@@ -31,6 +31,7 @@ commands:
   record screen    record all screens
   record stop      stop the daemon's current recording and save it
   ocr              select an area and copy its text (needs tesseract)
+  history          open or close the History overlay of recent captures
   settings         open the settings window
   quit             stop the running daemon
   version          print the version
@@ -123,7 +124,7 @@ func parse(args []string, stdout, stderr io.Writer) (command, error) {
 			if err != nil {
 				return err
 			}
-			return app.ShowSettings(ctx, path, cfg, nil)
+			return app.ShowSettings(ctx, path, cfg, nil, nil)
 		}}, nil
 	case len(rest) == 2 && rest[0] == "record" && rest[1] == "stop":
 		return command{run: func(ctx context.Context) error {
@@ -137,6 +138,8 @@ func parse(args []string, stdout, stderr io.Writer) (command, error) {
 		return parseRecord(rest[1:], stdout, stderr, cfgPath)
 	case len(rest) >= 1 && rest[0] == "ocr":
 		return parseOCR(rest[1:], stdout, stderr, cfgPath)
+	case len(rest) == 1 && rest[0] == "history":
+		return command{run: app.ToggleHistoryViaDaemon}, nil
 	case len(rest) == 1 && rest[0] == "quit":
 		return command{run: app.QuitDaemon}, nil
 	case len(rest) == 1 && rest[0] == "version":

@@ -7,7 +7,7 @@ import (
 )
 
 // shortcutNames are the hotkey rows in display order.
-var shortcutNames = []string{"Capture area", "Capture screen", "Record area", "Record screen", "Capture text"}
+var shortcutNames = []string{"Capture area", "Capture screen", "Record area", "Record screen", "Capture text", "Show history"}
 
 // toQtShortcut converts a goshot hotkey ("Super+S") to Qt's portable text
 // ("Meta+S") for the shortcut recorder. Hotkeys that do not parse are

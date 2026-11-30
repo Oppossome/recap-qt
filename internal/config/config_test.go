@@ -34,6 +34,8 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	cfg.OCR.Languages = []string{"eng", "deu"}
 	cfg.AfterCapture.Beautify = true
 	cfg.Recording.SystemAudio, cfg.Recording.Microphone = true, true
+	cfg.History.Limit = 5
+	cfg.Hotkeys.History = ""
 	cfg.Beautify = Beautify{Background: "solid:#112233", Padding: 10, CornerRadius: 4, Shadow: false, Aspect: "16:9"}
 	if err := Save(path, cfg); err != nil {
 		t.Fatal(err)
@@ -68,27 +70,30 @@ func TestPartialFileKeepsDefaults(t *testing.T) {
 
 func TestLoadRejectsUnknownKeysAndBadValues(t *testing.T) {
 	cases := map[string]string{
-		"unknown key":    "colour = \"red\"\n",
-		"bad format":     "format = \"gif\"\n",
-		"bad duration":   "popup_timeout = \"soon\"\n",
-		"too long":       "popup_timeout = \"1h\"\n",
-		"bad hotkey":     "[hotkeys]\ncapture_area = \"Hyper+A\"\n",
-		"dup hotkey":     "[hotkeys]\ncapture_area = \"Print\"\ncapture_screen = \"print\"\n",
-		"relative dir":   "save_dir = \"shots\"\n",
-		"discards all":   "[after_capture]\nsave = false\ncopy = false\nshow_popup = false\n",
-		"bad backend":    "backend = \"magic\"\n",
-		"bad rec format": "[recording]\nformat = \"avi\"\n",
-		"bad fps":        "[recording]\nfps = 0\n",
-		"long countdown": "[recording]\ncountdown = \"1m\"\n",
-		"dup record key": "[hotkeys]\nrecord_area = \"Print\"\n",
-		"not toml text":  "format = \n",
-		"no ocr langs":   "[ocr]\nlanguages = []\n",
-		"bad ocr lang":   "[ocr]\nlanguages = [\"en g\"]\n",
-		"dup ocr key":    "[hotkeys]\nocr = \"Print\"\n",
-		"bad background": "[beautify]\nbackground = \"plaid\"\n",
-		"bad aspect":     "[beautify]\naspect = \"3:2\"\n",
-		"neg padding":    "[beautify]\npadding = -4\n",
-		"missing image":  "[beautify]\nbackground = \"image:/nonexistent/bg.png\"\n",
+		"unknown key":      "colour = \"red\"\n",
+		"bad format":       "format = \"gif\"\n",
+		"bad duration":     "popup_timeout = \"soon\"\n",
+		"too long":         "popup_timeout = \"1h\"\n",
+		"bad hotkey":       "[hotkeys]\ncapture_area = \"Hyper+A\"\n",
+		"dup hotkey":       "[hotkeys]\ncapture_area = \"Print\"\ncapture_screen = \"print\"\n",
+		"relative dir":     "save_dir = \"shots\"\n",
+		"discards all":     "[after_capture]\nsave = false\ncopy = false\nshow_popup = false\n",
+		"bad backend":      "backend = \"magic\"\n",
+		"bad rec format":   "[recording]\nformat = \"avi\"\n",
+		"history too long": "[history]\nlimit = 101\n",
+		"history negative": "[history]\nlimit = -1\n",
+		"dup history key":  "[hotkeys]\nhistory = \"Print\"\n",
+		"bad fps":          "[recording]\nfps = 0\n",
+		"long countdown":   "[recording]\ncountdown = \"1m\"\n",
+		"dup record key":   "[hotkeys]\nrecord_area = \"Print\"\n",
+		"not toml text":    "format = \n",
+		"no ocr langs":     "[ocr]\nlanguages = []\n",
+		"bad ocr lang":     "[ocr]\nlanguages = [\"en g\"]\n",
+		"dup ocr key":      "[hotkeys]\nocr = \"Print\"\n",
+		"bad background":   "[beautify]\nbackground = \"plaid\"\n",
+		"bad aspect":       "[beautify]\naspect = \"3:2\"\n",
+		"neg padding":      "[beautify]\npadding = -4\n",
+		"missing image":    "[beautify]\nbackground = \"image:/nonexistent/bg.png\"\n",
 	}
 	for name, content := range cases {
 		path := filepath.Join(t.TempDir(), "config.toml")

@@ -41,6 +41,12 @@ func NewRow(title, subtitle string, control *qt.QWidget) *Row {
 	return r
 }
 
+// SetSubtitle changes the muted line under the title; empty hides it.
+func (r *Row) SetSubtitle(text string) {
+	r.subtitle.SetText(text)
+	r.subtitle.SetVisible(text != "")
+}
+
 // SetError shows msg under the row's text, or hides it when msg is empty.
 func (r *Row) SetError(msg string) {
 	r.err.SetText(msg)

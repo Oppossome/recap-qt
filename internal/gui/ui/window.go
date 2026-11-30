@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"sync"
+	"time"
 
 	qt "github.com/mappu/miqt/qt6"
 )
@@ -140,3 +141,7 @@ func (w *Window) OnShown(f func()) {
 		Post(f)
 	})
 }
+
+// HideSettle is how long to wait after hiding goshot's windows before
+// grabbing the screen, so the compositor has taken them off it.
+const HideSettle = 120 * time.Millisecond

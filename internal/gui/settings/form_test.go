@@ -125,3 +125,40 @@ func TestFormAudioSettings(t *testing.T) {
 		t.Fatalf("recording = %+v", cfg.Recording)
 	}
 }
+
+func TestFormHistorySettings(t *testing.T) {
+	f := FormFromConfig(config.Default(), false)
+	if f.HistoryLimit != "20" || f.HotkeyHistory != "Shift+Super+H" {
+		t.Fatalf("form = %+v", f)
+	}
+	f.HistoryLimit, f.HotkeyHistory = "0", "ctrl+alt+h"
+	cfg, err := f.ToConfig(config.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.History.Limit != 0 || cfg.Hotkeys.History != "Ctrl+Alt+H" {
+		t.Fatalf("cfg = %+v / %+v", cfg.History, cfg.Hotkeys)
+	}
+	for _, bad := range []string{"many", "101"} {
+		f.HistoryLimit = bad
+		if _, err := f.ToConfig(config.Default()); err == nil || !strings.Contains(err.Error(), "history") {
+			t.Errorf("limit %q: err = %v", bad, err)
+		}
+	}
+}
+
+func TestUsageText(t *testing.T) {
+	for _, tc := range []struct {
+		count int
+		bytes int64
+		want  string
+	}{
+		{0, 0, "Nothing stored"},
+		{1, 184 << 10, "1 capture · 184 KB"},
+		{14, 38 << 20, "14 captures · 38.0 MB"},
+	} {
+		if got := usageText(tc.count, tc.bytes); got != tc.want {
+			t.Errorf("usageText(%d, %d) = %q, want %q", tc.count, tc.bytes, got, tc.want)
+		}
+	}
+}

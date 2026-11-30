@@ -453,9 +453,27 @@ func (e *editState) buildInspector() *qt.QWidget {
 	l.AddStretch()
 
 	scroll := kit.ScrollPage(panel)
-	scroll.SetFixedWidth(panelWidth)
 	kit.Name(scroll.QObject, "kitInspector")
+	fitInspector(scroll)
 	return scroll.QWidget
+}
+
+// fitInspector keeps the inspector's content at least panelWidth wide, and
+// wide enough for its widest row, and widens the panel by the scrollbar
+// while one shows rather than letting the scrollbar cover the content.
+// The content keeps its width either way, so its height, and with it the
+// scrollbar, stays put.
+func fitInspector(scroll *qt.QScrollArea) {
+	bar := scroll.VerticalScrollBar()
+	fit := func() {
+		w := max(panelWidth, scroll.Widget().MinimumSizeHint().Width()) + 2*scroll.FrameWidth()
+		if bar.Maximum() > 0 {
+			w += bar.SizeHint().Width()
+		}
+		scroll.SetFixedWidth(w)
+	}
+	bar.OnRangeChanged(func(int, int) { fit() })
+	fit()
 }
 
 func (e *editState) buildBeautifyGroup() *kit.Group {

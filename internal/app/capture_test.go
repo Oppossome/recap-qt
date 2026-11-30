@@ -69,7 +69,8 @@ func TestHotkeyBindingsFromConfig(t *testing.T) {
 	cfg := config.Default()
 	cfg.Hotkeys.CaptureScreen = ""
 	bs := hotkeyBindings(cfg)
-	if len(bs) != 5 || bs[4].ID != "ocr" || !bs[4].Key.IsZero() || bs[0].ID != "capture-area" || bs[0].Key.String() != "Print" || !bs[1].Key.IsZero() {
+	if len(bs) != 6 || bs[4].ID != "ocr" || !bs[4].Key.IsZero() || bs[0].ID != "capture-area" || bs[0].Key.String() != "Print" || !bs[1].Key.IsZero() ||
+		bs[5].ID != "history" || bs[5].Key.String() != "Shift+Super+H" {
 		t.Fatalf("bindings = %+v", bs)
 	}
 }

@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>goshot History Design</title>
+<link rel="stylesheet" href="system.css">
+<style>
+  /* The mock desktop the overlay appears on. Not part of the app. */
+  .desk { position: relative; width: 980px; height: 620px; flex: none; border-radius: var(--r-win); overflow: hidden; background: linear-gradient(140deg, #2b3a55, #3e5c76 55%, #748cab); box-shadow: var(--shadow), 0 0 0 1px var(--border-strong); user-select: none; }
+  .desk .panel { position: absolute; inset: auto 0 0 0; height: 36px; background: rgba(16, 18, 24, .72); backdrop-filter: blur(12px); display: flex; align-items: center; gap: 8px; padding: 0 12px; z-index: 0; }
+  .desk .panel i { width: 20px; height: 20px; border-radius: 5px; background: rgba(255,255,255,.18); }
+  .desk .panel .clock { margin-left: auto; color: rgba(255,255,255,.8); font: 500 12px/1 var(--font); font-variant-numeric: tabular-nums; }
+  .desk .appwin { position: absolute; left: 60px; top: 40px; width: 520px; height: 340px; background: #f4f5f7; border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.35); color: #1d1e22; font: 13px/1.4 var(--font); overflow: hidden; }
+  .desk .appwin .top { height: 40px; display: flex; align-items: center; padding: 0 14px; font-weight: 600; border-bottom: 1px solid rgba(0,0,0,.08); }
+  .desk .appwin .log { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .desk .appwin .msg { align-self: flex-start; background: #fff; border-radius: 10px; padding: 8px 10px; max-width: 80%; box-shadow: 0 1px 1px rgba(0,0,0,.06); }
+  .desk .appwin .msg.me { align-self: flex-end; background: #d8e7ff; }
+
+  /* ---------- The proposed overlay ---------- */
+  /* A layer-shell overlay over the whole output: a scrim and a sheet pulled up from the bottom edge. */
+  .hist { position: absolute; inset: 0; z-index: 2; font-family: var(--font); font-size: var(--t-body); color: var(--fg); pointer-events: none; }
+  .hist .scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, .42); opacity: 0; transition: opacity .22s var(--ease); }
+  .hist .sheet { position: absolute; left: 50%; bottom: 16px; width: 860px; max-height: calc(100% - 64px); transform: translate(-50%, calc(100% + 24px)); transition: transform .26s var(--ease); background: var(--bg); border-radius: var(--r-win); box-shadow: var(--shadow), 0 0 0 1px var(--border-strong); display: flex; flex-direction: column; overflow: hidden; outline: none; }
+  .hist.open { pointer-events: auto; }
+  .hist.open .scrim { opacity: 1; }
+  .hist.open .sheet { transform: translate(-50%, 0); }
+  /* While a capture is dragged out the sheet drops to the bottom edge, leaving only its
+     header showing, and the scrim goes, so every window is a drop target. */
+  .hist.open.dragging { pointer-events: none; }
+  .hist.open.dragging .scrim { opacity: 0; }
+  .hist.open.dragging .sheet { transform: translate(-50%, calc(100% + 16px - 60px)); pointer-events: none; }
+  .hist .grip { width: 36px; height: 4px; border-radius: 99px; background: var(--border-strong); margin: 8px auto 0; flex: none; }
+
+  .hist .head { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) var(--s3) var(--s3) var(--s5); }
+  .hist .head h3 { margin: 0; font-size: var(--t-title); font-weight: 600; }
+  .hist .head .count { font: 500 var(--t-caption)/1 var(--font); font-variant-numeric: tabular-nums; color: var(--fg-muted); background: var(--base); border: 1px solid var(--border); padding: 4px 7px; border-radius: 99px; }
+  .hist .head .grow { flex: 1; }
+  .hist .head .tool svg { width: 14px; height: 14px; }
+
+  .hist .body { overflow-y: auto; padding: 0 var(--s5) var(--s4); min-height: 0; }
+  .hist .day { font-size: var(--t-group); font-weight: 600; color: var(--fg-muted); margin: var(--s3) var(--s1) var(--s2); }
+  .hist .day:first-child { margin-top: 0; }
+  .hist .grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--s3); }
+
+  .tile { position: relative; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border); padding: 4px; cursor: pointer; outline: none; transition: transform .15s var(--ease); }
+  .tile.enter { transform: scale(.9); opacity: 0; }
+  .tile .card { position: relative; border-radius: calc(var(--r-md) - 3px); overflow: hidden; cursor: grab; }
+  .tile .card:active { cursor: grabbing; }
+  .tile .card { aspect-ratio: 16 / 10; }
+  .tile .thumb { display: block; width: 100%; height: 100%; }
+  .tile .meta { display: flex; align-items: baseline; gap: 6px; padding: 5px 3px 1px; font-size: var(--t-caption); color: var(--fg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tile .meta b { color: var(--fg); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+  .tile .meta span { margin-left: auto; }
+  .tile[aria-selected="true"] { border-color: transparent; box-shadow: 0 0 0 2px var(--accent); }
+  .tile .chips { position: absolute; left: 6px; top: 6px; display: flex; gap: 3px; pointer-events: none; z-index: 1; }
+  .chip { display: inline-flex; align-items: center; gap: 3px; font: 600 10px/1 var(--font); font-variant-numeric: tabular-nums; color: var(--fg); background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(8px); border: 1px solid var(--border); padding: 4px 6px; border-radius: 99px; white-space: nowrap; }
+  .chip svg { width: 9px; height: 9px; }
+  .chip.done svg { color: var(--accent); }
+
+  /* Hover or selection shows the actions, as on Quick Access but compact. */
+  .tile .over { position: absolute; inset: 0; background: color-mix(in srgb, var(--bg) 58%, transparent); display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity .15s var(--ease); pointer-events: none; }
+  .tile:hover .over, .tile[aria-selected="true"] .over { opacity: 1; pointer-events: auto; }
+  .tile .more { display: inline-flex; gap: 2px; padding: 3px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+  .tile .more .tool { width: 28px; height: 28px; }
+  .tile .more .tool.primary { background: var(--accent); color: var(--accent-fg); }
+  .tile .more .tool svg { width: 14px; height: 14px; }
+  /* The ⋯ menu (kit.Menu): the tile keeps only Copy and Save, the rest lives here. */
+  .hmenu { position: absolute; z-index: 4; min-width: 188px; padding: 4px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-md); box-shadow: 0 8px 24px rgba(0,0,0,.3); }
+  .hmenu[hidden] { display: none; }
+  .hmenu button { display: flex; align-items: center; gap: 10px; width: 100%; height: 30px; padding: 0 8px; border: 0; border-radius: calc(var(--r-md) - 3px); background: transparent; color: var(--fg); font: inherit; font-size: var(--t-body); text-align: left; cursor: pointer; outline: none; }
+  .hmenu button:hover, .hmenu button:focus-visible { background: var(--surface-hover); }
+  .hmenu button > svg, .hmenu button > .gif { width: 14px; flex: none; color: var(--fg-muted); }
+  .hmenu button > .gif { width: auto; }
+  .hmenu button span:not(.gif) { flex: 1; }
+  .hmenu button small { font-size: var(--t-caption); color: var(--fg-faint); font-variant-numeric: tabular-nums; }
+  .hmenu button.danger, .hmenu button.danger > svg { color: var(--danger); }
+  .hmenu .msep { height: 1px; background: var(--border); margin: 4px 2px; }
+  .hmenu .gif, .tool .gif { font: 700 8.5px/1 var(--font); letter-spacing: .02em; border: 1.5px solid currentColor; border-radius: 3px; padding: 2px 2px 1px; }
+
+  /* Converting to GIF: the tile keeps its place, its actions wait behind a spinner. */
+  .tile .busy { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: color-mix(in srgb, var(--bg) 66%, transparent); font: 600 var(--t-caption)/1 var(--font); color: var(--fg); }
+  .tile .busy svg { width: 18px; height: 18px; color: var(--accent); animation: h-spin .9s linear infinite; }
+  .tile.converting .over { display: none; }
+  @keyframes h-spin { to { transform: rotate(360deg); } }
+  .hist .foot .result.busy svg { animation: h-spin .9s linear infinite; }
+
+  .hist .empty { text-align: center; color: var(--fg-muted); padding: 56px 0 64px; }
+  .hist .empty b { display: block; color: var(--fg); font-size: var(--t-title); font-weight: 600; margin-bottom: 4px; }
+
+  /* Footer: the result line on the left, key hints on the right. */
+  .hist .foot { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) var(--s4); border-top: 1px solid var(--border); min-height: 40px; font-size: var(--t-small); color: var(--fg-muted); }
+  .hist .foot .result { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
+  .hist .foot .result b { color: var(--fg); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hist .foot .result svg { width: 13px; height: 13px; flex: none; color: var(--accent); }
+  .hist .foot .result.err svg, .hist .foot .result.err b { color: var(--danger); }
+  .hist .foot .keys { display: flex; gap: var(--s3); flex-wrap: wrap; justify-content: flex-end; }
+
+  /* Confirm strip for Clear history, in place of a dialog. */
+  .hist .confirm { display: none; align-items: center; gap: var(--s2); margin: 0 var(--s5) var(--s3); padding: var(--s2) var(--s2) var(--s2) var(--s4); border-radius: var(--r-md); background: color-mix(in srgb, var(--danger) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent); }
+  .hist .confirm.show { display: flex; }
+  .hist .confirm span { flex: 1; }
+  .btn.danger { background: var(--danger); color: #fff; border-color: transparent; }
+  .btn.sm { height: 28px; padding: 0 var(--s3); font-size: var(--t-small); }
+
+  [data-tip] { position: relative; }
+  [data-tip]:hover::after { content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); white-space: nowrap; font: 500 var(--t-caption)/1 var(--font); color: var(--fg); background: var(--surface-hover); border: 1px solid var(--border-strong); border-radius: var(--r-sm); padding: 5px 7px; box-shadow: 0 4px 12px rgba(0,0,0,.3); pointer-events: none; z-index: 5; }
+
+  /* Mock capture contents (same as Quick Access). */
+  .shot { aspect-ratio: 16 / 10; background: #1e1f24; display: grid; grid-template-rows: 9% 1fr; }
+  .shot .bar { background: #2b2d33; }
+  .shot .main2 { display: grid; grid-template-columns: 22% 1fr; }
+  .shot .side { background: #25272c; }
+  .shot .code { padding: 7% 6%; display: flex; flex-direction: column; gap: 5px; }
+  .shot .code b { height: 3px; border-radius: 2px; background: #6b7280; }
+  .shot .code b:first-child { background: var(--hue, #3d8bff); }
+  .rec { aspect-ratio: 16 / 10; position: relative; background: linear-gradient(135deg, #1d3557, #457b9d 60%, #a8dadc); }
+  .rec::before { content: ""; position: absolute; left: 14%; top: 14%; width: 62%; height: 64%; background: #f4f5f7; border-radius: 3px; }
+
+  /* Mockup controls under the desktop. */
+  .demo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3) var(--s5); justify-content: center; margin-top: var(--s4); font-size: 14px; color: var(--page-muted); }
+  .demo-bar label { display: inline-flex; align-items: center; gap: var(--s2); }
+  .demo-bar .btn { color: var(--page-fg); background: var(--page-card); }
+  .demo-bar .spin { color: var(--page-fg); background: var(--page-card); }
+
+  /* Settings excerpt. */
+  .excerpt { width: 560px; max-width: 100%; padding: var(--s5) var(--s6) var(--s6); }
+  .excerpt .group-title:first-child { margin-top: 0; }
+
+  .flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: var(--s3); }
+  .flow div { background: var(--page-card); border: 1px solid var(--border); border-radius: var(--r-lg); padding: var(--s4); font-size: 14px; }
+  .flow b { display: block; margin-bottom: 4px; }
+  .flow span { color: var(--page-muted); }
+  .notdoing { color: var(--page-muted); font-size: 14px; max-width: 72ch; padding-left: 1.2em; }
+  .notdoing li + li { margin-top: 6px; }
+  .notdoing b { color: var(--page-fg); }
+</style>
+</head>
+<body>
+<nav class="doc-nav">
+  <div class="brand">goshot <span>design system</span></div>
+  <a href="settings.html">Settings</a>
+  <a href="editor.html">Editor</a>
+  <a href="trim.html">Trim</a>
+  <a href="quickaccess.html">Quick Access</a>
+  <a href="history.html" aria-current="page">History</a>
+  <button data-theme-toggle>Theme</button>
+</nav>
+
+<main>
+  <header class="lede">
+    <h1>History</h1>
+    <p>Once a Quick Access popup times out, its capture is gone unless it was saved, and finding the one you saved means opening the folder. History keeps the last captures, 20 by default and as many as you set, in an overlay you pull up with a shortcut or from the tray. Copy one again, save it, edit it or drag it into a program without taking it again.</p>
+  </header>
+
+  <section class="doc-section">
+    <h2>Proposed overlay</h2>
+    <p class="sub">The mockup works. Take a few captures, then press <b>Open History</b> (or <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>H</kbd> on this page; the app default is <kbd>Super</kbd><kbd>Shift</kbd><kbd>H</kbd>). Use the arrow keys, <kbd>Enter</kbd> to copy and close, <kbd>Ctrl</kbd><kbd>S</kbd>, <kbd>Ctrl</kbd><kbd>E</kbd>, <kbd>Delete</kbd> to forget one, <kbd>Esc</kbd> to close. Drag a capture into the chat: the sheet slides down out of the way while you drag. Open a tile's ⋯ menu (or right-click it, or press <kbd>Menu</kbd>) for Edit, Trim, Convert to GIF and Forget; pick Convert to GIF on an MP4 recording, or press <kbd>Ctrl</kbd><kbd>G</kbd>. Lower the limit to see the oldest ones drop off.</p>
+    <div class="stage-wrap">
+      <div class="desk" id="desk">
+        <div class="appwin" id="chat">
+          <div class="top"># design-review</div>
+          <div class="log" id="log"><div class="msg">Can you resend the screenshot from this morning?</div></div>
+        </div>
+        <div class="hist" id="hist" aria-hidden="true">
+          <div class="scrim" id="scrim"></div>
+          <div class="sheet" id="sheet" tabindex="-1" role="dialog" aria-label="History">
+            <div class="grip"></div>
+            <div class="head">
+              <h3>History</h3>
+              <span class="count" id="count"></span>
+              <div class="grow"></div>
+              <div class="seg" id="filter"><button aria-pressed="true" data-v="all">All</button><button aria-pressed="false" data-v="shot">Screenshots</button><button aria-pressed="false" data-v="rec">Recordings</button></div>
+              <button class="tool" id="clear" data-tip="Clear history"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 9h6.6l.7-9"/></svg></button>
+              <button class="tool" id="close" data-tip="Close  Esc"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+            </div>
+            <div class="confirm" id="confirm"><span>Forget all <b id="confirm-n"></b> captures? Saved files stay in the folder.</span><button class="btn sm" id="confirm-no">Cancel</button><button class="btn sm danger" id="confirm-yes">Clear</button></div>
+            <div class="body" id="body"></div>
+            <div class="hmenu" id="hmenu" role="menu" hidden></div>
+            <div class="foot">
+              <div class="result" id="result"></div>
+              <div class="keys"><span class="hint"><kbd>←</kbd><kbd>→</kbd> Move</span><span class="hint"><kbd>Enter</kbd> Copy</span><span class="hint"><kbd>Ctrl</kbd><kbd>S</kbd> Save</span><span class="hint"><kbd>Del</kbd> Forget</span><span class="hint"><kbd>Esc</kbd> Close</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="panel"><i></i><i></i><i></i><span class="clock" id="clock">14:02</span></div>
+      </div>
+    </div>
+    <div class="demo-bar">
+      <button class="btn" id="new-shot">Take screenshot</button>
+      <button class="btn" id="new-rec">Finish recording</button>
+      <button class="btn primary" id="open">Open History</button>
+      <label>Remember <span class="spin" id="limit"><button>−</button><output>8</output><button>+</button></span> captures</label>
+    </div>
+  </section>
+
+  <section class="doc-section">
+    <h2>Settings</h2>
+    <p class="sub">A new group on the General page, and a shortcut row on the Shortcuts page. Both pages are in <a href="settings.html">Settings</a>.</p>
+    <div class="stage-wrap">
+      <div class="win excerpt">
+        <div class="group-title">History</div>
+        <div class="group">
+          <div class="row"><div class="lbl"><span class="t">Remember recent captures</span><span class="d">The oldest is forgotten when a new one doesn't fit. 0 turns History off.</span></div>
+            <div class="spin" id="set-limit" data-min="0" data-max="100"><button>−</button><output>20</output><button>+</button></div></div>
+          <div class="row" id="set-clear"><div class="lbl"><span class="t">Stored captures</span><span class="d">14 captures · 38 MB in ~/.cache/goshot/history</span></div>
+            <button class="btn">Clear…</button></div>
+        </div>
+        <div class="group-title">Shortcuts</div>
+        <div class="group">
+          <div class="row"><div class="lbl"><span class="t">Show history</span><span class="d">Press again to close</span></div><div class="shortcut"><span class="keys"><kbd>Super</kbd><kbd>Shift</kbd><kbd>H</kbd></span><button class="x" title="Clear">✕</button></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="doc-section">
+    <h2>What it adds</h2>
+    <ol class="changes">
+      <li><b>A configurable memory</b><span>"Remember recent captures" keeps the newest <i>n</i> captures, screenshots and recordings together. 20 by default, up to 100. 0 turns History off: nothing is stored, the shortcut does nothing and the tray item is hidden.</span></li>
+      <li><b>Pulled up, not opened</b><span>The overlay slides up from the bottom of the screen the pointer is on, over a dim scrim. It isn't a window in the task bar; clicking the scrim, <kbd>Esc</kbd> or the shortcut again puts it away.</span></li>
+      <li><b>Everything Quick Access can do</b><span>Each tile has Copy and Save (or Show once saved) on it, and Edit… or Trim…, Convert to GIF and Forget in a ⋯ menu, plus drag out as a file. The same chips say what already happened.</span></li>
+      <li><b>Convert to GIF later</b><span>An MP4 recording keeps Convert to GIF in its ⋯ menu after its popup is gone. It converts in the overlay: a spinner on the tile, then the chip reads GIF and Copy, Save and drag-out use the GIF.</span></li>
+      <li><b>Enter copies and closes</b><span>The newest capture is selected when the overlay opens, so "paste that screenshot again" is shortcut, <kbd>Enter</kbd>, <kbd>Ctrl</kbd><kbd>V</kbd>.</span></li>
+      <li><b>Grouped by day</b><span>Today, Yesterday, then dates. Each tile shows the time and file size; recordings show their length and format.</span></li>
+      <li><b>Forget one, or all</b><span>The trash on a tile or <kbd>Delete</kbd> forgets that capture. The trash in the header clears History after an inline confirm. Saved files in the screenshots folder are never touched.</span></li>
+      <li><b>Filter</b><span>All, Screenshots or Recordings, for when a few recordings bury the screenshot you want.</span></li>
+    </ol>
+  </section>
+
+  <section class="doc-section">
+    <h2>Anatomy and states</h2>
+    <div class="flow">
+      <div><b>Tile</b><span>Thumbnail at 16:10, chips top-left (length · format, Copied, Saved), name or time and size below. Selected: 2 dp accent ring, and the actions show without hover.</span></div>
+      <div><b>Actions on a tile</b><span>Only three buttons fit a 150 dp tile: Copy, Save or Show, and ⋯. The accent goes to whichever of Copy and Save hasn't happened yet, as on Quick Access. The ⋯ menu lists the rest with their shortcuts: Edit… (screenshots) or Trim… and Convert to GIF (recordings), then Forget in danger red after a separator. Right-click or the <kbd>Menu</kbd> key opens it too.</span></div>
+      <div><b>Header</b><span>Title, a "14 of 20" count against the limit, the filter, Clear history and Close.</span></div>
+      <div><b>Footer</b><span>The result line from Quick Access ("Copied to clipboard", "Saved shot-1402.png", errors in danger red) on the left, key hints on the right.</span></div>
+      <div><b>Empty</b><span>"Nothing here yet. Captures you take show up here." When History is off: "History is off" and a Settings… link.</span></div>
+    </div>
+  </section>
+
+  <section class="doc-section">
+    <h2>Behaviour</h2>
+    <div class="flow">
+      <div><b>What is remembered</b><span>Every capture that reaches Quick Access or would have (Enter, Copy, Save), and every finished recording. Not a capture cancelled with <kbd>Esc</kbd>, and not text from Copy Text. An edited capture replaces its entry rather than adding one.</span></div>
+      <div><b>The limit</b><span>Counts captures, not bytes. When a new capture would exceed it the oldest is dropped. Lowering the limit in Settings drops the extras when you press Save there, not before.</span></div>
+      <div><b>Where it lives</b><span>Screenshots as PNG and recordings as their current file under <code>$XDG_CACHE_HOME/goshot/history/</code> (<code>%LOCALAPPDATA%</code> on Windows) with an index file. It survives restarts. History keeps its own copy even of a saved capture, so moving or deleting the saved file loses nothing.</span></div>
+      <div><b>Opening</b><span>The "Show history" shortcut (<kbd>Super</kbd><kbd>Shift</kbd><kbd>H</kbd> by default), the tray's "History…" item or <code>goshot history</code>. Opens on the output under the pointer with keyboard focus, newest selected.</span></div>
+      <div><b>Convert to GIF</b><span>The same rules as Quick Access. The tile keeps its place and its actions wait behind a spinner; the result line shows progress. The entry is updated, not duplicated: the clipboard still holds the MP4, so Copied clears, and a saved MP4 stays with the GIF written next to it. Closing the overlay doesn't stop the conversion. The button is gone once the file is a GIF.</span></div>
+      <div><b>Dragging out</b><span>Once a drag starts the sheet slides down until only its header shows at the bottom edge, and the scrim fades, so the windows behind it can take the drop. A drop closes the overlay; a cancelled drag, or one dropped back on the header, slides the sheet back up with the same capture selected.</span></div>
+      <div><b>Leaving for another window</b><span>Edit…, Trim… and a drop close the overlay. Copy and Save keep it open; Enter copies and closes.</span></div>
+      <div><b>During a capture</b><span>Starting a capture or recording hides the overlay first so it is never in the shot, as <code>HideAll</code> does for Quick Access popups.</span></div>
+    </div>
+  </section>
+
+  <section class="doc-section">
+    <h2>Not in this proposal</h2>
+    <ul class="notdoing">
+      <li><b>Search or OCR over history.</b> Twenty thumbnails grouped by day are quick to scan.</li>
+      <li><b>A size limit.</b> The count is easier to reason about; Settings shows how much space it uses.</li>
+      <li><b>Pinning entries so they never drop off.</b> Save them instead.</li>
+      <li><b>Syncing between machines.</b></li>
+    </ul>
+  </section>
+
+  <section class="doc-section">
+    <h2>Implementation</h2>
+    <p class="sub">Built in Qt 6 through miqt in a new <code>internal/gui/history</code> window, backed by a UI-free store in <code>internal/history</code>.</p>
+    <div class="table-scroll">
+      <table class="map">
+        <tr><th>Change</th><th>Where</th></tr>
+        <tr><td>Configuration</td><td><code>config.History{Limit int}</code> under <code>[history]</code> (default 20; <code>Validate</code> rejects values outside 0 to <code>history.MaxLimit</code>, 100) and <code>Hotkeys.History</code> (default <code>Shift+Super+H</code>). Settings has the History group on the General page (<code>settings/history.go</code>, with <code>kit.Row.SetSubtitle</code> for the usage line) and a row on Shortcuts.</td></tr>
+        <tr><td>Store</td><td><code>internal/history</code>: <code>Open(dir, limit)</code>, <code>AddImage</code>, <code>AddVideo</code>, <code>ReplaceImage</code>, <code>ReplaceVideo</code>, <code>SetSaved</code>, <code>MarkCopied</code> (one entry at a time, or none), <code>SetBusy</code> (not stored), <code>Remove</code>, <code>Clear</code>, <code>SetLimit</code>, <code>List</code>, <code>Usage</code> and <code>Subscribe</code>. Each entry keeps its own PNG or recording, a 480 px thumbnail and, for a converted GIF, its master MP4, so Trim keeps full quality. The index is JSON written atomically; on open, entries whose files are gone are dropped and files without an entry are removed.</td></tr>
+        <tr><td>Recording captures</td><td><code>internal/app/history.go</code>: <code>historyRef</code> follows a capture. <code>finishCapture</code> and <code>finishRecording</code> add it after <code>commitPlan</code> (with Quick Access on or off) and update it when the popup copies, saves, edits, converts, trims or copies text. Failures are logged; the capture itself already succeeded.</td></tr>
+        <tr><td>Overlay window</td><td><code>internal/gui/history</code>: <code>window.go</code> (layout and slide), <code>tile.go</code>, <code>actions.go</code>, <code>drag.go</code>, <code>keys.go</code>, <code>text.go</code>. On Wayland a layer-shell surface on the overlay layer, anchored to all edges with exclusive keyboard focus; elsewhere a frameless window over the pointer's screen. The grid is rebuilt when the store changes, except during a drag. <code>Show</code>, <code>Close</code> (slides away) and <code>Hide</code> (at once, for captures).</td></tr>
+        <tr><td>Tile actions</td><td>The overlay gets <code>historyui.Actions</code> (Copy, Save, Reveal, DragFile, ConvertGIF) from the daemon and uses the store for Forget and Clear. Tiles use <code>kit.ToolPill</code> for Copy, Save and ⋯; the ⋯ menu is the new in-window <code>kit.Menu</code>. Edit… and Trim… close the overlay and return the entry; the daemon then runs the editor or Trim on the stored file and updates the saved file. <code>ConvertGIF</code> runs on the daemon's context, so it outlives the overlay.</td></tr>
+        <tr><td>Slide away while dragging</td><td>Before <code>QDrag::exec</code> the sheet animates to the peek position, the scrim fades and the window's mask shrinks to the peeking header (<code>QWidget::setMask</code>, the input region on Wayland) so drops reach the windows below. After <code>exec</code> it closes on a drop, or clears the mask and slides back.</td></tr>
+        <tr><td>Opening</td><td><code>ipc.CmdHistory</code> for <code>goshot history</code>, the hotkey binding and a "History…" item in <code>tray.Menu</code> all toggle the overlay. The tray item is hidden while the limit is 0. Captures call <code>historyui.Hide</code> first.</td></tr>
+        <tr><td>Tests</td><td>Store pruning, limits, restart recovery and exclusivity of Copied in <code>internal/history</code>; keys, labels, selection and a headless run of the overlay in <code>internal/gui/history</code> (set <code>GOSHOT_HISTORY_SHOTS</code> to render it); the Quick Access glue in <code>internal/app/history_test.go</code>.</td></tr>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script src="system.js"></script>
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const SVG = {
+    copy: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1 1 0 00-1-1h-6a1 1 0 00-1 1v6a1 1 0 001 1h.5"/></svg>',
+    save: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.5 7L8 10.5 11.5 7M3 13.5h10"/></svg>',
+    folder: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2 4.5a1 1 0 011-1h3l1.5 1.5H13a1 1 0 011 1v6a1 1 0 01-1 1H3a1 1 0 01-1-1z"/></svg>',
+    edit: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3 13l1-3.5 7-7 2.5 2.5-7 7z"/></svg>',
+    trim: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="4.5" cy="11.5" r="2"/><circle cx="11.5" cy="11.5" r="2"/><path d="M5.8 10L12 2.5M10.2 10L4 2.5"/></svg>',
+    trash: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 9h6.6l.7-9"/></svg>',
+    check: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3 3 7-7"/></svg>',
+    play: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M5 3l8 5-8 5z"/></svg>',
+    spin: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 2a6 6 0 105.2 3"/></svg>',
+    more: '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg>',
+  };
+  const HUES = ["#3d8bff", "#e5a50a", "#2ec27e", "#c061cb", "#f66151", "#33c7de"];
+
+  let limit = 8, minute = 2, seq = 0, open = false, filter = "all", selected = null;
+  // Newest first. Seeded with a few from earlier so the day groups show.
+  const items = [];
+  const make = (kind, day, time, extra) => ({ id: ++seq, kind, day, time, hue: HUES[seq % HUES.length], copied: false, saved: false, format: kind === "rec" ? "mp4" : "png", ...extra });
+  items.push(
+    make("shot", "Today", "11:48", { copied: true, saved: true, size: "212 KB" }),
+    make("rec", "Today", "10:15", { saved: true, size: "1.4 MB", len: "0:24" }),
+    make("shot", "Today", "09:30", { copied: true, size: "96 KB" }),
+    make("shot", "Yesterday", "17:52", { saved: true, size: "301 KB" }),
+    make("rec", "Yesterday", "16:04", { format: "gif", saved: true, size: "2.9 MB", len: "0:08" }),
+    make("shot", "Yesterday", "15:21", { copied: true, size: "143 KB" }),
+  );
+
+  const name = (it) => (it.kind === "rec" ? "recording-" : "shot-") + it.time.replace(":", "") + "." + it.format;
+  const thumb = (it) => it.kind === "rec" ? '<div class="rec thumb"></div>'
+    : `<div class="shot thumb" style="--hue:${it.hue}"><div class="bar"></div><div class="main2"><div class="side"></div><div class="code"><b style="width:40%"></b><b style="width:72%"></b><b style="width:58%"></b><b style="width:84%"></b></div></div></div>`;
+  const visible = () => items.filter((it) => filter === "all" || it.kind === filter);
+
+  function tile(it) {
+    const el = document.createElement("div");
+    el.className = "tile";
+    el.dataset.id = it.id;
+    el.setAttribute("role", "option");
+    el.setAttribute("aria-selected", String(selected === it.id));
+    const chips = (it.kind === "rec" ? `<span class="chip">${SVG.play} ${it.len} · ${it.format.toUpperCase()}</span>` : "") +
+      (it.copied ? `<span class="chip done">${SVG.check} Copied</span>` : "") +
+      (it.saved ? `<span class="chip done">${SVG.check} Saved</span>` : "");
+    if (it.busy) el.classList.add("converting");
+    el.innerHTML =
+      `<div class="card" draggable="${!it.busy}">${thumb(it)}<div class="chips">${chips}</div>` +
+        (it.busy ? `<div class="busy">${SVG.spin}Converting…</div>` : "") +
+        `<div class="over"><div class="more">` +
+          `<button class="tool ${it.copied ? "" : "primary"}" data-act="copy" data-tip="Copy  Enter">${SVG.copy}</button>` +
+          (it.saved ? `<button class="tool" data-act="reveal" data-tip="Show in folder">${SVG.folder}</button>`
+                    : `<button class="tool ${it.copied ? "primary" : ""}" data-act="save" data-tip="Save  Ctrl+S">${SVG.save}</button>`) +
+          `<button class="tool" data-act="menu" data-tip="More  Menu" aria-haspopup="menu">${SVG.more}</button>` +
+        `</div></div>` +
+      `</div>` +
+      `<div class="meta"><b>${it.saved ? name(it) : it.time}</b><span>${it.size}</span></div>`;
+    el.querySelector(".card").addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/plain", "goshot-h:" + it.id); e.dataTransfer.effectAllowed = "copy"; });
+    return el;
+  }
+
+  // The ⋯ menu: everything that doesn't fit on a tile. One menu for the
+  // sheet, placed under its anchor (or above it near the bottom edge).
+  let menuFor = null;
+  function menuHTML(it) {
+    const row = (act, icon, label, keys, cls) =>
+      `<button role="menuitem" data-act="${act}" class="${cls || ""}">${icon}<span>${label}</span><small>${keys}</small></button>`;
+    const rows = it.kind === "rec"
+      ? row("trim", SVG.trim, "Trim…", "Ctrl+T") + (it.format === "gif" ? "" : row("gif", '<span class="gif">GIF</span>', "Convert to GIF", "Ctrl+G"))
+      : row("edit", SVG.edit, "Edit…", "Ctrl+E");
+    return rows + '<div class="msep"></div>' + row("forget", SVG.trash, "Forget", "Del", "danger");
+  }
+  function openMenu(it, x, top, bottom) {
+    const menu = $("hmenu"), sheet = $("sheet").getBoundingClientRect();
+    menuFor = it;
+    menu.innerHTML = menuHTML(it);
+    menu.hidden = false;
+    const w = menu.offsetWidth, h = menu.offsetHeight;
+    const below = bottom - sheet.top + 4;
+    menu.style.left = Math.max(8, Math.min(sheet.width - w - 8, x - sheet.left)) + "px";
+    menu.style.top = (below + h > sheet.height - 8 ? top - sheet.top - h - 4 : below) + "px";
+    menu.querySelector("button").focus({ preventScroll: true });
+  }
+  function closeMenu(refocus) {
+    if (!menuFor) return;
+    menuFor = null;
+    $("hmenu").hidden = true;
+    if (refocus) $("sheet").focus({ preventScroll: true });
+  }
+  // Moves the selection ring without rebuilding the tiles (which would
+  // remove the menu's anchor).
+  function markSelected() {
+    $("body").querySelectorAll(".tile").forEach((t) => t.setAttribute("aria-selected", String(+t.dataset.id === selected)));
+  }
+  function openMenuOnTile(it) {
+    const el = $("body").querySelector(`.tile[data-id="${it.id}"] [data-act="menu"]`) || $("body").querySelector(`.tile[data-id="${it.id}"]`);
+    const r = el.getBoundingClientRect();
+    openMenu(it, r.left, r.top, r.bottom);
+  }
+
+  function render() {
+    closeMenu();
+    const body = $("body");
+    body.innerHTML = "";
+    const list = visible();
+    $("count").textContent = items.length + " of " + limit;
+    if (limit === 0) {
+      body.innerHTML = '<div class="empty"><b>History is off</b>Set "Remember recent captures" above 0 in <a href="settings.html">Settings</a>.</div>';
+      return;
+    }
+    if (!list.length) {
+      body.innerHTML = '<div class="empty"><b>Nothing here yet</b>Captures you take show up here.</div>';
+      return;
+    }
+    if (!list.some((it) => it.id === selected)) selected = list[0].id;
+    let day = null, grid = null;
+    for (const it of list) {
+      if (it.day !== day) {
+        day = it.day;
+        const h = document.createElement("div"); h.className = "day"; h.textContent = day; body.appendChild(h);
+        grid = document.createElement("div"); grid.className = "grid"; grid.setAttribute("role", "listbox"); body.appendChild(grid);
+      }
+      const el = tile(it);
+      if (it.fresh) { el.classList.add("enter"); requestAnimationFrame(() => el.classList.remove("enter")); it.fresh = false; }
+      grid.appendChild(el);
+    }
+    // Keep the selection in view inside the sheet without scrolling the page.
+    const sel = body.querySelector('[aria-selected="true"]');
+    if (sel) {
+      const top = sel.offsetTop - body.offsetTop, bottom = top + sel.offsetHeight;
+      if (top < body.scrollTop) body.scrollTop = top - 28;
+      else if (bottom > body.scrollTop + body.clientHeight) body.scrollTop = bottom - body.clientHeight + 8;
+    }
+  }
+
+  function say(msg, err, busy) {
+    $("result").className = "result" + (err ? " err" : "") + (busy ? " busy" : "");
+    $("result").innerHTML = msg ? (busy ? SVG.spin : SVG.check) + "<b>" + msg + "</b>" : "";
+  }
+
+  // Convert to GIF, as in Quick Access: the entry keeps its place and is
+  // updated in place. The clipboard still holds the MP4, so Copied clears; a
+  // saved MP4 stays and the GIF is written next to it. The conversion keeps
+  // going if the overlay is closed.
+  function convert(it) {
+    if (it.kind !== "rec" || it.format === "gif" || it.busy) return;
+    it.busy = true;
+    say(`Converting ${it.time} to GIF… ${it.len} at 15 fps`, false, true);
+    render();
+    setTimeout(() => {
+      it.busy = false;
+      if (!items.includes(it)) return;
+      it.format = "gif"; it.copied = false; it.size = "2.4 MB";
+      say(it.saved ? `Saved ${name(it)} · ${it.size}` : `Converted ${it.time} to GIF · ${it.size}`);
+      render();
+    }, 1800);
+  }
+
+  function flash(text) {
+    const m = document.createElement("div");
+    m.className = "msg me"; m.style.opacity = ".6"; m.textContent = "goshot: " + text;
+    $("log").appendChild(m);
+    setTimeout(() => m.remove(), 2200);
+  }
+
+  function setOpen(v) {
+    closeMenu();
+    open = v;
+    $("hist").classList.toggle("open", v);
+    $("hist").setAttribute("aria-hidden", String(!v));
+    $("confirm").classList.remove("show");
+    if (v) { selected = visible()[0]?.id ?? null; say(""); render(); $("sheet").focus({ preventScroll: true }); }
+  }
+
+  function act(it, a) {
+    if (it.busy) return; // everything waits for the conversion
+    switch (a) {
+      case "gif": return convert(it);
+      case "copy": it.copied = true; say(it.kind === "rec" ? "Copied the file" : "Copied to clipboard"); return render();
+      case "save": it.saved = true; say("Saved " + name(it)); return render();
+      case "reveal": say("Opened the folder"); return;
+      case "edit": setOpen(false); return flash("Opens the editor on " + it.time);
+      case "trim": setOpen(false); return flash("Opens Trim");
+      case "forget": {
+        const list = visible(), i = list.indexOf(it);
+        items.splice(items.indexOf(it), 1);
+        selected = (list[i + 1] || list[i - 1] || {}).id ?? null;
+        say("Forgot the capture from " + it.time);
+        return render();
+      }
+    }
+  }
+
+  function prune() {
+    while (items.length > limit) items.pop();
+  }
+
+  function capture(kind) {
+    setOpen(false);
+    const t = "14:" + String(minute++).padStart(2, "0");
+    $("clock").textContent = t;
+    const it = make(kind, "Today", t, kind === "rec" ? { size: "1.1 MB", len: "0:12" } : { copied: true, size: (120 + (seq * 37) % 200) + " KB" });
+    it.fresh = true;
+    if (limit === 0) return;
+    items.unshift(it);
+    prune();
+  }
+
+  // Clicks inside the sheet.
+  $("body").addEventListener("click", (e) => {
+    const t = e.target.closest(".tile");
+    if (!t) return;
+    const it = items.find((x) => x.id === +t.dataset.id);
+    const b = e.target.closest("[data-act]");
+    if (b && b.dataset.act === "menu") {
+      if (menuFor === it) return closeMenu(true);
+      selected = it.id;
+      markSelected();
+      const r = b.getBoundingClientRect();
+      return openMenu(it, r.left, r.top, r.bottom);
+    }
+    if (b) return act(it, b.dataset.act);
+    selected = it.id; render();
+  });
+  // Right-click a tile for the same menu, at the pointer.
+  $("body").addEventListener("contextmenu", (e) => {
+    const t = e.target.closest(".tile");
+    if (!t) return;
+    e.preventDefault();
+    const it = items.find((x) => x.id === +t.dataset.id);
+    if (it.busy) return;
+    selected = it.id; markSelected();
+    openMenu(it, e.clientX, e.clientY, e.clientY);
+  });
+  $("hmenu").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-act]");
+    if (!b || !menuFor) return;
+    const it = menuFor;
+    closeMenu(true);
+    act(it, b.dataset.act);
+  });
+  document.addEventListener("mousedown", (e) => {
+    if (menuFor && !e.target.closest("#hmenu, [data-act=menu]")) closeMenu();
+  });
+  $("body").addEventListener("dblclick", (e) => {
+    const t = e.target.closest(".tile");
+    if (!t || e.target.closest("[data-act]")) return;
+    const it = items.find((x) => x.id === +t.dataset.id);
+    if (it.busy) return;
+    act(it, "copy"); setOpen(false); flash("Copied " + it.time + " to the clipboard");
+  });
+  $("filter").addEventListener("choose", (e) => { filter = e.detail; render(); });
+  $("scrim").addEventListener("click", () => setOpen(false));
+  $("close").addEventListener("click", () => setOpen(false));
+  $("clear").addEventListener("click", () => { if (!items.length) return; $("confirm-n").textContent = items.length; $("confirm").classList.add("show"); });
+  $("confirm-no").addEventListener("click", () => $("confirm").classList.remove("show"));
+  $("confirm-yes").addEventListener("click", () => { items.length = 0; $("confirm").classList.remove("show"); say("Cleared history"); render(); });
+
+  // Keyboard: arrows move by tile and by row of five.
+  $("sheet").addEventListener("keydown", (e) => {
+    const list = visible();
+    const i = list.findIndex((it) => it.id === selected);
+    const it = list[i];
+    const k = e.key.toLowerCase();
+    const move = { arrowleft: -1, arrowright: 1, arrowup: -5, arrowdown: 5 }[k];
+    // While the menu is open, arrows move within it and Esc closes only it.
+    if (menuFor) {
+      const btns = [...$("hmenu").querySelectorAll("button")];
+      const at = btns.indexOf(document.activeElement);
+      if (e.key === "Escape") closeMenu(true);
+      else if (k === "arrowdown" || k === "arrowup") btns[(at + (k === "arrowdown" ? 1 : btns.length - 1)) % btns.length].focus();
+      else if (e.key === "Enter" || e.key === " ") { if (at >= 0) btns[at].click(); }
+      else if (e.key === "Tab") closeMenu(true);
+      else return;
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { if (it && !it.busy) openMenuOnTile(it); }
+    else if (e.key === "Escape") { if ($("confirm").classList.contains("show")) $("confirm").classList.remove("show"); else setOpen(false); }
+    else if (move && list.length) { selected = list[Math.max(0, Math.min(list.length - 1, i + move))].id; render(); }
+    else if (e.key === "Enter" && it && !it.busy) { act(it, "copy"); setOpen(false); flash("Copied " + it.time + " to the clipboard"); }
+    else if (e.key === "Delete" && it) act(it, "forget");
+    else if (e.ctrlKey && k === "s" && it) act(it, it.saved ? "reveal" : "save");
+    else if (e.ctrlKey && k === "e" && it && it.kind === "shot") act(it, "edit");
+    else if (e.ctrlKey && k === "t" && it && it.kind === "rec") act(it, "trim");
+    else if (e.ctrlKey && k === "g" && it && it.kind === "rec") act(it, "gif");
+    else return;
+    e.preventDefault();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "h") { e.preventDefault(); setOpen(!open); }
+  });
+
+  // Dropping a capture into the chat sends it as a file and closes the overlay.
+  const chat = $("chat");
+  chat.addEventListener("dragover", (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
+  chat.addEventListener("drop", (e) => {
+    e.preventDefault();
+    const id = Number((e.dataTransfer.getData("text/plain") || "").replace("goshot-h:", ""));
+    const it = items.find((x) => x.id === id);
+    if (!it) return;
+    setOpen(false);
+    const m = document.createElement("div");
+    m.className = "msg me"; m.textContent = "📎 " + name(it) + " · " + it.size;
+    $("log").appendChild(m);
+  });
+
+  // Dragging a capture slides the sheet down to the bottom edge, out of the
+  // way. A drop closes the overlay (see the chat's drop handler); a cancelled
+  // drag slides it back up. The class is added on the next frame because
+  // moving the drag source inside dragstart makes Chrome cancel the drag.
+  $("sheet").addEventListener("dragstart", () => { requestAnimationFrame(() => $("hist").classList.add("dragging")); });
+  $("sheet").addEventListener("dragend", () => { $("hist").classList.remove("dragging"); $("sheet").focus({ preventScroll: true }); });
+
+  $("new-shot").addEventListener("click", () => capture("shot"));
+  $("new-rec").addEventListener("click", () => capture("rec"));
+  $("open").addEventListener("click", () => setOpen(!open));
+
+  // Demo limit spin.
+  const spinner = (el, min, max, onChange) => {
+    const out = el.querySelector("output");
+    const [dec, inc] = el.querySelectorAll("button");
+    const set = (d) => { const v = Math.min(max, Math.max(min, +out.textContent + d)); out.textContent = v; onChange(v); };
+    dec.addEventListener("click", () => set(-1));
+    inc.addEventListener("click", () => set(1));
+  };
+  spinner($("limit"), 0, 100, (v) => { limit = v; prune(); render(); });
+  spinner($("set-limit"), 0, 100, (v) => $("set-clear").classList.toggle("dim", v === 0));
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -35,6 +35,11 @@ type Options struct {
 	// the table it stored. Without it the Beautify page only shows the
 	// style.
 	EditBeautify func(current config.Beautify, saved func(config.Beautify))
+	// HistoryUsage reports how many captures History holds and their size
+	// in bytes, and ClearHistory forgets them. Without them the General
+	// page shows only the limit.
+	HistoryUsage func() (count int, bytes int64)
+	ClearHistory func() error
 }
 
 // Show opens the settings window and blocks until it is closed.
@@ -58,6 +63,7 @@ type settingsUI struct {
 	sidebar     *kit.Sidebar
 	status      *qt.QLabel
 	popupRow    *kit.Row
+	historyRow  *kit.Row
 }
 
 func newSettingsUI(opts Options) *settingsUI {
@@ -173,7 +179,7 @@ func (s *settingsUI) capturePage() *qt.QWidget {
 		}).QWidget).QWidget,
 	)
 
-	s.popupRow = kit.NewRow("Hide it after", "", s.secondsSpin(&f.PopupSeconds, 0, 60).QWidget)
+	s.popupRow = kit.NewRow("Hide it after", "", s.numberSpin(&f.PopupSeconds, 0, 60, " s").QWidget)
 	s.popupRow.SetIndent(true)
 	section(l, "When you press Enter",
 		kit.NewRow("Save to the folder", "", s.toggle(&f.Save).QWidget).QWidget,
@@ -190,8 +196,8 @@ func (s *settingsUI) capturePage() *qt.QWidget {
 func (s *settingsUI) shortcutsPage() *qt.QWidget {
 	f := &s.form
 	w, l := page("Shortcuts", "Click a shortcut, then press the new keys. ✕ turns it off.")
-	fields := []*string{&f.HotkeyArea, &f.HotkeyScreen, &f.HotkeyRecArea, &f.HotkeyRecScreen, &f.HotkeyOCR}
-	subtitles := []string{"", "", "Press again while recording to stop", "", "Copies the text in an area"}
+	fields := []*string{&f.HotkeyArea, &f.HotkeyScreen, &f.HotkeyRecArea, &f.HotkeyRecScreen, &f.HotkeyOCR, &f.HotkeyHistory}
+	subtitles := []string{"", "", "Press again while recording to stop", "", "Copies the text in an area", "Press again to close"}
 	rows := make([]*qt.QWidget, len(fields))
 	for i, v := range fields {
 		edit := kit.NewShortcutEdit(toQtShortcut(*v))
@@ -216,7 +222,7 @@ func (s *settingsUI) recordingPage() *qt.QWidget {
 		kit.NewRow("Format", "GIFs are made from the MP4 when you stop", s.segmented(&f.RecordFormat, []kit.Option{
 			{Value: "mp4", Label: "MP4"}, {Value: "gif", Label: "GIF"},
 		}).QWidget).QWidget,
-		kit.NewRow("Countdown", "0 starts immediately", s.secondsSpin(&f.CountdownSecs, 0, 10).QWidget).QWidget,
+		kit.NewRow("Countdown", "0 starts immediately", s.numberSpin(&f.CountdownSecs, 0, 10, " s").QWidget).QWidget,
 	)
 	var audio []*qt.QWidget
 	if runtime.GOOS != "windows" { // Windows cannot record system audio
@@ -284,6 +290,7 @@ func (s *settingsUI) generalPage() *qt.QWidget {
 		kit.NewRow("Start goshot when I log in", "", s.toggle(&f.StartAtLogin).QWidget).QWidget,
 		kit.NewRow("Capture backend", "Auto picks the best one for your desktop", s.segmented(&f.Backend, backendChoices()).QWidget).QWidget,
 	)
+	s.historySection(l)
 	l.AddStretch()
 	return w
 }
@@ -302,13 +309,15 @@ func (s *settingsUI) segmented(v *string, options []kit.Option) *kit.Segmented {
 	return seg
 }
 
-// secondsSpin is a whole-seconds spin box bound to the string field *v.
-func (s *settingsUI) secondsSpin(v *string, lo, hi int) *qt.QSpinBox {
-	secs, err := strconv.ParseFloat(strings.TrimSpace(*v), 64)
+// numberSpin is a whole-number spin box bound to the string field *v,
+// with a unit suffix such as " s" (empty for none). A value that is not a
+// number shows as lo.
+func (s *settingsUI) numberSpin(v *string, lo, hi int, suffix string) *qt.QSpinBox {
+	n, err := strconv.ParseFloat(strings.TrimSpace(*v), 64)
 	if err != nil {
-		secs = float64(lo)
+		n = float64(lo)
 	}
-	spin := kit.NewSpin(lo, hi, int(secs+0.5), " s")
+	spin := kit.NewSpin(lo, hi, int(n+0.5), suffix)
 	spin.OnValueChanged(func(n int) { *v = strconv.Itoa(n); s.refresh() })
 	return spin
 }
@@ -322,7 +331,10 @@ func (s *settingsUI) refresh() {
 	if s.popupRow != nil {
 		s.popupRow.SetDimmed(!s.form.ShowPopup)
 	}
-	values := []string{s.form.HotkeyArea, s.form.HotkeyScreen, s.form.HotkeyRecArea, s.form.HotkeyRecScreen, s.form.HotkeyOCR}
+	if s.historyRow != nil {
+		s.historyRow.SetDimmed(strings.TrimSpace(s.form.HistoryLimit) == "0")
+	}
+	values := []string{s.form.HotkeyArea, s.form.HotkeyScreen, s.form.HotkeyRecArea, s.form.HotkeyRecScreen, s.form.HotkeyOCR, s.form.HotkeyHistory}
 	problems := shortcutProblems(values)
 	for i, row := range s.shortcutRow {
 		row.SetError(problems[i])

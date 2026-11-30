@@ -146,3 +146,26 @@ func TestRenderWindow(t *testing.T) {
 		e.win.Close()
 	})
 }
+
+func TestInspectorScrollbarDoesNotCoverContent(t *testing.T) {
+	e := testEdit(t, true)
+	e.build()
+	for _, height := range []int{2000, 300} {
+		w := e.buildInspector()
+		scroll := qt.UnsafeNewQScrollArea(w.UnsafePointer())
+		w.Resize(w.Width(), height)
+		w.Show()
+		qt.QCoreApplication_ProcessEvents()
+		if wantBar := height == 300; scroll.VerticalScrollBar().IsVisible() != wantBar {
+			t.Fatalf("height %d: scrollbar visible = %v, want %v", height, !wantBar, wantBar)
+		}
+		content := scroll.Widget()
+		if got, need := scroll.Viewport().Width(), content.MinimumSizeHint().Width(); got < need {
+			t.Errorf("height %d: viewport %dpx is narrower than the content's %dpx", height, got, need)
+		}
+		if got := scroll.Viewport().Width(); got < panelWidth {
+			t.Errorf("height %d: viewport %dpx is narrower than the panel's %dpx", height, got, panelWidth)
+		}
+		w.Close()
+	}
+}

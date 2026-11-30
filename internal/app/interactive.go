@@ -100,6 +100,7 @@ func (o InteractiveOptions) record(ctx context.Context, frozen frozenScreen, cap
 		stop:    stop,
 		noSave:  o.NoSave,
 		onPopup: o.OnPopup,
+		history: o.History,
 	})
 }
 

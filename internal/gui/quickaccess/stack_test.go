@@ -55,7 +55,10 @@ func TestStack(t *testing.T) {
 		}
 	})
 
-	restore := HideAll()
+	restore, hid := HideAll()
+	if !hid {
+		t.Error("HideAll reported nothing hidden")
+	}
 	if ui.Call(func() bool { return popups[1].win.IsVisible() }) {
 		t.Error("HideAll left a popup visible")
 	}

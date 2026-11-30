@@ -77,12 +77,25 @@ QToolButton#kitPlay:hover { background: %[11]s; }
 QPushButton#kitIO { min-height: 30px; padding: 0 10px; font-size: 12px; }
 QLabel#kitMono, QPushButton#kitIO { font-family: "JetBrains Mono", "Noto Sans Mono", monospace; }
 QLabel#kitReadout { color: %[3]s; font-size: 12px; }
+
+QPushButton#kitMenuItem, QPushButton#kitMenuItemOn { background: transparent; border: none; border-radius: 5px; min-height: 30px; padding: 0; }
+QPushButton#kitMenuItemOn { background: %[7]s; }
+QLabel#kitMenuKeys { color: %[3]s; font-size: 11px; }
+QLabel#kitMenuDanger { color: %[4]s; }
+QToolButton#kitToolPrimary { background: %[10]s; border: none; border-radius: 8px; min-width: 32px; min-height: 32px; }
+QToolButton#kitToolPrimary:hover { background: %[11]s; }
+QFrame#kitSheet { background: %[17]s; border: 1px solid %[14]s; border-radius: 14px; }
+QFrame#kitConfirm { background: %[18]s; border: 1px solid %[19]s; border-radius: 8px; }
+QPushButton#kitDanger { color: #ffffff; background: %[4]s; border: 1px solid transparent; }
+QLabel#kitDay { color: %[3]s; font-size: 12px; font-weight: 600; padding: 0 4px; }
+QLabel#kitTitle { font-size: 15px; font-weight: 600; }
 `,
 		c(p.Surface()), c(p.Border), c(p.Muted()), c(p.Danger), c(p.Base), // 1–5
 		c(p.Fg), c(p.SurfaceHover()), c(ui.Mix(p.SurfaceHover(), p.Fg, 0.08)), // 6–8
 		c(p.AccentFg), c(p.Accent), c(ui.Mix(p.Accent, p.AccentFg, 0.12)), // 9–11
 		c(ui.WithAlpha(p.AccentFg, 0.6)), c(ui.WithAlpha(p.Accent, 0.45)), // 12–13
 		c(ui.WithAlpha(p.Fg, 0.18)), c(ui.WithAlpha(p.Bg, 0.85)), c(accentSoft), // 14–16
-		c(p.Bg), // 17
+		c(p.Bg),                                                                 // 17
+		c(ui.Mix(p.Surface(), p.Danger, 0.12)), c(ui.WithAlpha(p.Danger, 0.35)), // 18–19
 	)
 }

@@ -2,9 +2,7 @@ package quickaccess
 
 import (
 	"image"
-	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	qt "github.com/mappu/miqt/qt6"
@@ -172,15 +170,15 @@ func (p *popup) sync() {
 		c.overlay.Raise()
 	}
 
-	primary := primaryAction(p.copied, p.savedPath != "")
+	primary := kit.PrimaryAction(p.copied, p.savedPath != "")
 	copyLabel := "Copy"
 	if p.copied {
 		copyLabel = "Copy again"
 	}
-	setMain(c.copyBtn, icons.ContentContentCopy, copyLabel, "Copy (Ctrl+C)", primary == mainCopy, !p.busy, pal)
+	setMain(c.copyBtn, icons.ContentContentCopy, copyLabel, "Copy (Ctrl+C)", primary == kit.MainCopy, !p.busy, pal)
 	switch {
 	case p.savedPath == "":
-		setMain(c.saveBtn, icons.FileFileDownload, "Save", "Save (Ctrl+S)", primary == mainSave, !p.busy, pal)
+		setMain(c.saveBtn, icons.FileFileDownload, "Save", "Save (Ctrl+S)", primary == kit.MainSave, !p.busy, pal)
 	case p.actions.Reveal != nil:
 		setMain(c.saveBtn, icons.FileFolderOpen, "Show", "Show in folder (Ctrl+S)", false, !p.busy, pal)
 	default:
@@ -213,29 +211,16 @@ func setMain(b *qt.QPushButton, icon []byte, text, tip string, primary, enabled 
 	b.SetEnabled(enabled)
 }
 
-// chipTexts lists the chips for the popup's state: a recording's length
-// and format, then what already happened to the capture.
-func chipTexts(video *Video, copied, saved bool) []string {
-	var chips []string
-	if video != nil {
-		chip := "▶ " + ui.FormatDuration(video.Duration.Round(time.Second))
-		if ext := strings.ToUpper(strings.TrimPrefix(filepath.Ext(video.Path), ".")); ext != "" {
-			chip += " · " + ext
-		}
-		chips = append(chips, chip)
-	}
-	if copied {
-		chips = append(chips, "✓ Copied")
-	}
-	if saved {
-		chips = append(chips, "✓ Saved")
-	}
-	return chips
-}
-
 func (p *popup) syncChips() {
 	c := &p.c
-	texts := chipTexts(p.item.Video, p.copied, p.savedPath != "")
+	var (
+		length time.Duration
+		file   string
+	)
+	if v := p.item.Video; v != nil {
+		length, file = v.Duration, v.Path
+	}
+	texts := kit.CaptureChips(p.item.Video != nil, length, file, p.copied, p.savedPath != "")
 	if slices.Equal(texts, c.chipTexts) {
 		return
 	}
@@ -280,14 +265,7 @@ func (p *popup) paintResultIcon(painter *qt.QPainter) {
 	pal := ui.Colors()
 	size := image.Pt(resultIconDp, resultIconDp)
 	if p.busy {
-		pen := qt.NewQPen3(ui.QColor(pal.Accent))
-		defer pen.Delete()
-		pen.SetWidthF(2)
-		pen.SetCapStyle(qt.RoundCap)
-		painter.SetPenWithPen(pen)
-		// Qt angles are in sixteenths of a degree; one turn every 900 ms.
-		start := int(time.Now().UnixMilli()%900) * 360 * 16 / 900
-		painter.DrawArc3(2, 2, size.X-4, size.Y-4, -start, 270*16)
+		ui.PaintSpinner(painter, image.Rectangle{Max: size}.Inset(2), pal.Accent)
 		return
 	}
 	icon, fg := icons.ActionDone, pal.Accent

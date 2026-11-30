@@ -121,3 +121,11 @@ func TestOCRCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryIsNotGUI(t *testing.T) {
+	var out, errOut bytes.Buffer
+	cmd, err := parse([]string{"history"}, &out, &errOut)
+	if err != nil || cmd.gui || cmd.run == nil {
+		t.Fatalf("parse: %v gui=%v", err, cmd.gui)
+	}
+}

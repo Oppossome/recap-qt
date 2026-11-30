@@ -33,13 +33,14 @@ const (
 	CmdRecordScreen  Command = "record-screen"
 	CmdRecordStop    Command = "record-stop"
 	CmdOCR           Command = "ocr"
+	CmdHistory       Command = "history"
 	CmdQuit          Command = "quit"
 )
 
 var commands = []Command{
 	CmdPing, CmdCaptureArea, CmdCaptureScreen, CmdSettings, CmdQuit,
 	CmdRecordArea, CmdRecordScreen, CmdRecordStop,
-	CmdOCR,
+	CmdOCR, CmdHistory,
 }
 
 // Request is sent by a client.

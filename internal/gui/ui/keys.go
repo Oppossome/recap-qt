@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"image"
+
 	qt "github.com/mappu/miqt/qt6"
 )
 
@@ -53,16 +55,36 @@ func OnKey(w *qt.QWidget, f func(Key) bool) {
 // stop the key there. The returned function removes the hook; call it
 // when the window closes.
 func OnKeyCapture(w *qt.QWidget, f func(Key) bool) (remove func()) {
+	return windowFilter(w, qt.QEvent__KeyPress, func(ev *qt.QEvent) bool {
+		return f(KeyOf(qt.UnsafeNewQKeyEvent(ev.UnsafePointer())))
+	})
+}
+
+// OnPressCapture calls f with the global position of every mouse press
+// anywhere in the window w, before the widget under the pointer sees it.
+// The returned function removes the hook; call it when the window closes.
+func OnPressCapture(w *qt.QWidget, f func(global image.Point)) (remove func()) {
+	return windowFilter(w, qt.QEvent__MouseButtonPress, func(ev *qt.QEvent) bool {
+		pos := qt.UnsafeNewQMouseEvent(ev.UnsafePointer()).GlobalPosition()
+		f(image.Pt(int(pos.X()), int(pos.Y())))
+		return false
+	})
+}
+
+// windowFilter calls f for events of type t sent to any widget in the
+// window w; f returns true to stop the event there. The returned function
+// removes the filter.
+func windowFilter(w *qt.QWidget, t qt.QEvent__Type, f func(*qt.QEvent) bool) (remove func()) {
 	filter := qt.NewQObject()
 	filter.OnEventFilter(func(super func(*qt.QObject, *qt.QEvent) bool, watched *qt.QObject, ev *qt.QEvent) bool {
-		if ev.Type() != qt.QEvent__KeyPress || !watched.IsWidgetType() {
+		if ev.Type() != t || !watched.IsWidgetType() {
 			return super(watched, ev)
 		}
 		target := qt.UnsafeNewQWidget(watched.UnsafePointer())
 		if target.Window().UnsafePointer() != w.UnsafePointer() {
 			return super(watched, ev)
 		}
-		if f(KeyOf(qt.UnsafeNewQKeyEvent(ev.UnsafePointer()))) {
+		if f(ev) {
 			return true
 		}
 		return super(watched, ev)

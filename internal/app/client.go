@@ -66,3 +66,14 @@ func ForwardOCR(ctx context.Context, backend string) (text string, ok bool, err 
 	}
 	return resp.Text, true, nil
 }
+
+// ToggleHistoryViaDaemon asks the running daemon to open the History
+// overlay, or close it when it is open. History lives in the daemon, so it
+// is an error when none is running.
+func ToggleHistoryViaDaemon(ctx context.Context) error {
+	_, ok, err := callDaemon(ctx, ipc.Request{Command: ipc.CmdHistory})
+	if !ok {
+		return errors.New("goshot is not running (History is kept by the goshot daemon)")
+	}
+	return err
+}

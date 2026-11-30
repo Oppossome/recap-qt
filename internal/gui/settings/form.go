@@ -29,6 +29,9 @@ type Form struct {
 	HotkeyRecArea   string
 	HotkeyRecScreen string
 	HotkeyOCR       string
+	HotkeyHistory   string
+	// HistoryLimit is how many captures History keeps, as typed.
+	HistoryLimit string
 	// OCRLanguages are tesseract codes separated by spaces or commas.
 	OCRLanguages  string
 	AutoBeautify  bool
@@ -59,6 +62,8 @@ func FormFromConfig(cfg config.Config, startAtLogin bool) Form {
 		HotkeyRecArea:   cfg.Hotkeys.RecordArea,
 		HotkeyRecScreen: cfg.Hotkeys.RecordScreen,
 		HotkeyOCR:       cfg.Hotkeys.OCR,
+		HotkeyHistory:   cfg.Hotkeys.History,
+		HistoryLimit:    strconv.Itoa(cfg.History.Limit),
 		OCRLanguages:    strings.Join(cfg.OCR.Languages, " "),
 		AutoBeautify:    cfg.AfterCapture.Beautify,
 		BgString:        cfg.Beautify.Background,
@@ -104,6 +109,7 @@ func (f Form) ToConfig(base config.Config) (config.Config, error) {
 		{"record area hotkey", f.HotkeyRecArea, &cfg.Hotkeys.RecordArea},
 		{"record screen hotkey", f.HotkeyRecScreen, &cfg.Hotkeys.RecordScreen},
 		{"OCR hotkey", f.HotkeyOCR, &cfg.Hotkeys.OCR},
+		{"history hotkey", f.HotkeyHistory, &cfg.Hotkeys.History},
 	} {
 		h, err := hotkey.Parse(hk.in)
 		if err != nil {
@@ -118,6 +124,11 @@ func (f Form) ToConfig(base config.Config) (config.Config, error) {
 		errs = append(errs, fmt.Errorf("recording countdown: %q is not a number of seconds", f.CountdownSecs))
 	} else {
 		cfg.Recording.Countdown = config.Duration{Duration: time.Duration(secs * float64(time.Second))}
+	}
+	if n, err := strconv.Atoi(strings.TrimSpace(f.HistoryLimit)); err != nil {
+		errs = append(errs, fmt.Errorf("history: %q is not a whole number of captures", f.HistoryLimit))
+	} else {
+		cfg.History.Limit = n
 	}
 	cfg.OCR.Languages = strings.FieldsFunc(f.OCRLanguages, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
 	errs = append(errs, f.beautify(&cfg.Beautify)...)

@@ -10,6 +10,7 @@ import (
 	"github.com/Oppossome/goshot/internal/config"
 	"github.com/Oppossome/goshot/internal/gui/overlay"
 	"github.com/Oppossome/goshot/internal/gui/quickaccess"
+	"github.com/Oppossome/goshot/internal/history"
 	"github.com/Oppossome/goshot/internal/platform/capture"
 	"github.com/Oppossome/goshot/internal/platform/clipboard"
 	"github.com/Oppossome/goshot/internal/platform/ocr"
@@ -32,6 +33,9 @@ type CaptureAreaOptions struct {
 	// Quick Access popup is about to show, so the daemon can accept the
 	// next capture while the popup stays up.
 	OnPopup func()
+	// History, if set, remembers the capture and follows what Quick
+	// Access does to it.
+	History *history.Store
 }
 
 // beginPopup calls onPopup, if set, and reserves the place in the stack
@@ -114,6 +118,7 @@ func finishCapture(ctx context.Context, opts CaptureAreaOptions, img *image.RGBA
 		}
 		copied = true
 	}
+	ref := rememberImage(opts.History, img, path, copied)
 	if !popup {
 		return path, nil
 	}
@@ -130,12 +135,14 @@ func finishCapture(ctx context.Context, opts CaptureAreaOptions, img *image.RGBA
 						return err
 					}
 					copied = true
+					ref.setCopied(true)
 					return nil
 				},
 				Save: func(img image.Image) (string, error) {
 					p, err := saveImage(img)
 					if err == nil {
 						path = p
+						ref.saved(p)
 					}
 					return p, err
 				},
@@ -149,6 +156,7 @@ func finishCapture(ctx context.Context, opts CaptureAreaOptions, img *image.RGBA
 		switch outcome {
 		case quickaccess.OCR:
 			copied = false // the clipboard now holds the text
+			ref.setCopied(false)
 			if _, err := copyText(ctx, cfg, img); err != nil && !errors.Is(err, ErrNoText) {
 				slog.Error("copy text", "err", err)
 				notifyError(ctx, "Could not copy the text", err)
@@ -167,6 +175,8 @@ func finishCapture(ctx context.Context, opts CaptureAreaOptions, img *image.RGBA
 			}
 			// The clipboard holds the edited image only if it was copied again.
 			copied = cfg.AfterCapture.Copy
+			ref.replaceImage(img)
+			ref.setCopied(copied)
 		default:
 			return path, nil
 		}

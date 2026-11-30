@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"time"
 
 	qt "github.com/mappu/miqt/qt6"
 )
@@ -118,4 +119,19 @@ func FillCircle(p *qt.QPainter, x, y, r float64, c color.NRGBA) {
 	defer path.Delete()
 	path.AddEllipse2(x-r, y-r, 2*r, 2*r)
 	fillPath(p, path, c)
+}
+
+// PaintSpinner draws a busy spinner in r: a 270° arc in c that turns once
+// every 900 ms. Repaint it on a timer to animate it.
+func PaintSpinner(p *qt.QPainter, r image.Rectangle, c color.NRGBA) {
+	pen := qt.NewQPen3(QColor(c))
+	defer pen.Delete()
+	pen.SetWidthF(2)
+	pen.SetCapStyle(qt.RoundCap)
+	p.Save()
+	p.SetPenWithPen(pen)
+	// Qt angles are in sixteenths of a degree.
+	start := int(time.Now().UnixMilli()%900) * 360 * 16 / 900
+	p.DrawArc3(r.Min.X, r.Min.Y, r.Dx(), r.Dy(), -start, 270*16)
+	p.Restore()
 }

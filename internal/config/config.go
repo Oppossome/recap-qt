@@ -14,6 +14,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/Oppossome/goshot/internal/beautify"
+	"github.com/Oppossome/goshot/internal/history"
 	"github.com/Oppossome/goshot/internal/output"
 	"github.com/Oppossome/goshot/internal/platform/capture"
 	"github.com/Oppossome/goshot/internal/platform/hotkey"
@@ -40,6 +41,8 @@ type Config struct {
 	OCR OCR `toml:"ocr"`
 	// Beautify is the background style for Beautify (and auto-beautify).
 	Beautify Beautify `toml:"beautify"`
+	// History is how many recent captures the History overlay keeps.
+	History History `toml:"history"`
 }
 
 // AfterCapture configures what committing a capture does.
@@ -62,6 +65,8 @@ type Hotkeys struct {
 	RecordScreen string `toml:"record_screen"`
 	// OCR selects an area and copies its text.
 	OCR string `toml:"ocr"`
+	// History opens and closes the History overlay.
+	History string `toml:"history"`
 }
 
 // Duration is a time.Duration written as text ("10s") in TOML.
@@ -87,10 +92,11 @@ func Default() Config {
 		PopupTimeout: Duration{10 * time.Second},
 		Backend:      capture.BackendAuto,
 		AfterCapture: AfterCapture{Save: true, Copy: true, ShowPopup: true},
-		Hotkeys:      Hotkeys{CaptureArea: "Print", CaptureScreen: "Shift+Print", RecordArea: "Ctrl+Print"},
+		Hotkeys:      Hotkeys{CaptureArea: "Print", CaptureScreen: "Shift+Print", RecordArea: "Ctrl+Print", History: "Shift+Super+H"},
 		Recording:    Recording{Format: RecordMP4, FPS: 30, Cursor: true, Countdown: Duration{3 * time.Second}},
 		OCR:          OCR{Languages: []string{"eng"}},
 		Beautify:     BeautifyFromStyle(beautify.Default()),
+		History:      History{Limit: 20},
 	}
 }
 
@@ -119,6 +125,9 @@ func (c Config) Validate() error {
 	errs = append(errs, c.Hotkeys.validate()...)
 	errs = append(errs, c.Recording.validate()...)
 	errs = append(errs, c.OCR.validate()...)
+	if l := c.History.Limit; l < 0 || l > history.MaxLimit {
+		errs = append(errs, fmt.Errorf("history.limit: %d is outside 0 to %d", l, history.MaxLimit))
+	}
 	if _, err := c.Beautify.Style(); err != nil {
 		errs = append(errs, err)
 	}
@@ -131,7 +140,7 @@ func (h Hotkeys) validate() []error {
 	for name, s := range map[string]string{
 		"capture_area": h.CaptureArea, "capture_screen": h.CaptureScreen,
 		"record_area": h.RecordArea, "record_screen": h.RecordScreen,
-		"ocr": h.OCR,
+		"ocr": h.OCR, "history": h.History,
 	} {
 		hk, err := hotkey.Parse(s)
 		if err != nil {
@@ -351,4 +360,11 @@ func BeautifyFromStyle(s beautify.Style) Beautify {
 		Shadow:       !s.Shadow.IsZero(),
 		Aspect:       string(s.Aspect),
 	}
+}
+
+// History is the [history] table.
+type History struct {
+	// Limit is how many captures are kept, newest first; 0 turns History
+	// off.
+	Limit int `toml:"limit"`
 }
