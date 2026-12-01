@@ -110,3 +110,7 @@ func (f *fallbackCapturer) CaptureScreens(ctx context.Context) ([]Shot, error) {
 func (f *fallbackCapturer) Windows(ctx context.Context) ([]Window, error) {
 	return f.current.Windows(ctx)
 }
+
+// AutoChain is the backend chain BackendAuto tries in this session, in
+// order. It is empty when no backend fits.
+func AutoChain() []Backend { return autoBackends(getenv) }

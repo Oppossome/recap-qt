@@ -463,16 +463,33 @@ func (e *editState) buildInspector() *qt.QWidget {
 // while one shows rather than letting the scrollbar cover the content.
 // The content keeps its width either way, so its height, and with it the
 // scrollbar, stays put.
+//
+// The fit is redone whenever its inputs can change: the scrollbar's range,
+// the content's layout (its minimum width), and the viewport's size, which
+// changes when the stylesheet gives the scroll area its frame on polish.
+// The filter sees events before their target does, which is why it watches
+// the viewport's resize rather than the scroll area's polish.
 func fitInspector(scroll *qt.QScrollArea) {
 	bar := scroll.VerticalScrollBar()
+	content := scroll.Widget()
 	fit := func() {
-		w := max(panelWidth, scroll.Widget().MinimumSizeHint().Width()) + 2*scroll.FrameWidth()
+		w := max(panelWidth, content.MinimumSizeHint().Width()) + 2*scroll.FrameWidth()
 		if bar.Maximum() > 0 {
 			w += bar.SizeHint().Width()
 		}
 		scroll.SetFixedWidth(w)
 	}
 	bar.OnRangeChanged(func(int, int) { fit() })
+
+	filter := qt.NewQObject2(scroll.QObject)
+	filter.OnEventFilter(func(super func(*qt.QObject, *qt.QEvent) bool, watched *qt.QObject, ev *qt.QEvent) bool {
+		if t := ev.Type(); t == qt.QEvent__LayoutRequest || t == qt.QEvent__Resize {
+			fit()
+		}
+		return super(watched, ev)
+	})
+	content.InstallEventFilter(filter)           // LayoutRequest
+	scroll.Viewport().InstallEventFilter(filter) // Resize
 	fit()
 }
 

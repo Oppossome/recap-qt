@@ -94,9 +94,17 @@ func TestFileSaverAndDurableCopy(t *testing.T) {
 	if got, err := durableCopy(src, saved); err != nil || got != saved {
 		t.Fatalf("with saved file: %q, %v", got, err)
 	}
+	// os.UserCacheDir reads XDG_CACHE_HOME on Unix, LocalAppData on Windows
+	// and HOME on macOS; point all of them into the temp folder.
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
+	t.Setenv("LocalAppData", filepath.Join(dir, "cache"))
+	t.Setenv("HOME", dir)
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
 	got, err := durableCopy(src, "")
-	if err != nil || filepath.Dir(got) != filepath.Join(dir, "cache", "recap-qt", "recordings") || filepath.Ext(got) != ".mp4" {
+	if err != nil || filepath.Dir(got) != filepath.Join(cache, "recap-qt", "recordings") || filepath.Ext(got) != ".mp4" {
 		t.Fatalf("cache copy: %q, %v", got, err)
 	}
 }

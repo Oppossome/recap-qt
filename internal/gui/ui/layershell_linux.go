@@ -2,7 +2,7 @@ package ui
 
 /*
 #cgo CXXFLAGS: -std=c++17
-#cgo pkg-config: Qt6Gui
+#cgo pkg-config: Qt6Gui wayland-client
 #cgo LDFLAGS: -lLayerShellQtInterface
 #include <stdlib.h>
 #include "layershell_linux.h"

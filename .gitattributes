@@ -1,0 +1,2 @@
+# Keep LF everywhere so gofumpt passes on Windows checkouts.
+* text=auto eol=lf

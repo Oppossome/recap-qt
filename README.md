@@ -11,6 +11,41 @@ An open-source screenshot and screen-recording tool for **Linux** (Wayland and X
 - A non-destructive annotation editor: arrows, shapes, text, highlighter, numbered steps, blur/pixelate, crop
 - Screen recording to MP4/GIF with pause/resume, plus a trim editor with preview
 
+## Install
+
+Release builds are on the [Releases page](https://github.com/Oppossome/recap-qt/releases), with a `SHA256SUMS` file.
+
+| Platform | How |
+| --- | --- |
+| **Nix / NixOS** | `nix run github:Oppossome/recap-qt`, or add the flake (`packages.<system>.default`, `overlays.default`) to your configuration. Without flakes: `nix-build` in a checkout. |
+| **Debian / Ubuntu 24.04+** | `sudo apt install ./recap-qt_<version>_<arch>.deb` |
+| **Fedora** | `sudo dnf install ./recap-qt-<version>-1.<arch>.rpm` |
+| **Other Linux** | `recap-qt-<version>-<arch>.AppImage`, or the `.tar.gz` install tree |
+| **Flatpak** | `flatpak install recap-qt_<tag>_x86_64.flatpak` (Flathub submission is pending) |
+| **Windows** | The `_setup.exe` installer (per user, no admin), the `.zip`, or `winget install Oppossome.recap-qt` |
+
+Run `recap-qt doctor` after installing. It checks the session, the capture backends, the recording, clipboard and OCR tools, and the desktop portals, and says how to fix what's missing. Paste its output into bug reports.
+
+### Runtime dependencies
+
+The packages declare these; with the AppImage, the tarball or the Windows zip, install them yourself.
+
+| Tool | Needed for | Required |
+| --- | --- | --- |
+| Qt 6 (qtbase, qtwayland) and layer-shell-qt | everything (bundled in the AppImage, Flatpak and Windows builds) | yes |
+| `wl-clipboard` (Wayland) or `xclip` (X11) | copying | yes |
+| `ffmpeg` | recording | for recording |
+| GStreamer with `pipewiresrc` (PipeWire plugin) and `x264enc` (plugins-ugly) | recording on Wayland | for recording |
+| `tesseract` and its language data (e.g. `eng`) | copying text (OCR) | optional |
+
+On Windows, `winget` installs `Gyan.FFmpeg` and `UB-Mannheim.TesseractOCR` as dependencies; with the zip or the installer, install them yourself and put them on `PATH`.
+
+### Package limitations
+
+- **KDE native capture:** KWin's silent ScreenShot2 interface is authorised for the executable named by an installed desktop file. The deb, rpm and Nix packages install one. The **AppImage** runs from a temporary mount and the **Flatpak** is sandboxed, so both capture through the desktop portal. In Flatpak an explicit `--backend kwin` is an error, and KDE doesn't place the Quick Access popup with its KWin script.
+- **Flatpak shortcuts:** bind `flatpak run io.github.oppossome.recap_qt capture area` (or `ocr`, `record area`) in your desktop's shortcut settings.
+- **Windows:** builds are not code-signed yet, so SmartScreen may warn the first time you run the installer. Choose **More info → Run anyway**.
+
 ## Usage
 
 ```sh
@@ -26,6 +61,7 @@ recap-qt record stop                    # stop the daemon's recording and save i
 recap-qt ocr                            # select an area and copy its text (also printed)
 recap-qt settings                       # open the settings window
 recap-qt quit                           # stop the daemon
+recap-qt doctor                         # check backends and runtime tools
 recap-qt -v -config my.toml ...         # debug logging, alternative config file
 ```
 
@@ -97,16 +133,18 @@ Runtime tools: `wl-clipboard` (Wayland) or `xclip` (X11) for copying, `ffmpeg` a
 
 ## Development
 
-On NixOS (or with Nix installed), `shell.nix` provides Go, Qt 6, layer-shell-qt and all the runtime tools:
+On NixOS (or with Nix installed), `nix develop` (or `nix-shell` without flakes) provides Go, Qt 6, layer-shell-qt and all the runtime tools:
 
 ```sh
-nix-shell
+nix develop
 go test ./...
 go tool golangci-lint run
 go build ./cmd/recap-qt
 ```
 
 The GUI uses Qt 6 through cgo (the miqt bindings), so the first build compiles them (about 5 minutes); later builds are cached. On other Linux distributions install Qt 6 (qtbase, qtwayland) and layer-shell-qt. Windows builds cannot be cross-compiled: build on Windows under MSYS2 UCRT64 with `mingw-w64-ucrt-x86_64-qt6-base` and `mingw-w64-ucrt-x86_64-go` installed, using `go build -ldflags -H=windowsgui ./cmd/recap-qt`.
+
+`nix build` builds the package (`packaging/nix/package.nix`). After a `go.mod` change, update its `vendorHash`, and regenerate the Flatpak's Go sources with `packaging/flatpak/update-go-sources.sh`. The packaged icons are generated from `internal/appinfo`: run `go run ./tools/iconsgen` after changing the icon. Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds and publishes every package.
 
 The window designs live in `doc/design-system/` (open the HTML pages in a browser); `internal/gui/kit` implements them.
 

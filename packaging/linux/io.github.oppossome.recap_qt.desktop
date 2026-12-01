@@ -1,0 +1,28 @@
+[Desktop Entry]
+Type=Application
+Name=recap-qt
+GenericName=Screenshot Tool
+Comment=Capture, annotate and record your screen
+Exec=@EXEC@
+Icon=io.github.oppossome.recap_qt
+Terminal=false
+Categories=Qt;Utility;
+Keywords=screenshot;screen;capture;record;recording;ocr;annotate;
+StartupNotify=false
+Actions=CaptureArea;CaptureScreen;RecordArea;
+# KWin authorises these restricted interfaces only for the executable named
+# in Exec, so each package substitutes its exact installed path.
+X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2
+X-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1,org_kde_plasma_window_management
+
+[Desktop Action CaptureArea]
+Name=Capture Area
+Exec=@EXEC@ capture area
+
+[Desktop Action CaptureScreen]
+Name=Capture Screen
+Exec=@EXEC@ capture screen
+
+[Desktop Action RecordArea]
+Name=Record Area
+Exec=@EXEC@ record area

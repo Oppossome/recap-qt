@@ -13,9 +13,16 @@ import (
 )
 
 // socketPath is the per-user socket: $XDG_RUNTIME_DIR/recap-qt.sock, falling
-// back to the temp dir with the uid in the name.
-var socketPath = func() string {
-	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
+// back to the temp dir with the uid in the name. Inside Flatpak each `flatpak
+// run` gets a private $XDG_RUNTIME_DIR, so the socket goes in the app's
+// shared $XDG_RUNTIME_DIR/app/$FLATPAK_ID directory instead.
+var socketPath = func() string { return socketPathFor(os.Getenv) }
+
+func socketPathFor(env func(string) string) string {
+	if dir := env("XDG_RUNTIME_DIR"); dir != "" {
+		if id := env("FLATPAK_ID"); id != "" {
+			return filepath.Join(dir, "app", id, "recap-qt.sock")
+		}
 		return filepath.Join(dir, "recap-qt.sock")
 	}
 	return filepath.Join(os.TempDir(), fmt.Sprintf("recap-qt-%d.sock", os.Getuid()))

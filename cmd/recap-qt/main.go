@@ -10,12 +10,14 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 
 	"github.com/Oppossome/recap-qt/internal/app"
 	"github.com/Oppossome/recap-qt/internal/config"
 	"github.com/Oppossome/recap-qt/internal/gui/ui"
 	"github.com/Oppossome/recap-qt/internal/ipc"
 	"github.com/Oppossome/recap-qt/internal/platform/capture"
+	"github.com/Oppossome/recap-qt/internal/platform/console"
 )
 
 var version = "dev"
@@ -34,6 +36,7 @@ commands:
   history          open or close the History overlay of recent captures
   settings         open the settings window
   quit             stop the running daemon
+  doctor           check the session, backends and runtime tools
   version          print the version
 
 capture area and ocr use the running daemon when there is one.
@@ -47,6 +50,11 @@ type command struct {
 }
 
 func main() {
+	if wantsConsole(os.Args[1:]) {
+		if err := console.AttachParent(); err != nil {
+			fmt.Fprintln(os.Stderr, "recap-qt:", err)
+		}
+	}
 	cmd, err := parse(os.Args[1:], os.Stdout, os.Stderr)
 	if err != nil {
 		os.Exit(exitCode(err))
@@ -57,6 +65,22 @@ func main() {
 		ui.Run(func() error { return cmd.run(ctx) }, exitCode)
 	}
 	os.Exit(exitCode(cmd.run(ctx)))
+}
+
+// wantsConsole reports whether args name a CLI command that prints to the
+// terminal, as opposed to the daemon, which must not hold the terminal's
+// console on Windows (closing the terminal would kill it).
+func wantsConsole(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "-config" || a == "--config":
+			i++ // skip the value
+		case strings.HasPrefix(a, "-"):
+		default:
+			return a != "daemon"
+		}
+	}
+	return false
 }
 
 // exitCode reports err to the user and maps it to a process exit status.
@@ -142,6 +166,14 @@ func parse(args []string, stdout, stderr io.Writer) (command, error) {
 		return command{run: app.ToggleHistoryViaDaemon}, nil
 	case len(rest) == 1 && rest[0] == "quit":
 		return command{run: app.QuitDaemon}, nil
+	case len(rest) == 1 && rest[0] == "doctor":
+		return command{run: func(ctx context.Context) error {
+			cfg, err := loadConfig(cfgPath, "")
+			if err != nil {
+				return err
+			}
+			return app.Doctor(ctx, cfg, stdout)
+		}}, nil
 	case len(rest) == 1 && rest[0] == "version":
 		return command{run: func(context.Context) error {
 			_, err := fmt.Fprintln(stdout, "recap-qt", version)

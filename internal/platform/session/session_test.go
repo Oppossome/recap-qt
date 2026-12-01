@@ -1,6 +1,10 @@
 package session
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestDetect(t *testing.T) {
 	cases := []struct {
@@ -36,5 +40,22 @@ func TestIsKDE(t *testing.T) {
 		if got := IsKDE(env); got != want {
 			t.Errorf("%q: got %v, want %v", desktop, got, want)
 		}
+	}
+}
+
+func TestIsFlatpak(t *testing.T) {
+	old := flatpakInfo
+	t.Cleanup(func() { flatpakInfo = old })
+
+	flatpakInfo = filepath.Join(t.TempDir(), "missing")
+	if IsFlatpak() {
+		t.Fatal("IsFlatpak() = true without .flatpak-info")
+	}
+	flatpakInfo = filepath.Join(t.TempDir(), ".flatpak-info")
+	if err := os.WriteFile(flatpakInfo, []byte("[Application]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !IsFlatpak() {
+		t.Fatal("IsFlatpak() = false with .flatpak-info")
 	}
 }

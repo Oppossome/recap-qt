@@ -1,0 +1,185 @@
+name: Release
+
+# Builds every package on native runners (Qt needs cgo, so nothing is
+# cross-compiled) and publishes them as a GitHub Release with SHA256SUMS.
+# The .flatpak bundle is attached to the release; submitting it to Flathub
+# is a separate, manual step.
+#
+# winget: set the WINGET_TOKEN secret (a classic PAT with public_repo) to
+# open a winget-pkgs PR for each stable release. Without it the job only
+# logs a notice.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  NFPM: github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      matrix:
+        include:
+          # 24.04 is the oldest Ubuntu with Qt 6 layer-shell-qt.
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install Qt
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config qt6-base-dev qt6-base-dev-tools qt6-wayland liblayershellqtinterface-dev libwayland-dev
+      - name: Version
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - name: Build
+        run: |
+          go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o dist/recap-qt ./cmd/recap-qt
+          dist/recap-qt version
+          packaging/linux/stage.sh dist/recap-qt
+      - name: Tarball
+        run: tar -czf "dist/recap-qt_${VERSION}_linux_${ARCH}.tar.gz" -C dist/stage usr -C "$PWD" README.md LICENSE
+      - name: deb and rpm
+        run: |
+          go run "$NFPM" package -f packaging/linux/nfpm.yaml -p deb -t dist/
+          go run "$NFPM" package -f packaging/linux/nfpm.yaml -p rpm -t dist/
+      - name: AppImage
+        run: packaging/appimage/build.sh "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
+            dist/*.AppImage
+          if-no-files-found: error
+
+  windows:
+    name: Windows amd64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-go
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-qt6-tools
+      # Keep the Go build cache between runs: miqt takes minutes to compile.
+      - name: Go cache paths
+        shell: msys2 {0}
+        run: |
+          echo "GOCACHE_DIR=$(go env GOCACHE)" >> "$GITHUB_ENV"
+          echo "GOMODCACHE_DIR=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ${{ env.GOCACHE_DIR }}
+            ${{ env.GOMODCACHE_DIR }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-${{ runner.os }}-
+      - name: Version
+        shell: bash
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - name: Build and bundle Qt
+        shell: msys2 {0}
+        run: packaging/windows/bundle.sh "$VERSION"
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path dist/windows/recap-qt -DestinationPath "dist/recap-qt_${env:VERSION}_windows_amd64.zip"
+      - name: Installer
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=${env:VERSION}" packaging/windows/recap-qt.iss
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-amd64
+          path: |
+            dist/*.zip
+            dist/*_setup.exe
+          if-no-files-found: error
+
+  flatpak:
+    name: Flatpak
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11
+      options: --privileged
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Key on the manifest before stamping it, so releases reuse the module
+      # cache CI builds on main instead of rebuilding ffmpeg, tesseract etc.
+      - name: Cache key
+        id: cache
+        run: echo "key=flatpak-builder-${{ hashFiles('packaging/flatpak/*') }}" >> "$GITHUB_OUTPUT"
+      - name: Stamp version
+        run: sed -i "s/RECAP_QT_VERSION:-flatpak/RECAP_QT_VERSION:-${GITHUB_REF_NAME#v}/" packaging/flatpak/io.github.oppossome.recap_qt.yml
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
+        with:
+          bundle: recap-qt_${{ github.ref_name }}_x86_64.flatpak
+          manifest-path: packaging/flatpak/io.github.oppossome.recap_qt.yml
+          cache-key: ${{ steps.cache.outputs.key }}
+
+  publish:
+    name: GitHub Release
+    needs: [linux, windows, flatpak]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=()
+          [[ "$GITHUB_REF_NAME" == *-* ]] && prerelease=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes "${prerelease[@]}"
+
+  winget:
+    name: winget
+    needs: publish
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: windows-latest
+    env:
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+    steps:
+      - name: Check secret
+        if: env.WINGET_TOKEN == ''
+        shell: pwsh
+        run: echo "::notice::WINGET_TOKEN is not set; skipping the winget update."
+      # Updates the existing Oppossome.recap-qt manifest, which keeps its
+      # Gyan.FFmpeg and UB-Mannheim.TesseractOCR dependencies. The first
+      # submission is made by hand with `wingetcreate new`.
+      - name: Submit to winget-pkgs
+        if: env.WINGET_TOKEN != ''
+        shell: pwsh
+        run: |
+          $version = "${env:GITHUB_REF_NAME}".TrimStart('v')
+          $url = "https://github.com/${env:GITHUB_REPOSITORY}/releases/download/${env:GITHUB_REF_NAME}/recap-qt_${version}_windows_amd64_setup.exe"
+          Invoke-WebRequest https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe -OutFile wingetcreate.exe
+          ./wingetcreate.exe update Oppossome.recap-qt --version $version --urls "$url|x64" --submit --token $env:WINGET_TOKEN

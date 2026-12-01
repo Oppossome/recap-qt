@@ -24,13 +24,18 @@ type Options struct {
 	Languages []string
 }
 
+// InstallHint tells the user how to install tesseract on this OS.
+func InstallHint() string {
+	if runtime.GOOS == "windows" {
+		return "install it from https://github.com/UB-Mannheim/tesseract/wiki and add it to PATH to copy text"
+	}
+	return "install tesseract (and its language packs) to copy text"
+}
+
 // RequireTesseract returns an explicit error when tesseract is missing.
 func RequireTesseract() error {
 	if _, err := exec.LookPath("tesseract"); err != nil {
-		if runtime.GOOS == "windows" {
-			return fmt.Errorf("%w: install it from https://github.com/UB-Mannheim/tesseract/wiki and add it to PATH to copy text", ErrMissingTesseract)
-		}
-		return fmt.Errorf("%w: install tesseract (and its language packs) to copy text", ErrMissingTesseract)
+		return fmt.Errorf("%w: %s", ErrMissingTesseract, InstallHint())
 	}
 	return nil
 }

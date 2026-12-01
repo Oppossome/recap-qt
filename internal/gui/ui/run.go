@@ -4,11 +4,14 @@
 package ui
 
 import (
+	"log/slog"
 	"os"
 	"runtime"
 
 	qt "github.com/mappu/miqt/qt6"
 	"github.com/mappu/miqt/qt6/mainthread"
+
+	"github.com/Oppossome/recap-qt/internal/appinfo"
 )
 
 // Qt must run on the process's main thread. init runs on the main
@@ -31,6 +34,12 @@ func Run(fn func() error, onDone func(error) int) {
 // newApplication creates the QApplication and applies recap-qt's style.
 func newApplication() *qt.QApplication {
 	app := qt.NewQApplication(os.Args)
+	// Ties windows to the installed desktop file (the Wayland app_id), so
+	// the desktop shows the right name and icon.
+	qt.QGuiApplication_SetDesktopFileName(appinfo.ID)
+	if err := setAppUserModelID(appinfo.ID); err != nil {
+		slog.Warn("set AppUserModelID", "err", err)
+	}
 	// The daemon has no window most of the time; closing the last window
 	// must not quit it.
 	qt.QGuiApplication_SetQuitOnLastWindowClosed(false)

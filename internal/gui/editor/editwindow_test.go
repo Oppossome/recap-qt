@@ -169,3 +169,30 @@ func TestInspectorScrollbarDoesNotCoverContent(t *testing.T) {
 		w.Close()
 	}
 }
+
+// TestInspectorRefitsAfterRelayout checks that the inspector is resized when
+// its inputs change after it was first sized: here the content is laid out
+// again (a font change) before the window is shown and the stylesheet gives
+// the scroll area its frame. A fit done only at build time leaves the
+// viewport narrower than the content.
+func TestInspectorRefitsAfterRelayout(t *testing.T) {
+	e := testEdit(t, true)
+	e.build()
+	w := e.buildInspector()
+	scroll := qt.UnsafeNewQScrollArea(w.UnsafePointer())
+	content := scroll.Widget()
+	font := content.Font()
+	font.SetPointSizeF(font.PointSizeF() * 2)
+	content.SetFont(font)
+	w.Resize(w.Width(), 4000)
+	w.Show()
+	qt.QCoreApplication_ProcessEvents()
+	need := content.MinimumSizeHint().Width()
+	if need <= panelWidth {
+		t.Fatalf("content's %dpx is not wider than the panel's %dpx, so the panel's width does not depend on the fit", need, panelWidth)
+	}
+	if got := scroll.Viewport().Width(); got < need {
+		t.Errorf("viewport %dpx is narrower than the content's %dpx", got, need)
+	}
+	w.Close()
+}

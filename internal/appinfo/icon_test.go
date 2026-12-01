@@ -1,9 +1,9 @@
-package tray
+package appinfo
 
 import "testing"
 
-func TestIconImageHasExpectedShape(t *testing.T) {
-	img := iconImage(64)
+func TestIconHasExpectedShape(t *testing.T) {
+	img := Icon(64)
 	if c := img.RGBAAt(32, 32); c.R != 0xff || c.G != 0xff || c.B != 0xff {
 		t.Errorf("centre dot = %v, want white", c)
 	}

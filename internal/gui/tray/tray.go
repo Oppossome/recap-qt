@@ -8,6 +8,7 @@ import (
 
 	qt "github.com/mappu/miqt/qt6"
 
+	"github.com/Oppossome/recap-qt/internal/appinfo"
 	"github.com/Oppossome/recap-qt/internal/gui/ui"
 )
 
@@ -50,10 +51,10 @@ func Start(m Menu) *Tray {
 		}
 		qi := qt.NewQIcon()
 		for _, s := range iconSizes {
-			qi.AddPixmap(ui.Pixmap(iconImage(s)))
+			qi.AddPixmap(ui.Pixmap(appinfo.Icon(s)))
 		}
 		t := &Tray{icon: qt.NewQSystemTrayIcon2(qi)}
-		t.icon.SetToolTip("recap-qt")
+		t.icon.SetToolTip(appinfo.Name)
 		t.icon.SetContextMenu(t.menu(m))
 		t.icon.Show()
 		return t

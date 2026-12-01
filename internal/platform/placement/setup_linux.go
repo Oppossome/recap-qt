@@ -17,11 +17,16 @@ const (
 	placementCompositor                      // other Wayland: compositor decides
 )
 
+// inFlatpak is replaceable in tests.
+var inFlatpak = session.IsFlatpak
+
 func detectPlacement(env func(string) string) placementMode {
 	switch {
 	case session.Detect(env) != session.Wayland:
 		return placementNative
-	case session.IsKDE(env):
+	// A sandboxed app cannot load KWin scripts (no org.kde.KWin access), so
+	// in Flatpak the compositor places windows.
+	case session.IsKDE(env) && !inFlatpak():
 		return placementKWinScript
 	default:
 		return placementCompositor

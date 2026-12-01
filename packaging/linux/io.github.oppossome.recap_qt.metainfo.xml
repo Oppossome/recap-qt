@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.oppossome.recap_qt</id>
+  <name>recap-qt</name>
+  <summary>Capture, annotate and record your screen</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.oppossome">
+    <name>Oppossome</name>
+  </developer>
+  <description>
+    <p>
+      recap-qt is a screenshot and screen-recording tool for Wayland and X11.
+      It runs in the background with a tray icon and global hotkeys, and turns
+      a capture into an annotated image or a trimmed recording in a few keys.
+    </p>
+    <ul>
+      <li>Area, window and full-screen capture with a frozen-screen selection overlay, magnifier and window snapping</li>
+      <li>In-place annotation: arrows, shapes, text, highlighter, numbered steps, blur and crop</li>
+      <li>A Quick Access popup to copy, save, edit or trim the last capture</li>
+      <li>Screen recording to MP4 or GIF with pause, resume and a trim editor</li>
+      <li>Text recognition (OCR) of any screen area</li>
+      <li>A tray icon, global hotkeys and a history of recent captures</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.oppossome.recap_qt.desktop</launchable>
+  <icon type="stock">io.github.oppossome.recap_qt</icon>
+  <url type="homepage">https://github.com/Oppossome/recap-qt</url>
+  <url type="bugtracker">https://github.com/Oppossome/recap-qt/issues</url>
+  <url type="vcs-browser">https://github.com/Oppossome/recap-qt</url>
+  <categories>
+    <category>Utility</category>
+  </categories>
+  <keywords>
+    <keyword>screenshot</keyword>
+    <keyword>screen recording</keyword>
+    <keyword>annotate</keyword>
+    <keyword>ocr</keyword>
+  </keywords>
+  <provides>
+    <binary>recap-qt</binary>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <!-- Flathub requires screenshots. Add images to doc/screenshots/ and
+       list them here before submitting:
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/Oppossome/recap-qt/main/doc/screenshots/editor.png</image>
+      <caption>Annotating a capture</caption>
+    </screenshot>
+  </screenshots>
+  -->
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-01">
+      <description>
+        <p>First packaged release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

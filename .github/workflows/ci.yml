@@ -1,0 +1,119 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux (Nix)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the Nix package step diffs against the previous commit
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.lock', 'go.sum', 'packaging/nix/*.nix') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+      # The Nix store cache does not hold the Go build cache, and miqt takes
+      # minutes to compile.
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-${{ runner.os }}-
+      # The exact development environment from `nix develop`.
+      - name: Test
+        run: nix develop -c env QT_QPA_PLATFORM=offscreen go test ./...
+      - name: Lint
+        run: nix develop -c go tool golangci-lint run
+      - name: Build
+        run: nix develop -c go build ./...
+      # The package build compiles miqt again inside the Nix sandbox (no Go
+      # cache there), so it runs only when something the package depends on
+      # beyond the Go code changed. Go code itself is covered by the steps
+      # above.
+      - name: Check for Nix package changes
+        id: nix-inputs
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          inputs='^(go\.mod|go\.sum|flake\.nix|flake\.lock|default\.nix|shell\.nix|packaging/(nix|linux|icons)/)'
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "No base commit to compare with; checking the package."
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "$BASE" HEAD | grep -qE "$inputs"; then
+            git diff --name-only "$BASE" HEAD | grep -E "$inputs"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No Nix package inputs changed; skipping nix flake check."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+      # Builds the package (which also checks vendorHash) and the flake.
+      - name: Nix package
+        if: steps.nix-inputs.outputs.changed == 'true'
+        run: nix flake check -L
+
+  windows:
+    name: Windows (MSYS2)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-go
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt6-base
+      # Keep the Go build cache between runs: miqt takes minutes to compile.
+      - name: Go cache paths
+        shell: msys2 {0}
+        run: |
+          echo "GOCACHE_DIR=$(go env GOCACHE)" >> "$GITHUB_ENV"
+          echo "GOMODCACHE_DIR=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ${{ env.GOCACHE_DIR }}
+            ${{ env.GOMODCACHE_DIR }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-${{ runner.os }}-
+      - name: Test
+        run: QT_QPA_PLATFORM=offscreen go test ./...
+      - name: Lint
+        run: go tool golangci-lint run
+      - name: Build
+        run: go build -ldflags -H=windowsgui ./cmd/recap-qt
+
+  flatpak:
+    name: Flatpak
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11
+      options: --privileged
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
+        with:
+          bundle: recap-qt.flatpak
+          manifest-path: packaging/flatpak/io.github.oppossome.recap_qt.yml
+          cache-key: flatpak-builder-${{ hashFiles('packaging/flatpak/*') }}
+          upload-artifact: false

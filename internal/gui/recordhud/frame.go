@@ -156,6 +156,8 @@ var pinnedLayer = ui.LayerOptions{Namespace: "recap-qt-recording", ExclusiveZone
 // coordinates) on layer-shell desktops, or at px (pixels) once it is shown
 // elsewhere. Where only the KWin script can move windows, the window title
 // does it.
+//
+//nolint:unparam // units reaches the layer shell, which exists only on Linux.
 func placeWindow(w *ui.Window, units, px image.Point, what string) {
 	if ui.LayerShellSupported() {
 		ui.MakeLayer(w.QWidget, pinnedLayer)

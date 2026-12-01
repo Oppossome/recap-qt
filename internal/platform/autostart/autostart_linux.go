@@ -6,6 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/Oppossome/recap-qt/internal/appinfo"
+	"github.com/Oppossome/recap-qt/internal/platform/session"
 )
 
 // desktopPath is the XDG autostart entry: $XDG_CONFIG_HOME/autostart/recap-qt.desktop.
@@ -31,7 +34,7 @@ func desktopEntry(exe string) string {
 		"Name=recap-qt",
 		"Comment=Screenshot tool",
 		"Exec=" + quoted + " daemon",
-		"Icon=camera-photo",
+		"Icon=" + appinfo.ID,
 		"Terminal=false",
 		"X-GNOME-Autostart-enabled=true",
 		"",
@@ -40,6 +43,28 @@ func desktopEntry(exe string) string {
 
 // Enabled reports whether recap-qt starts at login.
 func Enabled() (bool, error) {
+	if session.IsFlatpak() {
+		return flatpakEnabled()
+	}
+	return xdgEnabled()
+}
+
+func enable(exe string) error {
+	if session.IsFlatpak() {
+		return flatpakSet(true)
+	}
+	return xdgEnable(exe)
+}
+
+func disable() error {
+	if session.IsFlatpak() {
+		return flatpakSet(false)
+	}
+	return xdgDisable()
+}
+
+// xdgEnabled reports whether the XDG autostart entry is present and active.
+func xdgEnabled() (bool, error) {
 	path, err := desktopPath()
 	if err != nil {
 		return false, err
@@ -55,7 +80,7 @@ func Enabled() (bool, error) {
 	return !strings.Contains(string(data), "\nHidden=true"), nil
 }
 
-func enable(exe string) error {
+func xdgEnable(exe string) error {
 	path, err := desktopPath()
 	if err != nil {
 		return err
@@ -69,7 +94,7 @@ func enable(exe string) error {
 	return nil
 }
 
-func disable() error {
+func xdgDisable() error {
 	path, err := desktopPath()
 	if err != nil {
 		return err

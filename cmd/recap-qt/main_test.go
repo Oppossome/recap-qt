@@ -129,3 +129,32 @@ func TestHistoryIsNotGUI(t *testing.T) {
 		t.Fatalf("parse: %v gui=%v", err, cmd.gui)
 	}
 }
+
+func TestWantsConsole(t *testing.T) {
+	cases := []struct {
+		args []string
+		want bool
+	}{
+		{nil, false},
+		{[]string{"daemon"}, false},
+		{[]string{"-v", "-config", "x.toml"}, false},
+		{[]string{"-config", "daemon"}, false},
+		{[]string{"-v", "-config", "x.toml", "daemon"}, false},
+		{[]string{"capture", "screen"}, true},
+		{[]string{"-config=x.toml", "version"}, true},
+		{[]string{"-v", "doctor"}, true},
+	}
+	for _, c := range cases {
+		if got := wantsConsole(c.args); got != c.want {
+			t.Errorf("wantsConsole(%q) = %v, want %v", c.args, got, c.want)
+		}
+	}
+}
+
+func TestDoctorIsCLI(t *testing.T) {
+	var out, errOut bytes.Buffer
+	cmd, err := parse([]string{"doctor"}, &out, &errOut)
+	if err != nil || cmd.gui || cmd.run == nil {
+		t.Fatalf("parse: %v gui=%v", err, cmd.gui)
+	}
+}

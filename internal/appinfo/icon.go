@@ -1,4 +1,4 @@
-package tray
+package appinfo
 
 import (
 	"image"
@@ -8,9 +8,9 @@ import (
 	"golang.org/x/image/vector"
 )
 
-// iconImage draws recap-qt's icon: a rounded blue square with a white
-// viewfinder ring and a dot, legible at tray sizes.
-func iconImage(size int) *image.RGBA {
+// Icon draws recap-qt's icon at size×size pixels: a rounded blue square
+// with a white viewfinder ring and a dot, legible at tray sizes.
+func Icon(size int) *image.RGBA {
 	s := float32(size)
 	img := image.NewRGBA(image.Rect(0, 0, size, size))
 	fill := func(c color.RGBA, path func(r *vector.Rasterizer)) {
