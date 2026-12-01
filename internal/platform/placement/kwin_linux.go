@@ -17,7 +17,7 @@ const (
 	kwinBus          = "org.kde.KWin"
 	kwinScripting    = dbus.ObjectPath("/Scripting")
 	kwinScriptingIfc = "org.kde.kwin.Scripting"
-	kwinPluginName   = "goshot-placement"
+	kwinPluginName   = "recap-qt-placement"
 )
 
 // kwinScript is a loaded KWin placement script.
@@ -26,8 +26,8 @@ type kwinScript struct {
 	path string
 }
 
-// loadKWinScript installs goshot's placement script into the running KWin.
-// Call Unload when goshot no longer shows popups.
+// loadKWinScript installs recap-qt's placement script into the running KWin.
+// Call Unload when recap-qt no longer shows popups.
 func loadKWinScript() (*kwinScript, error) {
 	conn, err := dbus.ConnectSessionBus()
 	if err != nil {
@@ -42,7 +42,7 @@ func loadKWinScript() (*kwinScript, error) {
 }
 
 func (s *kwinScript) load() error {
-	f, err := os.CreateTemp("", "goshot-placement-*.js")
+	f, err := os.CreateTemp("", "recap-qt-placement-*.js")
 	if err != nil {
 		return fmt.Errorf("write kwin script: %w", err)
 	}
@@ -53,7 +53,7 @@ func (s *kwinScript) load() error {
 	}
 
 	scripting := s.conn.Object(kwinBus, kwinScripting)
-	// A previous goshot run may have crashed without unloading.
+	// A previous recap-qt run may have crashed without unloading.
 	if err := scripting.Call(kwinScriptingIfc+".unloadScript", 0, kwinPluginName).Err; err != nil {
 		return fmt.Errorf("kwin unloadScript: %w", err)
 	}

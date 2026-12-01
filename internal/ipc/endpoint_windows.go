@@ -20,7 +20,7 @@ var pipeName = func() string {
 		}
 		return r
 	}, user)
-	return `\\.\pipe\goshot-` + user
+	return `\\.\pipe\recap-qt-` + user
 }
 
 // Listen claims the daemon endpoint, returning ErrAlreadyRunning if another

@@ -10,15 +10,15 @@ import (
 	qt "github.com/mappu/miqt/qt6"
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
-	"github.com/Oppossome/goshot/internal/config"
-	"github.com/Oppossome/goshot/internal/gui/kit"
-	"github.com/Oppossome/goshot/internal/gui/ui"
-	"github.com/Oppossome/goshot/internal/output"
-	"github.com/Oppossome/goshot/internal/platform/autostart"
+	"github.com/Oppossome/recap-qt/internal/config"
+	"github.com/Oppossome/recap-qt/internal/gui/kit"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/output"
+	"github.com/Oppossome/recap-qt/internal/platform/autostart"
 )
 
 // WindowTitle identifies the settings window.
-const WindowTitle = "goshot settings"
+const WindowTitle = "recap-qt settings"
 
 // Options configures the settings window.
 type Options struct {
@@ -287,7 +287,7 @@ func (s *settingsUI) generalPage() *qt.QWidget {
 	f := &s.form
 	w, l := page("General", "")
 	section(l, "",
-		kit.NewRow("Start goshot when I log in", "", s.toggle(&f.StartAtLogin).QWidget).QWidget,
+		kit.NewRow("Start recap-qt when I log in", "", s.toggle(&f.StartAtLogin).QWidget).QWidget,
 		kit.NewRow("Capture backend", "Auto picks the best one for your desktop", s.segmented(&f.Backend, backendChoices()).QWidget).QWidget,
 	)
 	s.historySection(l)

@@ -3,8 +3,8 @@ package quickaccess
 import (
 	"slices"
 
-	"github.com/Oppossome/goshot/internal/gui/ui"
-	"github.com/Oppossome/goshot/internal/platform/placement"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/platform/placement"
 )
 
 // maxPopups is how many popups show at once; a further one closes the

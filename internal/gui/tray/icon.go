@@ -8,7 +8,7 @@ import (
 	"golang.org/x/image/vector"
 )
 
-// iconImage draws goshot's icon: a rounded blue square with a white
+// iconImage draws recap-qt's icon: a rounded blue square with a white
 // viewfinder ring and a dot, legible at tray sizes.
 func iconImage(size int) *image.RGBA {
 	s := float32(size)

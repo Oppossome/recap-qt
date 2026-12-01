@@ -1,4 +1,4 @@
-// Package autostart starts goshot's daemon when the user logs in.
+// Package autostart starts recap-qt's daemon when the user logs in.
 package autostart
 
 import (
@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 )
 
-// executable returns the absolute path of the running goshot binary.
+// executable returns the absolute path of the running recap-qt binary.
 func executable() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return "", fmt.Errorf("find goshot executable: %w", err)
+		return "", fmt.Errorf("find recap-qt executable: %w", err)
 	}
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = resolved

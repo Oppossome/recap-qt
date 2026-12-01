@@ -4,12 +4,12 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/Oppossome/goshot/internal/config"
-	"github.com/Oppossome/goshot/internal/gui/editor"
-	"github.com/Oppossome/goshot/internal/gui/settings"
-	"github.com/Oppossome/goshot/internal/gui/ui"
-	"github.com/Oppossome/goshot/internal/history"
-	"github.com/Oppossome/goshot/internal/platform/autostart"
+	"github.com/Oppossome/recap-qt/internal/config"
+	"github.com/Oppossome/recap-qt/internal/gui/editor"
+	"github.com/Oppossome/recap-qt/internal/gui/settings"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/history"
+	"github.com/Oppossome/recap-qt/internal/platform/autostart"
 )
 
 // ShowSettings opens the settings window for the config at path and blocks

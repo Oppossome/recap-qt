@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Oppossome/goshot/internal/gui/ui"
-	"github.com/Oppossome/goshot/internal/platform/placement"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/platform/placement"
 )
 
 // showIn opens a popup for a small capture in slot s. It must be called

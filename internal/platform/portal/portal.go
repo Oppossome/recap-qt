@@ -42,7 +42,7 @@ func NewToken() (string, error) {
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", fmt.Errorf("generate portal token: %w", err)
 	}
-	return "goshot_" + hex.EncodeToString(b[:]), nil
+	return "recapqt_" + hex.EncodeToString(b[:]), nil
 }
 
 // Call invokes a portal method that returns a Request handle and waits for

@@ -13,14 +13,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Oppossome/goshot/internal/config"
-	"github.com/Oppossome/goshot/internal/gui/overlay"
-	"github.com/Oppossome/goshot/internal/gui/quickaccess"
-	"github.com/Oppossome/goshot/internal/gui/recordhud"
-	"github.com/Oppossome/goshot/internal/gui/trim"
-	"github.com/Oppossome/goshot/internal/history"
-	"github.com/Oppossome/goshot/internal/platform/clipboard"
-	"github.com/Oppossome/goshot/internal/platform/record"
+	"github.com/Oppossome/recap-qt/internal/config"
+	"github.com/Oppossome/recap-qt/internal/gui/overlay"
+	"github.com/Oppossome/recap-qt/internal/gui/quickaccess"
+	"github.com/Oppossome/recap-qt/internal/gui/recordhud"
+	"github.com/Oppossome/recap-qt/internal/gui/trim"
+	"github.com/Oppossome/recap-qt/internal/history"
+	"github.com/Oppossome/recap-qt/internal/platform/clipboard"
+	"github.com/Oppossome/recap-qt/internal/platform/record"
 )
 
 // RecordOptions configures a screen recording.
@@ -101,7 +101,7 @@ func recordRegion(ctx context.Context, req recordRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir, err := os.MkdirTemp("", "goshot-rec-")
+	dir, err := os.MkdirTemp("", "recap-qt-rec-")
 	if err != nil {
 		_ = backend.Close()
 		return "", fmt.Errorf("create recording folder: %w", err)
@@ -417,5 +417,5 @@ func copyFileTo(src, dst string) error {
 
 // recordingName is a timestamped file name, matching screenshots.
 func recordingName(now time.Time, ext string) string {
-	return "goshot_" + now.Format("2006-01-02_15-04-05") + ext
+	return "recap-qt_" + now.Format("2006-01-02_15-04-05") + ext
 }

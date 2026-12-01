@@ -7,14 +7,14 @@ import (
 	"image"
 	"log/slog"
 
-	"github.com/Oppossome/goshot/internal/config"
-	"github.com/Oppossome/goshot/internal/gui/overlay"
-	"github.com/Oppossome/goshot/internal/gui/quickaccess"
-	"github.com/Oppossome/goshot/internal/history"
-	"github.com/Oppossome/goshot/internal/platform/capture"
-	"github.com/Oppossome/goshot/internal/platform/clipboard"
-	"github.com/Oppossome/goshot/internal/platform/ocr"
-	"github.com/Oppossome/goshot/internal/platform/placement"
+	"github.com/Oppossome/recap-qt/internal/config"
+	"github.com/Oppossome/recap-qt/internal/gui/overlay"
+	"github.com/Oppossome/recap-qt/internal/gui/quickaccess"
+	"github.com/Oppossome/recap-qt/internal/history"
+	"github.com/Oppossome/recap-qt/internal/platform/capture"
+	"github.com/Oppossome/recap-qt/internal/platform/clipboard"
+	"github.com/Oppossome/recap-qt/internal/platform/ocr"
+	"github.com/Oppossome/recap-qt/internal/platform/placement"
 )
 
 // ErrCancelled is returned when the user cancels an interactive capture.

@@ -11,7 +11,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/Oppossome/goshot/internal/platform/session"
+	"github.com/Oppossome/recap-qt/internal/platform/session"
 )
 
 // tool is an external clipboard program that reads data on stdin.
@@ -58,7 +58,7 @@ func run(ctx context.Context, t tool, mime string, stdin io.Reader) error {
 	if err != nil {
 		return fmt.Errorf("clipboard: %s not found in PATH (install it to enable copying): %w", t.name, err)
 	}
-	stderr, err := os.CreateTemp("", "goshot-clipboard-*.log")
+	stderr, err := os.CreateTemp("", "recap-qt-clipboard-*.log")
 	if err != nil {
 		return fmt.Errorf("clipboard: create stderr file: %w", err)
 	}

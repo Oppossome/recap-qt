@@ -111,7 +111,7 @@ func TestReopenRestoresAndCleansUp(t *testing.T) {
 	s := open(t, dir, 5)
 	kept := addImage(t, s, Meta{Saved: "/pics/a.png", Copied: true})
 	gone := addImage(t, s, Meta{})
-	if err := os.Remove(gone.File); err != nil { // deleted from outside goshot
+	if err := os.Remove(gone.File); err != nil { // deleted from outside recap-qt
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "stray.png"), []byte("x"), 0o644); err != nil {

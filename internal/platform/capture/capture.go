@@ -43,5 +43,5 @@ type Capturer interface {
 }
 
 // ErrKWinNotAuthorized is returned when KWin refuses the screenshot because
-// goshot's .desktop file does not declare the restricted interface.
-var ErrKWinNotAuthorized = errors.New("kwin refused screenshot: goshot is not authorized (install its .desktop file with X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2)")
+// recap-qt's .desktop file does not declare the restricted interface.
+var ErrKWinNotAuthorized = errors.New("kwin refused screenshot: recap-qt is not authorized (install its .desktop file with X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2)")

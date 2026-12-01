@@ -6,8 +6,8 @@ import (
 	qt "github.com/mappu/miqt/qt6"
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
-	"github.com/Oppossome/goshot/internal/gui/kit"
-	"github.com/Oppossome/goshot/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/gui/kit"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
 )
 
 // Mode is what the capture screen does with the selected area.

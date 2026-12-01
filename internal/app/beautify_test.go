@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Oppossome/goshot/internal/beautify"
-	"github.com/Oppossome/goshot/internal/config"
+	"github.com/Oppossome/recap-qt/internal/beautify"
+	"github.com/Oppossome/recap-qt/internal/config"
 )
 
 func TestReplaceImage(t *testing.T) {

@@ -1,4 +1,4 @@
-// Package placement positions goshot's helper windows (Quick Access popups,
+// Package placement positions recap-qt's helper windows (Quick Access popups,
 // the recording bar and frame) where the GUI toolkit itself cannot.
 package placement
 
@@ -47,7 +47,7 @@ func containingRect(rects []image.Rectangle, p image.Point) (image.Rectangle, bo
 // PopupTitle is the window title of a Quick Access popup. The KWin placement
 // script recognises it; slot stacks popups upward from the bottom-left.
 func PopupTitle(slot int) string {
-	return fmt.Sprintf("goshot quick access %d", slot)
+	return fmt.Sprintf("recap-qt quick access %d", slot)
 }
 
 // Position computes a window's top-left corner from the work area of the
@@ -76,7 +76,7 @@ func TopCenter(margin int) Position {
 
 // RecordingTitle is the recording bar's window title; the KWin placement
 // script recognises it.
-const RecordingTitle = "goshot recording"
+const RecordingTitle = "recap-qt recording"
 
 // RecordingPart is one of the recording windows placed around the recorded
 // area: the bar, or one edge of the frame.
@@ -91,7 +91,7 @@ func RecordingFrame(side int) RecordingPart {
 }
 
 // RecordingPartTitle is the window title of a recording window at origin
-// (compositor coordinates): "goshot recording <part> at <x>,<y>". The KWin
+// (compositor coordinates): "recap-qt recording <part> at <x>,<y>". The KWin
 // script moves the window there.
 func RecordingPartTitle(part RecordingPart, origin image.Point) string {
 	return fmt.Sprintf("%s %s at %d,%d", RecordingTitle, part, origin.X, origin.Y)
@@ -99,7 +99,7 @@ func RecordingPartTitle(part RecordingPart, origin image.Point) string {
 
 // recordingPartPattern matches RecordingPartTitle; kwin/placement.js uses
 // the same one.
-var recordingPartPattern = regexp.MustCompile(`^goshot recording (bar|frame [0-3]) at (-?\d+),(-?\d+)$`)
+var recordingPartPattern = regexp.MustCompile(`^recap-qt recording (bar|frame [0-3]) at (-?\d+),(-?\d+)$`)
 
 // ParseRecordingPartTitle reverses RecordingPartTitle. ok is false for
 // other titles.

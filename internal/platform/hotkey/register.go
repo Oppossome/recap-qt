@@ -12,8 +12,8 @@ type Binding struct {
 }
 
 // ErrUnsupported means global hotkeys are not available in this session.
-// Users can still bind goshot commands in their desktop's shortcut settings.
-var ErrUnsupported = errors.New("global hotkeys are not available in this session; bind \"goshot capture area\" in your desktop's keyboard shortcut settings instead")
+// Users can still bind recap-qt commands in their desktop's shortcut settings.
+var ErrUnsupported = errors.New("global hotkeys are not available in this session; bind \"recap-qt capture area\" in your desktop's keyboard shortcut settings instead")
 
 // Manager holds registered hotkeys; Close unregisters them.
 type Manager interface {

@@ -12,8 +12,8 @@ import (
 
 	qt "github.com/mappu/miqt/qt6"
 
-	"github.com/Oppossome/goshot/internal/gui/ui"
-	"github.com/Oppossome/goshot/internal/gui/ui/uitest"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/gui/ui/uitest"
 )
 
 func TestMain(m *testing.M) { uitest.Main(m) }
@@ -39,11 +39,11 @@ func fakeShot(w, h int) *image.RGBA {
 }
 
 // TestRenderStates renders the popup in each state into
-// GOSHOT_QUICKACCESS_SHOTS, a directory, for checking the layout by eye.
+// RECAPQT_QUICKACCESS_SHOTS, a directory, for checking the layout by eye.
 func TestRenderStates(t *testing.T) {
-	dir := os.Getenv("GOSHOT_QUICKACCESS_SHOTS")
+	dir := os.Getenv("RECAPQT_QUICKACCESS_SHOTS")
 	if dir == "" {
-		t.Skip("set GOSHOT_QUICKACCESS_SHOTS=dir to render the popup states")
+		t.Skip("set RECAPQT_QUICKACCESS_SHOTS=dir to render the popup states")
 	}
 	conv := func(context.Context) (Converted, error) { return Converted{}, nil }
 	type state struct {
@@ -57,8 +57,8 @@ func TestRenderStates(t *testing.T) {
 	states := []state{
 		{"resting", Item{Image: img, Copied: true}, Actions{CanOCR: true}, false, func(*popup) {}},
 		{"hover", Item{Image: img, Copied: true}, Actions{CanOCR: true}, true, func(*popup) {}},
-		{"saved", Item{Image: img, Copied: true, SavedPath: "/x/goshot_2026-11-29_14-02-11.png"}, Actions{CanOCR: true, Reveal: func(string) error { return nil }}, true, func(p *popup) {
-			p.setResult(result{text: "Saved goshot_2026-11-29_14-02-11.png"})
+		{"saved", Item{Image: img, Copied: true, SavedPath: "/x/recap-qt_2026-11-29_14-02-11.png"}, Actions{CanOCR: true, Reveal: func(string) error { return nil }}, true, func(p *popup) {
+			p.setResult(result{text: "Saved recap-qt_2026-11-29_14-02-11.png"})
 		}},
 		{"error", Item{Image: img}, Actions{}, false, func(p *popup) {
 			p.fail("save", errors.New("open /home/me/Pictures/Screenshots: permission denied"), func() {})

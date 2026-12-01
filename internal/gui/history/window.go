@@ -17,13 +17,13 @@ import (
 	qt "github.com/mappu/miqt/qt6"
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
-	"github.com/Oppossome/goshot/internal/gui/kit"
-	"github.com/Oppossome/goshot/internal/gui/ui"
-	hist "github.com/Oppossome/goshot/internal/history"
+	"github.com/Oppossome/recap-qt/internal/gui/kit"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
+	hist "github.com/Oppossome/recap-qt/internal/history"
 )
 
 // WindowTitle identifies the overlay.
-const WindowTitle = "goshot history"
+const WindowTitle = "recap-qt history"
 
 // Actions performs what needs the platform or the app; the overlay works
 // on the store directly for everything else. Every function runs off the
@@ -220,7 +220,7 @@ func newOverlay(ctx context.Context, store *hist.Store, actions Actions) *overla
 func (o *overlay) place() {
 	if ui.LayerShellSupported() {
 		ui.MakeLayer(o.win.QWidget, ui.LayerOptions{
-			Namespace:     "goshot-history",
+			Namespace:     "recap-qt-history",
 			Anchor:        ui.AllEdges,
 			Keyboard:      ui.KeyboardExclusive,
 			ExclusiveZone: -1,

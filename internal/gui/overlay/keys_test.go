@@ -7,9 +7,9 @@ import (
 
 	qt "github.com/mappu/miqt/qt6"
 
-	"github.com/Oppossome/goshot/internal/annotate"
-	"github.com/Oppossome/goshot/internal/gui/editor"
-	"github.com/Oppossome/goshot/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/annotate"
+	"github.com/Oppossome/recap-qt/internal/gui/editor"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
 )
 
 func key(code qt.Key, mods qt.KeyboardModifier) ui.Key { return ui.NewKey(code, mods) }

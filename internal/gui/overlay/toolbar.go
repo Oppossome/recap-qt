@@ -7,9 +7,9 @@ import (
 	qt "github.com/mappu/miqt/qt6"
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
-	"github.com/Oppossome/goshot/internal/gui/editor"
-	"github.com/Oppossome/goshot/internal/gui/kit"
-	"github.com/Oppossome/goshot/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/gui/editor"
+	"github.com/Oppossome/recap-qt/internal/gui/kit"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
 )
 
 // annotToolbar is the tool pill shown by the selection while annotating:

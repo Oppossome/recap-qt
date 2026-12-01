@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>goshot History Design</title>
+<title>recap-qt History Design</title>
 <link rel="stylesheet" href="system.css">
 <style>
   /* The mock desktop the overlay appears on. Not part of the app. */
@@ -138,7 +138,7 @@
 </head>
 <body>
 <nav class="doc-nav">
-  <div class="brand">goshot <span>design system</span></div>
+  <div class="brand">recap-qt <span>design system</span></div>
   <a href="settings.html">Settings</a>
   <a href="editor.html">Editor</a>
   <a href="trim.html">Trim</a>
@@ -203,7 +203,7 @@
         <div class="group">
           <div class="row"><div class="lbl"><span class="t">Remember recent captures</span><span class="d">The oldest is forgotten when a new one doesn't fit. 0 turns History off.</span></div>
             <div class="spin" id="set-limit" data-min="0" data-max="100"><button>−</button><output>20</output><button>+</button></div></div>
-          <div class="row" id="set-clear"><div class="lbl"><span class="t">Stored captures</span><span class="d">14 captures · 38 MB in ~/.cache/goshot/history</span></div>
+          <div class="row" id="set-clear"><div class="lbl"><span class="t">Stored captures</span><span class="d">14 captures · 38 MB in ~/.cache/recap-qt/history</span></div>
             <button class="btn">Clear…</button></div>
         </div>
         <div class="group-title">Shortcuts</div>
@@ -244,8 +244,8 @@
     <div class="flow">
       <div><b>What is remembered</b><span>Every capture that reaches Quick Access or would have (Enter, Copy, Save), and every finished recording. Not a capture cancelled with <kbd>Esc</kbd>, and not text from Copy Text. An edited capture replaces its entry rather than adding one.</span></div>
       <div><b>The limit</b><span>Counts captures, not bytes. When a new capture would exceed it the oldest is dropped. Lowering the limit in Settings drops the extras when you press Save there, not before.</span></div>
-      <div><b>Where it lives</b><span>Screenshots as PNG and recordings as their current file under <code>$XDG_CACHE_HOME/goshot/history/</code> (<code>%LOCALAPPDATA%</code> on Windows) with an index file. It survives restarts. History keeps its own copy even of a saved capture, so moving or deleting the saved file loses nothing.</span></div>
-      <div><b>Opening</b><span>The "Show history" shortcut (<kbd>Super</kbd><kbd>Shift</kbd><kbd>H</kbd> by default), the tray's "History…" item or <code>goshot history</code>. Opens on the output under the pointer with keyboard focus, newest selected.</span></div>
+      <div><b>Where it lives</b><span>Screenshots as PNG and recordings as their current file under <code>$XDG_CACHE_HOME/recap-qt/history/</code> (<code>%LOCALAPPDATA%</code> on Windows) with an index file. It survives restarts. History keeps its own copy even of a saved capture, so moving or deleting the saved file loses nothing.</span></div>
+      <div><b>Opening</b><span>The "Show history" shortcut (<kbd>Super</kbd><kbd>Shift</kbd><kbd>H</kbd> by default), the tray's "History…" item or <code>recap-qt history</code>. Opens on the output under the pointer with keyboard focus, newest selected.</span></div>
       <div><b>Convert to GIF</b><span>The same rules as Quick Access. The tile keeps its place and its actions wait behind a spinner; the result line shows progress. The entry is updated, not duplicated: the clipboard still holds the MP4, so Copied clears, and a saved MP4 stays with the GIF written next to it. Closing the overlay doesn't stop the conversion. The button is gone once the file is a GIF.</span></div>
       <div><b>Dragging out</b><span>Once a drag starts the sheet slides down until only its header shows at the bottom edge, and the scrim fades, so the windows behind it can take the drop. A drop closes the overlay; a cancelled drag, or one dropped back on the header, slides the sheet back up with the same capture selected.</span></div>
       <div><b>Leaving for another window</b><span>Edit…, Trim… and a drop close the overlay. Copy and Save keep it open; Enter copies and closes.</span></div>
@@ -275,8 +275,8 @@
         <tr><td>Overlay window</td><td><code>internal/gui/history</code>: <code>window.go</code> (layout and slide), <code>tile.go</code>, <code>actions.go</code>, <code>drag.go</code>, <code>keys.go</code>, <code>text.go</code>. On Wayland a layer-shell surface on the overlay layer, anchored to all edges with exclusive keyboard focus; elsewhere a frameless window over the pointer's screen. The grid is rebuilt when the store changes, except during a drag. <code>Show</code>, <code>Close</code> (slides away) and <code>Hide</code> (at once, for captures).</td></tr>
         <tr><td>Tile actions</td><td>The overlay gets <code>historyui.Actions</code> (Copy, Save, Reveal, DragFile, ConvertGIF) from the daemon and uses the store for Forget and Clear. Tiles use <code>kit.ToolPill</code> for Copy, Save and ⋯; the ⋯ menu is the new in-window <code>kit.Menu</code>. Edit… and Trim… close the overlay and return the entry; the daemon then runs the editor or Trim on the stored file and updates the saved file. <code>ConvertGIF</code> runs on the daemon's context, so it outlives the overlay.</td></tr>
         <tr><td>Slide away while dragging</td><td>Before <code>QDrag::exec</code> the sheet animates to the peek position, the scrim fades and the window's mask shrinks to the peeking header (<code>QWidget::setMask</code>, the input region on Wayland) so drops reach the windows below. After <code>exec</code> it closes on a drop, or clears the mask and slides back.</td></tr>
-        <tr><td>Opening</td><td><code>ipc.CmdHistory</code> for <code>goshot history</code>, the hotkey binding and a "History…" item in <code>tray.Menu</code> all toggle the overlay. The tray item is hidden while the limit is 0. Captures call <code>historyui.Hide</code> first.</td></tr>
-        <tr><td>Tests</td><td>Store pruning, limits, restart recovery and exclusivity of Copied in <code>internal/history</code>; keys, labels, selection and a headless run of the overlay in <code>internal/gui/history</code> (set <code>GOSHOT_HISTORY_SHOTS</code> to render it); the Quick Access glue in <code>internal/app/history_test.go</code>.</td></tr>
+        <tr><td>Opening</td><td><code>ipc.CmdHistory</code> for <code>recap-qt history</code>, the hotkey binding and a "History…" item in <code>tray.Menu</code> all toggle the overlay. The tray item is hidden while the limit is 0. Captures call <code>historyui.Hide</code> first.</td></tr>
+        <tr><td>Tests</td><td>Store pruning, limits, restart recovery and exclusivity of Copied in <code>internal/history</code>; keys, labels, selection and a headless run of the overlay in <code>internal/gui/history</code> (set <code>RECAPQT_HISTORY_SHOTS</code> to render it); the Quick Access glue in <code>internal/app/history_test.go</code>.</td></tr>
       </table>
     </div>
   </section>
@@ -339,7 +339,7 @@
         `</div></div>` +
       `</div>` +
       `<div class="meta"><b>${it.saved ? name(it) : it.time}</b><span>${it.size}</span></div>`;
-    el.querySelector(".card").addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/plain", "goshot-h:" + it.id); e.dataTransfer.effectAllowed = "copy"; });
+    el.querySelector(".card").addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/plain", "recap-qt-h:" + it.id); e.dataTransfer.effectAllowed = "copy"; });
     return el;
   }
 
@@ -442,7 +442,7 @@
 
   function flash(text) {
     const m = document.createElement("div");
-    m.className = "msg me"; m.style.opacity = ".6"; m.textContent = "goshot: " + text;
+    m.className = "msg me"; m.style.opacity = ".6"; m.textContent = "recap-qt: " + text;
     $("log").appendChild(m);
     setTimeout(() => m.remove(), 2200);
   }
@@ -580,7 +580,7 @@
   chat.addEventListener("dragover", (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
   chat.addEventListener("drop", (e) => {
     e.preventDefault();
-    const id = Number((e.dataTransfer.getData("text/plain") || "").replace("goshot-h:", ""));
+    const id = Number((e.dataTransfer.getData("text/plain") || "").replace("recap-qt-h:", ""));
     const it = items.find((x) => x.id === id);
     if (!it) return;
     setOpen(false);

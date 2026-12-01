@@ -14,7 +14,7 @@
 
 using LayerShellQt::Window;
 
-// libwayland-client is reached through dlsym rather than linked, so goshot
+// libwayland-client is reached through dlsym rather than linked, so recap-qt
 // has no build or load dependency on it: on Wayland Qt's platform plugin
 // has loaded it by the time this runs, and elsewhere the lookup fails and
 // layer shell is reported unsupported.
@@ -59,9 +59,9 @@ static void registry_remove(void *, void *, uint32_t) {}
 // WL_DISPLAY_GET_REGISTRY, the wl_display request that creates a registry.
 static const uint32_t display_get_registry = 1;
 
-// goshot_layer_supported lists the compositor's globals on a private event
+// recapqt_layer_supported lists the compositor's globals on a private event
 // queue, so Qt's own queue is not dispatched from here.
-int goshot_layer_supported(void) {
+int recapqt_layer_supported(void) {
 	auto *native = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
 	WaylandFns f;
 	if (native == nullptr || native->display() == nullptr || !load_wayland(f)) {
@@ -86,31 +86,31 @@ int goshot_layer_supported(void) {
 	return found ? 1 : 0;
 }
 
-void goshot_layer_make(void *window, const char *scope, int anchors, int left, int right, int top, int bottom,
+void recapqt_layer_make(void *window, const char *scope, int anchors, int left, int right, int top, int bottom,
                        int keyboard, int exclusive_zone) {
 	Window *ls = Window::get(static_cast<QWindow *>(window));
 	ls->setScope(QString::fromUtf8(scope));
-	// goshot's surfaces always sit above normal windows and panels.
+	// recap-qt's surfaces always sit above normal windows and panels.
 	ls->setLayer(Window::LayerOverlay);
-	goshot_layer_anchor(window, anchors, left, right, top, bottom);
-	goshot_layer_keyboard(window, keyboard);
+	recapqt_layer_anchor(window, anchors, left, right, top, bottom);
+	recapqt_layer_keyboard(window, keyboard);
 	ls->setExclusiveZone(exclusive_zone);
 	// Without a screen set, use the output the user is on.
 	ls->setWantsToBeOnActiveScreen(true);
 }
 
-void goshot_layer_anchor(void *window, int anchors, int left, int right, int top, int bottom) {
+void recapqt_layer_anchor(void *window, int anchors, int left, int right, int top, int bottom) {
 	Window *ls = Window::get(static_cast<QWindow *>(window));
 	ls->setAnchors(Window::Anchors(anchors));
 	ls->setMargins(QMargins(left, top, right, bottom));
 }
 
-void goshot_layer_keyboard(void *window, int keyboard) {
+void recapqt_layer_keyboard(void *window, int keyboard) {
 	Window::get(static_cast<QWindow *>(window))
 		->setKeyboardInteractivity(static_cast<Window::KeyboardInteractivity>(keyboard));
 }
 
-void goshot_layer_screen(void *window, void *screen) {
+void recapqt_layer_screen(void *window, void *screen) {
 	Window *ls = Window::get(static_cast<QWindow *>(window));
 	ls->setWantsToBeOnActiveScreen(false);
 	ls->setScreen(static_cast<QScreen *>(screen));

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/Oppossome/goshot/internal/ipc"
+	"github.com/Oppossome/recap-qt/internal/ipc"
 )
 
 // ForwardCapture asks a running daemon to perform a capture and waits for
@@ -26,7 +26,7 @@ func ForwardCapture(ctx context.Context, cmd ipc.Command, noSave bool, backend s
 func QuitDaemon(ctx context.Context) error {
 	_, ok, err := callDaemon(ctx, ipc.Request{Command: ipc.CmdQuit})
 	if !ok {
-		return errors.New("goshot is not running")
+		return errors.New("recap-qt is not running")
 	}
 	return err
 }
@@ -47,9 +47,9 @@ func callDaemon(ctx context.Context, req ipc.Request) (resp ipc.Response, ok boo
 	case errors.Is(err, ipc.ErrNoDaemon):
 		return ipc.Response{}, false, nil
 	case err != nil:
-		return ipc.Response{}, true, fmt.Errorf("talk to goshot daemon: %w", err)
+		return ipc.Response{}, true, fmt.Errorf("talk to recap-qt daemon: %w", err)
 	case resp.Error != "":
-		return resp, true, fmt.Errorf("goshot daemon: %s", resp.Error)
+		return resp, true, fmt.Errorf("recap-qt daemon: %s", resp.Error)
 	}
 	return resp, true, nil
 }
@@ -73,7 +73,7 @@ func ForwardOCR(ctx context.Context, backend string) (text string, ok bool, err 
 func ToggleHistoryViaDaemon(ctx context.Context) error {
 	_, ok, err := callDaemon(ctx, ipc.Request{Command: ipc.CmdHistory})
 	if !ok {
-		return errors.New("goshot is not running (History is kept by the goshot daemon)")
+		return errors.New("recap-qt is not running (History is kept by the recap-qt daemon)")
 	}
 	return err
 }

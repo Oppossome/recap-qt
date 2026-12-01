@@ -13,13 +13,13 @@ import (
 	qt "github.com/mappu/miqt/qt6"
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
-	"github.com/Oppossome/goshot/internal/gui/kit"
-	"github.com/Oppossome/goshot/internal/gui/ui"
-	"github.com/Oppossome/goshot/internal/platform/record"
+	"github.com/Oppossome/recap-qt/internal/gui/kit"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/platform/record"
 )
 
 // WindowTitle identifies the trim window.
-const WindowTitle = "goshot trim"
+const WindowTitle = "recap-qt trim"
 
 // Options describes the recording to trim.
 type Options struct {

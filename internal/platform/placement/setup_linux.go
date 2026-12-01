@@ -5,14 +5,14 @@ import (
 	"os"
 	"sync"
 
-	"github.com/Oppossome/goshot/internal/platform/session"
+	"github.com/Oppossome/recap-qt/internal/platform/session"
 )
 
 // placementMode describes how popups get positioned in this session.
 type placementMode int
 
 const (
-	placementNative     placementMode = iota // goshot moves windows itself (X11)
+	placementNative     placementMode = iota // recap-qt moves windows itself (X11)
 	placementKWinScript                      // KDE Wayland: KWin script
 	placementCompositor                      // other Wayland: compositor decides
 )

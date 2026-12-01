@@ -3,7 +3,7 @@ package history
 import (
 	qt "github.com/mappu/miqt/qt6"
 
-	hist "github.com/Oppossome/goshot/internal/history"
+	hist "github.com/Oppossome/recap-qt/internal/history"
 )
 
 // dragPixmapDp is the width of the picture that follows the pointer.

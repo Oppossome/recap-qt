@@ -1,4 +1,4 @@
-// Package ipc connects goshot commands to a running goshot daemon: one JSON
+// Package ipc connects recap-qt commands to a running recap-qt daemon: one JSON
 // request and one JSON response per connection, over a Unix socket (Linux)
 // or a named pipe (Windows).
 package ipc
@@ -56,7 +56,7 @@ type Request struct {
 // Validate checks a decoded request.
 func (r Request) Validate() error {
 	if r.Version != ProtocolVersion {
-		return fmt.Errorf("protocol version %d is not supported (daemon speaks %d); restart goshot", r.Version, ProtocolVersion)
+		return fmt.Errorf("protocol version %d is not supported (daemon speaks %d); restart recap-qt", r.Version, ProtocolVersion)
 	}
 	if !slices.Contains(commands, r.Command) {
 		return fmt.Errorf("unknown command %q", r.Command)
@@ -75,11 +75,11 @@ type Response struct {
 	Text string `json:"text,omitempty"`
 }
 
-// ErrNoDaemon means no goshot daemon is listening.
-var ErrNoDaemon = errors.New("goshot daemon is not running")
+// ErrNoDaemon means no recap-qt daemon is listening.
+var ErrNoDaemon = errors.New("recap-qt daemon is not running")
 
 // ErrAlreadyRunning means another daemon already owns the endpoint.
-var ErrAlreadyRunning = errors.New("goshot is already running")
+var ErrAlreadyRunning = errors.New("recap-qt is already running")
 
 // Handler serves one request. Long-running commands (captures) may block
 // until finished; the client waits for the response.

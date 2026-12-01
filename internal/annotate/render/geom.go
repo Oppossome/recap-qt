@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/image/vector"
 
-	"github.com/Oppossome/goshot/internal/annotate"
+	"github.com/Oppossome/recap-qt/internal/annotate"
 )
 
 // poly is a closed polygon in image pixels.

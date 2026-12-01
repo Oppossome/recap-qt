@@ -9,10 +9,10 @@ import (
 
 const (
 	runKey    = `Software\Microsoft\Windows\CurrentVersion\Run`
-	valueName = "goshot"
+	valueName = "recap-qt"
 )
 
-// Enabled reports whether goshot starts at login.
+// Enabled reports whether recap-qt starts at login.
 func Enabled() (bool, error) {
 	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.QUERY_VALUE)
 	if err != nil {

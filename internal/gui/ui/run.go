@@ -1,4 +1,4 @@
-// Package ui holds helpers shared by goshot's Qt windows (through the miqt
+// Package ui holds helpers shared by recap-qt's Qt windows (through the miqt
 // bindings): the event loop, thread hand-off, window lifecycle, keys,
 // monitors, theme, painting, images and layer-shell placement.
 package ui
@@ -28,7 +28,7 @@ func Run(fn func() error, onDone func(error) int) {
 	qt.QApplication_Exec()
 }
 
-// newApplication creates the QApplication and applies goshot's style.
+// newApplication creates the QApplication and applies recap-qt's style.
 func newApplication() *qt.QApplication {
 	app := qt.NewQApplication(os.Args)
 	// The daemon has no window most of the time; closing the last window

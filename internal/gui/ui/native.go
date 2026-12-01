@@ -3,7 +3,7 @@ package ui
 import (
 	qt "github.com/mappu/miqt/qt6"
 
-	"github.com/Oppossome/goshot/internal/platform/placement"
+	"github.com/Oppossome/recap-qt/internal/platform/placement"
 )
 
 // NativeHandle returns the windowing-system handle of w, creating its

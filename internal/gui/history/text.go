@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/Oppossome/goshot/internal/gui/kit"
-	hist "github.com/Oppossome/goshot/internal/history"
+	"github.com/Oppossome/recap-qt/internal/gui/kit"
+	hist "github.com/Oppossome/recap-qt/internal/history"
 )
 
 // columns is how many tiles a row of the grid holds.

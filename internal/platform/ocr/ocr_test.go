@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Oppossome/goshot/internal/annotate"
-	"github.com/Oppossome/goshot/internal/annotate/render"
+	"github.com/Oppossome/recap-qt/internal/annotate"
+	"github.com/Oppossome/recap-qt/internal/annotate/render"
 )
 
 func TestParseTSVFixture(t *testing.T) {
@@ -133,7 +133,7 @@ func TestRecognizeRenderedText(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			base := solid(image.Rect(0, 0, 520, 120), tc.bg)
 			st := annotate.State{Shapes: []annotate.Shape{
-				annotate.Text{Pos: annotate.Pt(16, 16), Text: "Hello goshot\nquick brown fox", S: annotate.Style{Color: tc.fg, Width: 18}},
+				annotate.Text{Pos: annotate.Pt(16, 16), Text: "Hello recap-qt\nquick brown fox", S: annotate.Style{Color: tc.fg, Width: 18}},
 			}}
 			img, err := render.Render(base, st, render.Options{})
 			if err != nil {
@@ -143,7 +143,7 @@ func TestRecognizeRenderedText(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := res.Text(); got != "Hello goshot\nquick brown fox" {
+			if got := res.Text(); got != "Hello recap-qt\nquick brown fox" {
 				t.Errorf("Text() = %q", got)
 			}
 			if b := res.Blocks[0].Box; !b.In(img.Rect) || b.Dx() > 400 {

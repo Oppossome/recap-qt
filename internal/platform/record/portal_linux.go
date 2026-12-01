@@ -18,7 +18,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"github.com/Oppossome/goshot/internal/platform/portal"
+	"github.com/Oppossome/recap-qt/internal/platform/portal"
 )
 
 const screenCastIface = "org.freedesktop.portal.ScreenCast"

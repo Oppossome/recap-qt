@@ -8,9 +8,9 @@ import (
 	qt "github.com/mappu/miqt/qt6"
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
-	"github.com/Oppossome/goshot/internal/gui/kit"
-	"github.com/Oppossome/goshot/internal/gui/ui"
-	"github.com/Oppossome/goshot/internal/gui/ui/uitest"
+	"github.com/Oppossome/recap-qt/internal/gui/kit"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/gui/ui/uitest"
 )
 
 func TestMain(m *testing.M) { uitest.Main(m) }
@@ -106,12 +106,12 @@ func TestRowError(t *testing.T) {
 	})
 }
 
-// TestGallery renders the kit into a PNG when GOSHOT_KIT_GALLERY names a
+// TestGallery renders the kit into a PNG when RECAPQT_KIT_GALLERY names a
 // file, for checking the look against doc/design-system by eye.
 func TestGallery(t *testing.T) {
-	out := os.Getenv("GOSHOT_KIT_GALLERY")
+	out := os.Getenv("RECAPQT_KIT_GALLERY")
 	if out == "" {
-		t.Skip("set GOSHOT_KIT_GALLERY=out.png to render the gallery")
+		t.Skip("set RECAPQT_KIT_GALLERY=out.png to render the gallery")
 	}
 	ok := ui.Call(func() bool {
 		w := qt.NewQWidget2()

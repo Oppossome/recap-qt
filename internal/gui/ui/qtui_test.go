@@ -9,8 +9,8 @@ import (
 
 	qt "github.com/mappu/miqt/qt6"
 
-	"github.com/Oppossome/goshot/internal/gui/ui"
-	"github.com/Oppossome/goshot/internal/gui/ui/uitest"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/gui/ui/uitest"
 )
 
 func TestMain(m *testing.M) { uitest.Main(m) }

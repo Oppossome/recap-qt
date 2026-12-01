@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Oppossome/goshot/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
 )
 
 // CaptureChips lists what a capture's chips say, as Quick Access and

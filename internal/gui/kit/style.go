@@ -3,7 +3,7 @@ package kit
 import (
 	"fmt"
 
-	"github.com/Oppossome/goshot/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
 )
 
 func init() { ui.AddStyle(stylesheet) }

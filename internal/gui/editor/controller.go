@@ -6,7 +6,7 @@ package editor
 import (
 	"image/color"
 
-	"github.com/Oppossome/goshot/internal/annotate"
+	"github.com/Oppossome/recap-qt/internal/annotate"
 )
 
 // Tool is an editor tool.

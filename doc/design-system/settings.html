@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>goshot Settings Design</title>
+<title>recap-qt Settings Design</title>
 <link rel="stylesheet" href="system.css">
 <style>
   .settings { width: 820px; height: 690px; }
@@ -34,7 +34,7 @@
 </head>
 <body>
 <nav class="doc-nav">
-  <div class="brand">goshot <span>design system</span></div>
+  <div class="brand">recap-qt <span>design system</span></div>
   <a href="settings.html" aria-current="page">Settings</a>
   <a href="editor.html">Editor</a>
   <a href="trim.html">Trim</a>
@@ -46,7 +46,7 @@
 <main>
   <header class="lede">
     <h1>Settings</h1>
-    <p>One quiet, theme-following style for every goshot window: muted group headings instead of accent-blue ones, settings grouped into cards of rows, a control on the right of each row, and the same footer action bar everywhere. This page also defines the shared foundations used by <a href="editor.html">Editor</a>, <a href="trim.html">Trim</a>, <a href="quickaccess.html">Quick Access</a> and <a href="history.html">History</a>.</p>
+    <p>One quiet, theme-following style for every recap-qt window: muted group headings instead of accent-blue ones, settings grouped into cards of rows, a control on the right of each row, and the same footer action bar everywhere. This page also defines the shared foundations used by <a href="editor.html">Editor</a>, <a href="trim.html">Trim</a>, <a href="quickaccess.html">Quick Access</a> and <a href="history.html">History</a>.</p>
   </header>
 
   <section class="doc-section">
@@ -56,7 +56,7 @@
       <div class="win settings" id="settings">
         <div class="hb">
           <div class="spacer"></div>
-          <div class="titles"><div class="title">Settings</div><div class="subtitle">~/.config/goshot/config.toml</div></div>
+          <div class="titles"><div class="title">Settings</div><div class="subtitle">~/.config/recap-qt/config.toml</div></div>
           <div class="wc"><i>–</i><i>✕</i></div>
         </div>
         <div class="body">
@@ -149,7 +149,7 @@
               <h3>General</h3>
               <p>&nbsp;</p>
               <div class="group">
-                <div class="row"><div class="lbl"><span class="t">Start goshot when I log in</span></div><button class="sw" role="switch" aria-checked="true"></button></div>
+                <div class="row"><div class="lbl"><span class="t">Start recap-qt when I log in</span></div><button class="sw" role="switch" aria-checked="true"></button></div>
                 <div class="row"><div class="lbl"><span class="t">Capture backend</span><span class="d">Auto picks the best one for your desktop</span></div>
                   <div class="seg"><button aria-pressed="true">Auto</button><button aria-pressed="false">KWin</button><button aria-pressed="false">Portal</button><button aria-pressed="false">X11</button></div></div>
               </div>
@@ -176,7 +176,7 @@
     <h2>What changes</h2>
     <p class="sub">Compared with today's single scrolling form.</p>
     <div class="compare">
-      <figure><img src="img/current-settings.png" alt="Current goshot settings window: one long scrolling form with blue headings, text entries for hotkeys and numbers, checkboxes and radio buttons." width="587" height="735"><figcaption>Today: one long form; 8 sections below the fold.</figcaption></figure>
+      <figure><img src="img/current-settings.png" alt="Current recap-qt settings window: one long scrolling form with blue headings, text entries for hotkeys and numbers, checkboxes and radio buttons." width="587" height="735"><figcaption>Today: one long form; 8 sections below the fold.</figcaption></figure>
       <ol class="changes">
         <li><b>Sidebar pages instead of one scroll</b><span>Six short pages. Nothing needs scrolling at the default size, and "where is X" has one answer.</span></li>
         <li><b>Rows in cards, control on the right</b><span>Label and help text on the left, control on the right. Replaces stacked label → hint → full-width entry.</span></li>

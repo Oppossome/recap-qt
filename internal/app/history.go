@@ -10,12 +10,12 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/Oppossome/goshot/internal/config"
-	historyui "github.com/Oppossome/goshot/internal/gui/history"
-	"github.com/Oppossome/goshot/internal/history"
-	"github.com/Oppossome/goshot/internal/output"
-	"github.com/Oppossome/goshot/internal/platform/clipboard"
-	"github.com/Oppossome/goshot/internal/platform/record"
+	"github.com/Oppossome/recap-qt/internal/config"
+	historyui "github.com/Oppossome/recap-qt/internal/gui/history"
+	"github.com/Oppossome/recap-qt/internal/history"
+	"github.com/Oppossome/recap-qt/internal/output"
+	"github.com/Oppossome/recap-qt/internal/platform/clipboard"
+	"github.com/Oppossome/recap-qt/internal/platform/record"
 )
 
 // historyRef is a capture's entry in History, so what Quick Access does
@@ -226,7 +226,7 @@ func dragEntry(cfg config.Config, e history.Entry) (string, error) {
 func convertEntry(ctx context.Context, store *history.Store, e history.Entry) error {
 	store.SetBusy(e.ID, true)
 	defer store.SetBusy(e.ID, false)
-	tmp, err := os.MkdirTemp("", "goshot-gif-")
+	tmp, err := os.MkdirTemp("", "recap-qt-gif-")
 	if err != nil {
 		return fmt.Errorf("create conversion folder: %w", err)
 	}
@@ -292,7 +292,7 @@ func (d *Daemon) trimEntry(cfg config.Config, e history.Entry) error {
 	if e.Master != "" {
 		master = e.Master
 	}
-	tmp, err := os.MkdirTemp("", "goshot-trim-")
+	tmp, err := os.MkdirTemp("", "recap-qt-trim-")
 	if err != nil {
 		return fmt.Errorf("create trim folder: %w", err)
 	}
@@ -353,7 +353,7 @@ func startHistory(ctx context.Context, cfg config.Config) *history.Store {
 	store, err := openHistory(cfg.History.Limit)
 	if err != nil {
 		slog.Error("history unavailable", "err", err)
-		notifyError(ctx, "goshot History is unavailable", err)
+		notifyError(ctx, "recap-qt History is unavailable", err)
 		return nil
 	}
 	return store
@@ -377,7 +377,7 @@ func (d *Daemon) applyHistoryLimit(cfg config.Config) {
 // open.
 func (d *Daemon) ToggleHistory() {
 	if d.history == nil {
-		notifyError(d.ctx, "goshot History is unavailable", errors.New("it could not be opened when goshot started; see the log"))
+		notifyError(d.ctx, "recap-qt History is unavailable", errors.New("it could not be opened when recap-qt started; see the log"))
 		return
 	}
 	go func() {

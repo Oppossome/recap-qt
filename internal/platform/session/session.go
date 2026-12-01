@@ -1,4 +1,4 @@
-// Package session identifies the graphical desktop session goshot runs in.
+// Package session identifies the graphical desktop session recap-qt runs in.
 package session
 
 import "strings"

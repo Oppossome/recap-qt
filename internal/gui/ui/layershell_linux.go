@@ -26,7 +26,7 @@ var (
 // wlr-layer-shell (KDE, wlroots compositors; not GNOME or X11). It must be
 // called on the main thread after the QApplication exists.
 func LayerShellSupported() bool {
-	layerOnce.Do(func() { layerSupported = C.goshot_layer_supported() != 0 })
+	layerOnce.Do(func() { layerSupported = C.recapqt_layer_supported() != 0 })
 	return layerSupported
 }
 
@@ -39,16 +39,16 @@ func nativeWindow(w *qt.QWidget) unsafe.Pointer {
 func anchorBits(e Edges) C.int {
 	var bits C.int
 	if e.Top {
-		bits |= C.GOSHOT_ANCHOR_TOP
+		bits |= C.RECAPQT_ANCHOR_TOP
 	}
 	if e.Bottom {
-		bits |= C.GOSHOT_ANCHOR_BOTTOM
+		bits |= C.RECAPQT_ANCHOR_BOTTOM
 	}
 	if e.Left {
-		bits |= C.GOSHOT_ANCHOR_LEFT
+		bits |= C.RECAPQT_ANCHOR_LEFT
 	}
 	if e.Right {
-		bits |= C.GOSHOT_ANCHOR_RIGHT
+		bits |= C.RECAPQT_ANCHOR_RIGHT
 	}
 	return bits
 }
@@ -60,14 +60,14 @@ func MakeLayer(w *qt.QWidget, o LayerOptions) {
 	scope := C.CString(o.Namespace)
 	defer C.free(unsafe.Pointer(scope))
 	m := o.Margins
-	C.goshot_layer_make(nativeWindow(w), scope, anchorBits(o.Anchor),
+	C.recapqt_layer_make(nativeWindow(w), scope, anchorBits(o.Anchor),
 		C.int(m.Left), C.int(m.Right), C.int(m.Top), C.int(m.Bottom),
 		C.int(o.Keyboard), C.int(o.ExclusiveZone))
 }
 
 // SetLayerKeyboard changes whether a layer surface takes keyboard input.
 func SetLayerKeyboard(w *qt.QWidget, k Keyboard) {
-	C.goshot_layer_keyboard(nativeWindow(w), C.int(k))
+	C.recapqt_layer_keyboard(nativeWindow(w), C.int(k))
 }
 
 // PlaceLayerAt anchors a layer surface's top-left corner at p, in global
@@ -78,13 +78,13 @@ func PlaceLayerAt(w *qt.QWidget, p image.Point) {
 		return
 	}
 	win := nativeWindow(w)
-	C.goshot_layer_screen(win, m.Screen.UnsafePointer())
+	C.recapqt_layer_screen(win, m.Screen.UnsafePointer())
 	off := p.Sub(m.Bounds.Min)
-	C.goshot_layer_anchor(win, C.GOSHOT_ANCHOR_LEFT|C.GOSHOT_ANCHOR_TOP, C.int(off.X), 0, C.int(off.Y), 0)
+	C.recapqt_layer_anchor(win, C.RECAPQT_ANCHOR_LEFT|C.RECAPQT_ANCHOR_TOP, C.int(off.X), 0, C.int(off.Y), 0)
 }
 
 // SetLayerMargins re-anchors a layer surface made by MakeLayer, for moving
 // it after it is shown (such as restacking popups).
 func SetLayerMargins(w *qt.QWidget, anchor Edges, m Margins) {
-	C.goshot_layer_anchor(nativeWindow(w), anchorBits(anchor), C.int(m.Left), C.int(m.Right), C.int(m.Top), C.int(m.Bottom))
+	C.recapqt_layer_anchor(nativeWindow(w), anchorBits(anchor), C.int(m.Left), C.int(m.Right), C.int(m.Top), C.int(m.Bottom))
 }

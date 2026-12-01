@@ -16,7 +16,7 @@ func TestEnableDisable(t *testing.T) {
 	if err := Set(true); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(filepath.Join(cfgHome, "autostart", "goshot.desktop"))
+	data, err := os.ReadFile(filepath.Join(cfgHome, "autostart", "recap-qt.desktop"))
 	if err != nil || !strings.Contains(string(data), " daemon\n") || !strings.HasPrefix(string(data), "[Desktop Entry]\n") {
 		t.Fatalf("entry = %q, %v", data, err)
 	}
@@ -37,11 +37,11 @@ func TestEnableDisable(t *testing.T) {
 func TestHiddenEntryCountsAsDisabled(t *testing.T) {
 	cfgHome := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
-	path := filepath.Join(cfgHome, "autostart", "goshot.desktop")
+	path := filepath.Join(cfgHome, "autostart", "recap-qt.desktop")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(desktopEntry("/usr/bin/goshot")+"Hidden=true\n"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(desktopEntry("/usr/bin/recap-qt")+"Hidden=true\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if on, _ := Enabled(); on {
@@ -50,10 +50,10 @@ func TestHiddenEntryCountsAsDisabled(t *testing.T) {
 }
 
 func TestExecQuoting(t *testing.T) {
-	if got := desktopEntry("/opt/my apps/goshot"); !strings.Contains(got, `Exec="/opt/my apps/goshot" daemon`) {
+	if got := desktopEntry("/opt/my apps/recap-qt"); !strings.Contains(got, `Exec="/opt/my apps/recap-qt" daemon`) {
 		t.Fatalf("entry = %q", got)
 	}
-	if got := desktopEntry("/usr/bin/goshot"); !strings.Contains(got, "Exec=/usr/bin/goshot daemon") {
+	if got := desktopEntry("/usr/bin/recap-qt"); !strings.Contains(got, "Exec=/usr/bin/recap-qt daemon") {
 		t.Fatalf("entry = %q", got)
 	}
 }

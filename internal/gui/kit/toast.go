@@ -3,7 +3,7 @@ package kit
 import (
 	qt "github.com/mappu/miqt/qt6"
 
-	"github.com/Oppossome/goshot/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
 )
 
 // Toast is a short message shown over a window, then hidden.

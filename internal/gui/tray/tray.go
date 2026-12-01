@@ -1,4 +1,4 @@
-// Package tray shows goshot's system tray icon and menu (QSystemTrayIcon:
+// Package tray shows recap-qt's system tray icon and menu (QSystemTrayIcon:
 // a StatusNotifierItem on Linux desktops, the notification area on
 // Windows).
 package tray
@@ -8,7 +8,7 @@ import (
 
 	qt "github.com/mappu/miqt/qt6"
 
-	"github.com/Oppossome/goshot/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
 )
 
 // Menu holds the actions behind the tray menu items. They run on their own
@@ -46,14 +46,14 @@ type Tray struct {
 func Start(m Menu) *Tray {
 	return ui.Call(func() *Tray {
 		if !qt.QSystemTrayIcon_IsSystemTrayAvailable() {
-			slog.Warn("no system tray; goshot runs without a tray icon")
+			slog.Warn("no system tray; recap-qt runs without a tray icon")
 		}
 		qi := qt.NewQIcon()
 		for _, s := range iconSizes {
 			qi.AddPixmap(ui.Pixmap(iconImage(s)))
 		}
 		t := &Tray{icon: qt.NewQSystemTrayIcon2(qi)}
-		t.icon.SetToolTip("goshot")
+		t.icon.SetToolTip("recap-qt")
 		t.icon.SetContextMenu(t.menu(m))
 		t.icon.Show()
 		return t
@@ -107,6 +107,6 @@ func (t *Tray) menu(m Menu) *qt.QMenu {
 	add("Open Screenshots Folder", m.OpenFolder)
 	add("Settings…", m.Settings)
 	menu.AddSeparator()
-	add("Quit goshot", m.Quit)
+	add("Quit recap-qt", m.Quit)
 	return menu
 }

@@ -3,7 +3,7 @@ package editor
 import (
 	"image"
 
-	"github.com/Oppossome/goshot/internal/annotate"
+	"github.com/Oppossome/recap-qt/internal/annotate"
 )
 
 // Viewport maps image pixels to window pixels: window = Origin + image*Scale.

@@ -13,7 +13,7 @@ import (
 	"golang.org/x/image/font"
 	"golang.org/x/image/math/fixed"
 
-	"github.com/Oppossome/goshot/internal/annotate"
+	"github.com/Oppossome/recap-qt/internal/annotate"
 )
 
 // Options controls Render.

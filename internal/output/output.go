@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// Format is an image file format goshot can write.
+// Format is an image file format recap-qt can write.
 type Format string
 
 // Supported formats.
@@ -55,9 +55,9 @@ func DefaultDir() (string, error) {
 	return filepath.Join(pictures, "Screenshots"), nil
 }
 
-// Filename builds a timestamped name such as "goshot_2026-11-28_15-04-05.png".
+// Filename builds a timestamped name such as "recap-qt_2026-11-28_15-04-05.png".
 func Filename(now time.Time, f Format) string {
-	return "goshot_" + now.Format("2006-01-02_15-04-05") + f.Extension()
+	return "recap-qt_" + now.Format("2006-01-02_15-04-05") + f.Extension()
 }
 
 // Save encodes img to path (format chosen by extension), creating parent

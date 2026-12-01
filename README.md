@@ -1,4 +1,4 @@
-# goshot
+# recap-qt
 
 An open-source screenshot and screen-recording tool for **Linux** (Wayland and X11) and **Windows**.
 
@@ -14,36 +14,36 @@ An open-source screenshot and screen-recording tool for **Linux** (Wayland and X
 ## Usage
 
 ```sh
-goshot                                # start the background daemon: tray icon + hotkeys
-goshot capture area                   # select, annotate in place, Enter = save + copy + popup
-goshot capture area --no-save         # Enter copies without saving; the popup still offers Save
-goshot capture screen                 # save all screens to the screenshot folder
-goshot capture screen -o shot.jpg -c  # save to a file and copy to the clipboard
-goshot capture screen -c --no-save    # clipboard only
-goshot record area                    # select an area and record it (bar: pause/resume, restart, stop, cancel)
-goshot record screen                  # record all screens
-goshot record stop                    # stop the daemon's recording and save it
-goshot ocr                            # select an area and copy its text (also printed)
-goshot settings                       # open the settings window
-goshot quit                           # stop the daemon
-goshot -v -config my.toml ...         # debug logging, alternative config file
+recap-qt                                # start the background daemon: tray icon + hotkeys
+recap-qt capture area                   # select, annotate in place, Enter = save + copy + popup
+recap-qt capture area --no-save         # Enter copies without saving; the popup still offers Save
+recap-qt capture screen                 # save all screens to the screenshot folder
+recap-qt capture screen -o shot.jpg -c  # save to a file and copy to the clipboard
+recap-qt capture screen -c --no-save    # clipboard only
+recap-qt record area                    # select an area and record it (bar: pause/resume, restart, stop, cancel)
+recap-qt record screen                  # record all screens
+recap-qt record stop                    # stop the daemon's recording and save it
+recap-qt ocr                            # select an area and copy its text (also printed)
+recap-qt settings                       # open the settings window
+recap-qt quit                           # stop the daemon
+recap-qt -v -config my.toml ...         # debug logging, alternative config file
 ```
 
 ### The daemon
 
-Run `goshot` (or `goshot daemon`) once, or turn on **Start goshot when I log in** in Settings. Only one daemon runs per user. A second `goshot` reports that one is already running.
+Run `recap-qt` (or `recap-qt daemon`) once, or turn on **Start recap-qt when I log in** in Settings. Only one daemon runs per user. A second `recap-qt` reports that one is already running.
 
 - **Tray menu:** Capture Area, Capture Screen, Capture Text, Record Area, Record Screen, Stop Recording, Open Screenshots Folder, Settings…, Quit.
 - **Recording:** a countdown, then a bar at the top of the screen with the timer (pauses excluded), Pause/Resume, Restart, Stop and Cancel. Pressing the record hotkey (default **Ctrl+Print**) again stops it. The popup offers Copy (as a file), Save and **Trim…**: a preview with play/scrub/frame-step, a filmstrip and in/out handles. Recording needs `ffmpeg`; on Wayland it also needs `gst-launch-1.0` with the PipeWire plugin and the desktop's ScreenCast portal.
 - **Hotkeys:** **Print** captures an area and **Shift+Print** captures the full screen. You can change both in Settings.
   - X11 and Windows register them directly.
-  - On Wayland they use the desktop's GlobalShortcuts portal, and the desktop may ask you to confirm. If the portal isn't available, goshot shows a notification. Instead, bind `goshot capture area` in your desktop's keyboard shortcut settings; it hands the capture to the running daemon.
-- **Forwarding:** `goshot capture area` and `goshot ocr` use the daemon when one is running (`--local` forces an in-process capture).
+  - On Wayland they use the desktop's GlobalShortcuts portal, and the desktop may ask you to confirm. If the portal isn't available, recap-qt shows a notification. Instead, bind `recap-qt capture area` in your desktop's keyboard shortcut settings; it hands the capture to the running daemon.
+- **Forwarding:** `recap-qt capture area` and `recap-qt ocr` use the daemon when one is running (`--local` forces an in-process capture).
 - **Quick Access menu (☰):** Copy, Save, **Copy Text** (hidden without tesseract) and **Edit…** for screenshots; Copy, Save and Trim… for recordings.
 
 ### Settings
 
-Settings are stored in `~/.config/goshot/config.toml` (`%AppData%\goshot\config.toml` on Windows). Edit them in the Settings window or by hand. Changes apply to the next capture, and hotkeys apply as soon as you save. Unknown keys and invalid values are reported, not ignored.
+Settings are stored in `~/.config/recap-qt/config.toml` (`%AppData%\recap-qt\config.toml` on Windows). Edit them in the Settings window or by hand. Changes apply to the next capture, and hotkeys apply as soon as you save. Unknown keys and invalid values are reported, not ignored.
 
 ```toml
 save_dir = "~/Pictures/Screenshots"   # empty = default
@@ -88,7 +88,7 @@ aspect = "auto"   # auto, 16:9, 4:3 or 1:1
 
 | Backend  | Platform            | Notes                                                                                                                             |
 | -------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `kwin`   | KDE Plasma          | Silent, native resolution. Chosen first on KDE Wayland. If KWin refuses authorization, goshot logs it and falls back to `portal`. |
+| `kwin`   | KDE Plasma          | Silent, native resolution. Chosen first on KDE Wayland. If KWin refuses authorization, recap-qt logs it and falls back to `portal`. |
 | `portal` | Any Wayland desktop | `org.freedesktop.portal.Screenshot`. The desktop may ask for permission. Your portal backend must implement Screenshot.           |
 | `x11`    | X11                 | Per-monitor capture via RandR.                                                                                                    |
 | `gdi`    | Windows             | Per-monitor, DPI-aware.                                                                                                           |
@@ -103,10 +103,10 @@ On NixOS (or with Nix installed), `shell.nix` provides Go, Qt 6, layer-shell-qt 
 nix-shell
 go test ./...
 go tool golangci-lint run
-go build ./cmd/goshot
+go build ./cmd/recap-qt
 ```
 
-The GUI uses Qt 6 through cgo (the miqt bindings), so the first build compiles them (about 5 minutes); later builds are cached. On other Linux distributions install Qt 6 (qtbase, qtwayland) and layer-shell-qt. Windows builds cannot be cross-compiled: build on Windows under MSYS2 UCRT64 with `mingw-w64-ucrt-x86_64-qt6-base` and `mingw-w64-ucrt-x86_64-go` installed, using `go build -ldflags -H=windowsgui ./cmd/goshot`.
+The GUI uses Qt 6 through cgo (the miqt bindings), so the first build compiles them (about 5 minutes); later builds are cached. On other Linux distributions install Qt 6 (qtbase, qtwayland) and layer-shell-qt. Windows builds cannot be cross-compiled: build on Windows under MSYS2 UCRT64 with `mingw-w64-ucrt-x86_64-qt6-base` and `mingw-w64-ucrt-x86_64-go` installed, using `go build -ldflags -H=windowsgui ./cmd/recap-qt`.
 
 The window designs live in `doc/design-system/` (open the HTML pages in a browser); `internal/gui/kit` implements them.
 
@@ -119,13 +119,13 @@ MIT
 ## Platform notes
 
 - **Wayland with layer-shell (KDE, Sway, Hyprland and other wlroots compositors):** the capture screen, the Quick Access popup and the recording bar and frame are layer-shell surfaces, so they open in the right place and stay above other windows without window rules. GNOME has no layer-shell; there the compositor places them.
-- **KDE Wayland:** while goshot runs, it loads a small KWin script that places the Quick Access popup at the bottom-left of the active screen, keeps it above other windows and removes its border. The script is unloaded on exit. Window snapping isn't available yet, because KWin doesn't expose window geometry over D-Bus.
+- **KDE Wayland:** while recap-qt runs, it loads a small KWin script that places the Quick Access popup at the bottom-left of the active screen, keeps it above other windows and removes its border. The script is unloaded on exit. Window snapping isn't available yet, because KWin doesn't expose window geometry over D-Bus.
 - **Other Wayland compositors:** without layer-shell, the compositor decides where the Quick Access popup appears.
-- **X11 / Windows:** goshot positions the popup itself and snaps to windows.
+- **X11 / Windows:** recap-qt positions the popup itself and snaps to windows.
 
 ## Annotating a capture
 
-`goshot capture area` freezes the screen. A bar at the top picks what the selection is for:
+`recap-qt capture area` freezes the screen. A bar at the top picks what the selection is for:
 
 - **Screenshot** (1): annotate the selection, as described below.
 - **Text** (2): copy the selection's text (see OCR).
@@ -175,9 +175,9 @@ Selecting a shape and then changing a colour, width or font size restyles it. Ea
 
 ## Copying text (OCR)
 
-`goshot ocr`, the tray's **Capture Text**, or the `ocr` hotkey (none by default) freezes the screen; select an area and its text goes to the clipboard. A notification shows the character count and the first line. **Copy Text** in the Quick Access menu reads the capture you already have. If nothing is recognised, you get "No text found" and the clipboard is left alone.
+`recap-qt ocr`, the tray's **Capture Text**, or the `ocr` hotkey (none by default) freezes the screen; select an area and its text goes to the clipboard. A notification shows the character count and the first line. **Copy Text** in the Quick Access menu reads the capture you already have. If nothing is recognised, you get "No text found" and the clipboard is left alone.
 
-goshot uses `tesseract` and the languages in `[ocr] languages`. Small captures are enlarged 2× and light-on-dark (dark mode) text is inverted before recognition, which helps with screen text.
+recap-qt uses `tesseract` and the languages in `[ocr] languages`. Small captures are enlarged 2× and light-on-dark (dark mode) text is inverted before recognition, which helps with screen text.
 
 ## Beautify
 

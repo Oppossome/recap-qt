@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/Oppossome/goshot/internal/annotate"
+	"github.com/Oppossome/recap-qt/internal/annotate"
 )
 
 func near(a, b annotate.Point) bool { return math.Abs(a.X-b.X) < 1e-6 && math.Abs(a.Y-b.Y) < 1e-6 }

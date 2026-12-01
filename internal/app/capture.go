@@ -1,4 +1,4 @@
-// Package app implements goshot's user-facing actions.
+// Package app implements recap-qt's user-facing actions.
 package app
 
 import (
@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/Oppossome/goshot/internal/config"
-	"github.com/Oppossome/goshot/internal/output"
-	"github.com/Oppossome/goshot/internal/platform/clipboard"
+	"github.com/Oppossome/recap-qt/internal/config"
+	"github.com/Oppossome/recap-qt/internal/output"
+	"github.com/Oppossome/recap-qt/internal/platform/clipboard"
 )
 
 // CaptureScreenOptions configures a non-interactive full-desktop capture.

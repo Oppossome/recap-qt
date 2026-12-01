@@ -8,7 +8,7 @@
     themeBtn.textContent = "Theme: " + t;
   };
   try {
-    const saved = localStorage.getItem("goshot-ds-theme");
+    const saved = localStorage.getItem("recap-qt-ds-theme");
     if (saved) root.dataset.theme = saved;
   } catch (e) { /* storage unavailable: follow the system */ }
   if (themeBtn) {
@@ -17,7 +17,7 @@
       const order = ["system", "dark", "light"];
       const next = order[(order.indexOf(root.dataset.theme || "system") + 1) % order.length];
       if (next === "system") delete root.dataset.theme; else root.dataset.theme = next;
-      try { localStorage.setItem("goshot-ds-theme", next === "system" ? "" : next); } catch (e) { /* ignore */ }
+      try { localStorage.setItem("recap-qt-ds-theme", next === "system" ? "" : next); } catch (e) { /* ignore */ }
       label();
     });
   }
@@ -42,5 +42,5 @@
     fill(r);
     r.addEventListener("input", () => fill(r));
   });
-  window.goshotFill = fill;
+  window.recapqtFill = fill;
 })();

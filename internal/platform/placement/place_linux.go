@@ -11,7 +11,7 @@ import (
 	"github.com/jezek/xgb/xproto"
 )
 
-// ErrCompositorPlaced means the platform does not let goshot position the
+// ErrCompositorPlaced means the platform does not let recap-qt position the
 // window itself; the compositor (or the KWin script) decides.
 var ErrCompositorPlaced = errors.New("window placement is controlled by the compositor")
 

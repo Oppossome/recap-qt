@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Oppossome/goshot/internal/config"
-	"github.com/Oppossome/goshot/internal/output"
+	"github.com/Oppossome/recap-qt/internal/config"
+	"github.com/Oppossome/recap-qt/internal/output"
 )
 
 // dragCacheMaxAge is how long files written for dragging out of Quick
@@ -19,14 +19,14 @@ import (
 // so they cannot be removed when the popup closes.
 const dragCacheMaxAge = 24 * time.Hour
 
-// cacheDir is goshot's folder name in the user cache folder. It is not
+// cacheDir is recap-qt's folder name in the user cache folder. It is not
 // created.
 func cacheDir(name string) (string, error) {
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		return "", fmt.Errorf("find cache folder: %w", err)
 	}
-	return filepath.Join(cache, "goshot", name), nil
+	return filepath.Join(cache, "recap-qt", name), nil
 }
 
 // dragDir is the folder unsaved captures are written to for dragging out.

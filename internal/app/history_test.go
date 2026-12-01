@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Oppossome/goshot/internal/config"
-	"github.com/Oppossome/goshot/internal/history"
+	"github.com/Oppossome/recap-qt/internal/config"
+	"github.com/Oppossome/recap-qt/internal/history"
 )
 
 func solid(w, h int) *image.RGBA {

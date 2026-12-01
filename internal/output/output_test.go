@@ -11,10 +11,10 @@ import (
 
 func TestFilename(t *testing.T) {
 	now := time.Date(2026, 11, 28, 15, 4, 5, 0, time.UTC)
-	if got := Filename(now, FormatPNG); got != "goshot_2026-11-28_15-04-05.png" {
+	if got := Filename(now, FormatPNG); got != "recap-qt_2026-11-28_15-04-05.png" {
 		t.Errorf("png: %s", got)
 	}
-	if got := Filename(now, FormatJPEG); got != "goshot_2026-11-28_15-04-05.jpg" {
+	if got := Filename(now, FormatJPEG); got != "recap-qt_2026-11-28_15-04-05.jpg" {
 		t.Errorf("jpeg: %s", got)
 	}
 }

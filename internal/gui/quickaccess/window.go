@@ -12,8 +12,8 @@ import (
 	qt "github.com/mappu/miqt/qt6"
 	xdraw "golang.org/x/image/draw"
 
-	"github.com/Oppossome/goshot/internal/gui/ui"
-	"github.com/Oppossome/goshot/internal/platform/placement"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/platform/placement"
 )
 
 // Item is a finished capture.
@@ -259,7 +259,7 @@ func (p *popup) place(offset, index int) {
 			return
 		}
 		ui.MakeLayer(p.win.QWidget, ui.LayerOptions{
-			Namespace: "goshot-quick-access",
+			Namespace: "recap-qt-quick-access",
 			Anchor:    anchor,
 			Margins:   m,
 			Keyboard:  ui.KeyboardOnDemand,

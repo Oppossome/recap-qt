@@ -6,8 +6,8 @@ import (
 
 	qt "github.com/mappu/miqt/qt6"
 
-	"github.com/Oppossome/goshot/internal/annotate"
-	"github.com/Oppossome/goshot/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/annotate"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
 )
 
 // typeKey sends a key press with its text to the field.

@@ -8,13 +8,13 @@ import (
 	"strings"
 )
 
-// desktopPath is the XDG autostart entry: $XDG_CONFIG_HOME/autostart/goshot.desktop.
+// desktopPath is the XDG autostart entry: $XDG_CONFIG_HOME/autostart/recap-qt.desktop.
 func desktopPath() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("find config directory: %w", err)
 	}
-	return filepath.Join(dir, "autostart", "goshot.desktop"), nil
+	return filepath.Join(dir, "autostart", "recap-qt.desktop"), nil
 }
 
 // desktopEntry is the autostart file content for exe.
@@ -28,7 +28,7 @@ func desktopEntry(exe string) string {
 	return strings.Join([]string{
 		"[Desktop Entry]",
 		"Type=Application",
-		"Name=goshot",
+		"Name=recap-qt",
 		"Comment=Screenshot tool",
 		"Exec=" + quoted + " daemon",
 		"Icon=camera-photo",
@@ -38,7 +38,7 @@ func desktopEntry(exe string) string {
 	}, "\n")
 }
 
-// Enabled reports whether goshot starts at login.
+// Enabled reports whether recap-qt starts at login.
 func Enabled() (bool, error) {
 	path, err := desktopPath()
 	if err != nil {

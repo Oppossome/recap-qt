@@ -7,9 +7,9 @@ import (
 	qt "github.com/mappu/miqt/qt6"
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
-	"github.com/Oppossome/goshot/internal/gui/kit"
-	"github.com/Oppossome/goshot/internal/gui/ui"
-	hist "github.com/Oppossome/goshot/internal/history"
+	"github.com/Oppossome/recap-qt/internal/gui/kit"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
+	hist "github.com/Oppossome/recap-qt/internal/history"
 )
 
 // Tile layout, in logical pixels.

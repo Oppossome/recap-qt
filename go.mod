@@ -1,4 +1,4 @@
-module github.com/Oppossome/goshot
+module github.com/Oppossome/recap-qt
 
 go 1.26.0
 

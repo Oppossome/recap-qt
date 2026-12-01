@@ -1,4 +1,4 @@
-// Package settings is goshot's settings window.
+// Package settings is recap-qt's settings window.
 package settings
 
 import (
@@ -9,10 +9,10 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/Oppossome/goshot/internal/config"
-	"github.com/Oppossome/goshot/internal/output"
-	"github.com/Oppossome/goshot/internal/platform/capture"
-	"github.com/Oppossome/goshot/internal/platform/hotkey"
+	"github.com/Oppossome/recap-qt/internal/config"
+	"github.com/Oppossome/recap-qt/internal/output"
+	"github.com/Oppossome/recap-qt/internal/platform/capture"
+	"github.com/Oppossome/recap-qt/internal/platform/hotkey"
 )
 
 // Form is the editable state of the settings window: plain strings and

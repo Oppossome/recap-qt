@@ -12,11 +12,11 @@ import (
 	qt "github.com/mappu/miqt/qt6"
 	xdraw "golang.org/x/image/draw"
 
-	"github.com/Oppossome/goshot/internal/annotate"
-	"github.com/Oppossome/goshot/internal/annotate/render"
-	"github.com/Oppossome/goshot/internal/beautify"
-	"github.com/Oppossome/goshot/internal/gui/kit"
-	"github.com/Oppossome/goshot/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/annotate"
+	"github.com/Oppossome/recap-qt/internal/annotate/render"
+	"github.com/Oppossome/recap-qt/internal/beautify"
+	"github.com/Oppossome/recap-qt/internal/gui/kit"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
 )
 
 // EditorTitle identifies the editor window.

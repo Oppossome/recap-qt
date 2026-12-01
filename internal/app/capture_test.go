@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Oppossome/goshot/internal/config"
+	"github.com/Oppossome/recap-qt/internal/config"
 )
 
 func TestCaptureScreenOptionsValidate(t *testing.T) {
@@ -33,13 +33,13 @@ func TestCapturePathUsesConfiguredFolderAndFormat(t *testing.T) {
 	cfg.SaveDir = "/data/shots"
 	cfg.Format = "jpeg"
 	got, err := capturePath(cfg, now)
-	if want := filepath.Join("/data/shots", "goshot_2026-01-02_03-04-05.jpg"); err != nil || got != want {
+	if want := filepath.Join("/data/shots", "recap-qt_2026-01-02_03-04-05.jpg"); err != nil || got != want {
 		t.Fatalf("got %q, %v; want %q", got, err, want)
 	}
 
 	t.Setenv("XDG_PICTURES_DIR", "/pics")
 	got, err = capturePath(config.Default(), now)
-	if want := filepath.Join("/pics", "Screenshots", "goshot_2026-01-02_03-04-05.png"); err != nil || got != want {
+	if want := filepath.Join("/pics", "Screenshots", "recap-qt_2026-01-02_03-04-05.png"); err != nil || got != want {
 		t.Fatalf("default folder: got %q, %v; want %q", got, err, want)
 	}
 }
@@ -96,7 +96,7 @@ func TestFileSaverAndDurableCopy(t *testing.T) {
 	}
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
 	got, err := durableCopy(src, "")
-	if err != nil || filepath.Dir(got) != filepath.Join(dir, "cache", "goshot", "recordings") || filepath.Ext(got) != ".mp4" {
+	if err != nil || filepath.Dir(got) != filepath.Join(dir, "cache", "recap-qt", "recordings") || filepath.Ext(got) != ".mp4" {
 		t.Fatalf("cache copy: %q, %v", got, err)
 	}
 }

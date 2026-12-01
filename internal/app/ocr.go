@@ -9,11 +9,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/Oppossome/goshot/internal/config"
-	"github.com/Oppossome/goshot/internal/gui/overlay"
-	"github.com/Oppossome/goshot/internal/platform/clipboard"
-	"github.com/Oppossome/goshot/internal/platform/notify"
-	"github.com/Oppossome/goshot/internal/platform/ocr"
+	"github.com/Oppossome/recap-qt/internal/config"
+	"github.com/Oppossome/recap-qt/internal/gui/overlay"
+	"github.com/Oppossome/recap-qt/internal/platform/clipboard"
+	"github.com/Oppossome/recap-qt/internal/platform/notify"
+	"github.com/Oppossome/recap-qt/internal/platform/ocr"
 )
 
 // ErrNoText means OCR found no text; nothing was copied.

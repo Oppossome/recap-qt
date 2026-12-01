@@ -1,5 +1,5 @@
 /*
- * goshot design system: shared tokens and components for the three
+ * recap-qt design system: shared tokens and components for the three
  * window proposals (settings.html, beautify.html, trim.html).
  *
  * Every colour token maps to a Qt palette role so the real windows keep
@@ -10,7 +10,7 @@
 /* ---------- Tokens ---------- */
 
 :root {
-  /* colour: dark is goshot's fallback palette (ui.fallbackPalette); in the app every colour comes from QPalette */
+  /* colour: dark is recap-qt's fallback palette (ui.fallbackPalette); in the app every colour comes from QPalette */
   --bg: #24262b;            /* QPalette::Window: window + sidebars */
   --surface: #2d3036;       /* mix(Window, WindowText, 5%): group cards */
   --surface-hover: #353840; /* mix(…, 8%) */

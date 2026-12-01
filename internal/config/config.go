@@ -1,4 +1,4 @@
-// Package config loads, validates and saves goshot's settings, stored as
+// Package config loads, validates and saves recap-qt's settings, stored as
 // TOML in the user's config directory.
 package config
 
@@ -13,14 +13,14 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/Oppossome/goshot/internal/beautify"
-	"github.com/Oppossome/goshot/internal/history"
-	"github.com/Oppossome/goshot/internal/output"
-	"github.com/Oppossome/goshot/internal/platform/capture"
-	"github.com/Oppossome/goshot/internal/platform/hotkey"
+	"github.com/Oppossome/recap-qt/internal/beautify"
+	"github.com/Oppossome/recap-qt/internal/history"
+	"github.com/Oppossome/recap-qt/internal/output"
+	"github.com/Oppossome/recap-qt/internal/platform/capture"
+	"github.com/Oppossome/recap-qt/internal/platform/hotkey"
 )
 
-// Config is goshot's user configuration.
+// Config is recap-qt's user configuration.
 type Config struct {
 	// SaveDir is where captures are saved; empty means ~/Pictures/Screenshots.
 	// A leading "~/" is expanded.
@@ -177,13 +177,13 @@ func expandHome(p string) (string, error) {
 	return filepath.Join(home, strings.TrimPrefix(p, "~")), nil
 }
 
-// DefaultPath is the config file location: <user config dir>/goshot/config.toml.
+// DefaultPath is the config file location: <user config dir>/recap-qt/config.toml.
 func DefaultPath() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("find config directory: %w", err)
 	}
-	return filepath.Join(dir, "goshot", "config.toml"), nil
+	return filepath.Join(dir, "recap-qt", "config.toml"), nil
 }
 
 // Load reads the config at path. A missing file yields the defaults; keys
@@ -217,7 +217,7 @@ func Save(path string, cfg Config) error {
 		return fmt.Errorf("invalid config: %w", err)
 	}
 	var buf bytes.Buffer
-	buf.WriteString("# goshot configuration. Edit here or in goshot's Settings window.\n\n")
+	buf.WriteString("# recap-qt configuration. Edit here or in recap-qt's Settings window.\n\n")
 	if err := toml.NewEncoder(&buf).Encode(cfg); err != nil {
 		return fmt.Errorf("encode config: %w", err)
 	}

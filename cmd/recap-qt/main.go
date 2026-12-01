@@ -1,4 +1,4 @@
-// Command goshot is a screenshot and screen recording tool.
+// Command recap-qt is a screenshot and screen recording tool.
 package main
 
 import (
@@ -11,16 +11,16 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/Oppossome/goshot/internal/app"
-	"github.com/Oppossome/goshot/internal/config"
-	"github.com/Oppossome/goshot/internal/gui/ui"
-	"github.com/Oppossome/goshot/internal/ipc"
-	"github.com/Oppossome/goshot/internal/platform/capture"
+	"github.com/Oppossome/recap-qt/internal/app"
+	"github.com/Oppossome/recap-qt/internal/config"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/ipc"
+	"github.com/Oppossome/recap-qt/internal/platform/capture"
 )
 
 var version = "dev"
 
-const usage = `usage: goshot [-v] [-config file] [command] [flags]
+const usage = `usage: recap-qt [-v] [-config file] [command] [flags]
 
 commands:
   daemon           run in the background with the tray icon and hotkeys
@@ -71,17 +71,17 @@ func exitCode(err error) int {
 	case errors.Is(err, app.ErrCancelled):
 		return 1
 	default:
-		fmt.Fprintln(os.Stderr, "goshot:", err)
+		fmt.Fprintln(os.Stderr, "recap-qt:", err)
 		return 1
 	}
 }
 
 func parse(args []string, stdout, stderr io.Writer) (command, error) {
-	global := flag.NewFlagSet("goshot", flag.ContinueOnError)
+	global := flag.NewFlagSet("recap-qt", flag.ContinueOnError)
 	global.SetOutput(stderr)
 	global.Usage = func() { _, _ = fmt.Fprint(stderr, usage) }
 	verbose := global.Bool("v", false, "verbose logging")
-	cfgFlag := global.String("config", "", "config file (default: <user config dir>/goshot/config.toml)")
+	cfgFlag := global.String("config", "", "config file (default: <user config dir>/recap-qt/config.toml)")
 	if err := global.Parse(args); err != nil {
 		return command{}, err
 	}
@@ -130,7 +130,7 @@ func parse(args []string, stdout, stderr io.Writer) (command, error) {
 		return command{run: func(ctx context.Context) error {
 			_, ok, err := app.ForwardCapture(ctx, ipc.CmdRecordStop, false, "")
 			if !ok {
-				return errors.New("goshot is not running (a recording started with --local stops from its recording bar)")
+				return errors.New("recap-qt is not running (a recording started with --local stops from its recording bar)")
 			}
 			return err
 		}}, nil
@@ -144,7 +144,7 @@ func parse(args []string, stdout, stderr io.Writer) (command, error) {
 		return command{run: app.QuitDaemon}, nil
 	case len(rest) == 1 && rest[0] == "version":
 		return command{run: func(context.Context) error {
-			_, err := fmt.Fprintln(stdout, "goshot", version)
+			_, err := fmt.Fprintln(stdout, "recap-qt", version)
 			return err
 		}}, nil
 	default:

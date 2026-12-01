@@ -9,10 +9,10 @@ import (
 
 	qt "github.com/mappu/miqt/qt6"
 
-	"github.com/Oppossome/goshot/internal/annotate"
-	"github.com/Oppossome/goshot/internal/beautify"
-	"github.com/Oppossome/goshot/internal/gui/ui"
-	"github.com/Oppossome/goshot/internal/gui/ui/uitest"
+	"github.com/Oppossome/recap-qt/internal/annotate"
+	"github.com/Oppossome/recap-qt/internal/beautify"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/gui/ui/uitest"
 )
 
 func TestMain(m *testing.M) { uitest.Main(m) }
@@ -121,12 +121,12 @@ func TestHandleQtKey(t *testing.T) {
 	}
 }
 
-// TestRenderWindow saves the editor window to GOSHOT_EDITOR_SHOT, for
+// TestRenderWindow saves the editor window to RECAPQT_EDITOR_SHOT, for
 // checking the layout by eye.
 func TestRenderWindow(t *testing.T) {
-	out := os.Getenv("GOSHOT_EDITOR_SHOT")
+	out := os.Getenv("RECAPQT_EDITOR_SHOT")
 	if out == "" {
-		t.Skip("set GOSHOT_EDITOR_SHOT=out.png to render the window")
+		t.Skip("set RECAPQT_EDITOR_SHOT=out.png to render the window")
 	}
 	e := testEdit(t, true)
 	e.style = beautify.Default()

@@ -1,15 +1,15 @@
-// goshot placement script for KWin (Plasma 6).
-// Wayland clients cannot position their own windows, so goshot loads this
+// recap-qt placement script for KWin (Plasma 6).
+// Wayland clients cannot position their own windows, so recap-qt loads this
 // script while it runs. It places, above other windows:
-//   - "goshot quick access <slot>" popups at the bottom-left of the active
+//   - "recap-qt quick access <slot>" popups at the bottom-left of the active
 //     screen, stacked upward by slot;
-//   - the "goshot recording" bar at the top centre of the active screen;
-//   - "goshot recording <bar|frame N> at <x>,<y>" windows (the bar beside
+//   - the "recap-qt recording" bar at the top centre of the active screen;
+//   - "recap-qt recording <bar|frame N> at <x>,<y>" windows (the bar beside
 //     the recorded area and the frame around it) at x,y.
 
-const POPUP_PREFIX = "goshot quick access";
-const RECORDING_TITLE = "goshot recording";
-const RECORDING_PART_PATTERN = /^goshot recording (bar|frame [0-3]) at (-?\d+),(-?\d+)$/;
+const POPUP_PREFIX = "recap-qt quick access";
+const RECORDING_TITLE = "recap-qt recording";
+const RECORDING_PART_PATTERN = /^recap-qt recording (bar|frame [0-3]) at (-?\d+),(-?\d+)$/;
 const MARGIN = 16;
 const GAP = 12;
 

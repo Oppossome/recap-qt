@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/Oppossome/goshot/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
 )
 
 // Main runs m under an offscreen QApplication and exits with its result.

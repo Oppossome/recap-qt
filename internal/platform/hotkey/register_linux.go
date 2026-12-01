@@ -4,7 +4,7 @@ import (
 	"context"
 	"os"
 
-	"github.com/Oppossome/goshot/internal/platform/session"
+	"github.com/Oppossome/recap-qt/internal/platform/session"
 )
 
 // Register makes the bindings system-wide, calling onTrigger(id) (on

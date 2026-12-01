@@ -12,9 +12,9 @@ import (
 
 	qt "github.com/mappu/miqt/qt6"
 
-	"github.com/Oppossome/goshot/internal/gui/ui"
-	"github.com/Oppossome/goshot/internal/gui/ui/uitest"
-	hist "github.com/Oppossome/goshot/internal/history"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/gui/ui/uitest"
+	hist "github.com/Oppossome/recap-qt/internal/history"
 )
 
 func TestMain(m *testing.M) { uitest.Main(m) }
@@ -72,11 +72,11 @@ func TestChipsAndName(t *testing.T) {
 	if got := tileName(shot); got != "09:30" {
 		t.Errorf("unsaved name = %q", got)
 	}
-	rec := hist.Entry{Kind: hist.KindVideo, File: "/h/b.gif", Duration: 24 * time.Second, Saved: "/pics/goshot_1.gif"}
+	rec := hist.Entry{Kind: hist.KindVideo, File: "/h/b.gif", Duration: 24 * time.Second, Saved: "/pics/recap-qt_1.gif"}
 	if got := chipTexts(rec); !slices.Equal(got, []string{"▶ 0:24 · GIF", "✓ Saved"}) {
 		t.Errorf("recording chips = %v", got)
 	}
-	if got := tileName(rec); got != "goshot_1.gif" {
+	if got := tileName(rec); got != "recap-qt_1.gif" {
 		t.Errorf("saved name = %q", got)
 	}
 }
@@ -154,12 +154,12 @@ func fakeStore(t *testing.T) *hist.Store {
 			t.Fatal(err)
 		}
 	}
-	add(shot(color.RGBA{230, 165, 10, 255}), hist.Meta{Created: now.Add(-26 * time.Hour), Saved: "/p/goshot_2026-11-28_15-21-04.png"})
+	add(shot(color.RGBA{230, 165, 10, 255}), hist.Meta{Created: now.Add(-26 * time.Hour), Saved: "/p/recap-qt_2026-11-28_15-21-04.png"})
 	if _, err := s.AddVideo(video, "", shot(color.RGBA{46, 194, 126, 255}), 8*time.Second, hist.Meta{Created: now.Add(-25 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	add(shot(color.RGBA{192, 97, 203, 255}), hist.Meta{Created: now.Add(-3 * time.Hour), Copied: true})
-	if _, err := s.AddVideo(video, "", shot(color.RGBA{51, 199, 222, 255}), 24*time.Second, hist.Meta{Created: now.Add(-2 * time.Hour), Saved: "/p/goshot_2026-11-29_10-15-00.mp4"}); err != nil {
+	if _, err := s.AddVideo(video, "", shot(color.RGBA{51, 199, 222, 255}), 24*time.Second, hist.Meta{Created: now.Add(-2 * time.Hour), Saved: "/p/recap-qt_2026-11-29_10-15-00.mp4"}); err != nil {
 		t.Fatal(err)
 	}
 	add(shot(color.RGBA{61, 139, 255, 255}), hist.Meta{Created: now.Add(-time.Minute), Copied: true})
@@ -204,12 +204,12 @@ func TestOverlaySelectsNewestAndForgets(t *testing.T) {
 	})
 }
 
-// TestRender renders the overlay into GOSHOT_HISTORY_SHOTS, a directory,
+// TestRender renders the overlay into RECAPQT_HISTORY_SHOTS, a directory,
 // for checking the layout by eye.
 func TestRender(t *testing.T) {
-	dir := os.Getenv("GOSHOT_HISTORY_SHOTS")
+	dir := os.Getenv("RECAPQT_HISTORY_SHOTS")
 	if dir == "" {
-		t.Skip("set GOSHOT_HISTORY_SHOTS=dir to render the overlay")
+		t.Skip("set RECAPQT_HISTORY_SHOTS=dir to render the overlay")
 	}
 	store := fakeStore(t)
 	conv := func(context.Context, hist.Entry) error { return nil }

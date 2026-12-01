@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Oppossome/goshot/internal/platform/record"
+	"github.com/Oppossome/recap-qt/internal/platform/record"
 )
 
 // player decodes frames for the preview: a looping, paced stream while

@@ -9,7 +9,7 @@ import (
 	qt "github.com/mappu/miqt/qt6"
 )
 
-// Palette holds the colours of the system theme, for what goshot draws
+// Palette holds the colours of the system theme, for what recap-qt draws
 // itself and for its stylesheet. Qt's own widgets take them from the
 // application palette directly.
 type Palette struct {
@@ -110,7 +110,7 @@ func AddStyle(f func(Palette) string) {
 	styles = append(styles, f)
 }
 
-// Stylesheet returns goshot's stylesheet for p: the base rules and every
+// Stylesheet returns recap-qt's stylesheet for p: the base rules and every
 // registered fragment.
 func Stylesheet(p Palette) string {
 	stylesMu.Lock()

@@ -1,4 +1,4 @@
-# Development environment for goshot. Enter with `nix-shell`.
+# Development environment for recap-qt. Enter with `nix-shell`.
 { pkgs ? import <nixpkgs> { } }:
 
 let
@@ -30,7 +30,7 @@ pkgs.mkShell {
   ];
 
   buildInputs = guiLibs ++ (with pkgs; [
-    # Runtime tools goshot shells out to.
+    # Runtime tools recap-qt shells out to.
     ffmpeg-full # the default ffmpeg lacks x11grab (no libxcb)
     tesseract
     wl-clipboard

@@ -3,7 +3,7 @@ package editor
 import (
 	"testing"
 
-	"github.com/Oppossome/goshot/internal/annotate"
+	"github.com/Oppossome/recap-qt/internal/annotate"
 )
 
 var pt = annotate.Pt

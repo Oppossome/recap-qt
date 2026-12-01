@@ -12,13 +12,13 @@ import (
 	"syscall"
 )
 
-// socketPath is the per-user socket: $XDG_RUNTIME_DIR/goshot.sock, falling
+// socketPath is the per-user socket: $XDG_RUNTIME_DIR/recap-qt.sock, falling
 // back to the temp dir with the uid in the name.
 var socketPath = func() string {
 	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
-		return filepath.Join(dir, "goshot.sock")
+		return filepath.Join(dir, "recap-qt.sock")
 	}
-	return filepath.Join(os.TempDir(), fmt.Sprintf("goshot-%d.sock", os.Getuid()))
+	return filepath.Join(os.TempDir(), fmt.Sprintf("recap-qt-%d.sock", os.Getuid()))
 }
 
 // Listen claims the daemon endpoint. It returns ErrAlreadyRunning if a live

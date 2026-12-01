@@ -9,23 +9,23 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Oppossome/goshot/internal/config"
-	historyui "github.com/Oppossome/goshot/internal/gui/history"
-	"github.com/Oppossome/goshot/internal/gui/overlay"
-	"github.com/Oppossome/goshot/internal/gui/quickaccess"
-	"github.com/Oppossome/goshot/internal/gui/tray"
-	"github.com/Oppossome/goshot/internal/gui/ui"
-	"github.com/Oppossome/goshot/internal/history"
-	"github.com/Oppossome/goshot/internal/ipc"
-	"github.com/Oppossome/goshot/internal/platform/capture"
-	"github.com/Oppossome/goshot/internal/platform/hotkey"
-	"github.com/Oppossome/goshot/internal/platform/notify"
+	"github.com/Oppossome/recap-qt/internal/config"
+	historyui "github.com/Oppossome/recap-qt/internal/gui/history"
+	"github.com/Oppossome/recap-qt/internal/gui/overlay"
+	"github.com/Oppossome/recap-qt/internal/gui/quickaccess"
+	"github.com/Oppossome/recap-qt/internal/gui/tray"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/history"
+	"github.com/Oppossome/recap-qt/internal/ipc"
+	"github.com/Oppossome/recap-qt/internal/platform/capture"
+	"github.com/Oppossome/recap-qt/internal/platform/hotkey"
+	"github.com/Oppossome/recap-qt/internal/platform/notify"
 )
 
 // ErrBusy is returned when a capture is requested while one is running.
 var ErrBusy = errors.New("a capture is already in progress")
 
-// Daemon is the long-running goshot process: it owns the IPC endpoint (and,
+// Daemon is the long-running recap-qt process: it owns the IPC endpoint (and,
 // later, the tray icon and hotkeys) and runs one capture at a time.
 type Daemon struct {
 	ctx     context.Context
@@ -58,7 +58,7 @@ type Daemon struct {
 func RunDaemon(ctx context.Context, cfgPath string) error {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
-		notifyError(ctx, "goshot could not start", err)
+		notifyError(ctx, "recap-qt could not start", err)
 		return err
 	}
 	ln, err := ipc.Listen(ctx)
@@ -87,7 +87,7 @@ func RunDaemon(ctx context.Context, cfgPath string) error {
 	go func() { serveErr <- ipc.Serve(ctx, ln, d.handle) }()
 	d.applyHotkeys(cfg)
 	defer d.closeHotkeys()
-	slog.Info("goshot is running", "config", cfgPath)
+	slog.Info("recap-qt is running", "config", cfgPath)
 
 	select {
 	case <-ctx.Done():
@@ -297,7 +297,7 @@ func (d *Daemon) reloadConfig() config.Config {
 	cfg, err := config.Load(d.cfgPath)
 	if err != nil {
 		slog.Error("config reload failed; using the previous settings", "err", err)
-		notifyError(d.ctx, "goshot settings are invalid", fmt.Errorf("%w (using the previous settings)", err))
+		notifyError(d.ctx, "recap-qt settings are invalid", fmt.Errorf("%w (using the previous settings)", err))
 		return d.cfg
 	}
 	d.cfg = cfg
@@ -355,10 +355,10 @@ func (d *Daemon) applyHotkeys(cfg config.Config) {
 		slog.Info("global hotkeys registered", "capture_area", cfg.Hotkeys.CaptureArea, "capture_screen", cfg.Hotkeys.CaptureScreen)
 	case errors.Is(err, hotkey.ErrUnsupported):
 		slog.Warn("global hotkeys unavailable", "err", err)
-		notifyError(d.ctx, "goshot hotkeys are unavailable", err)
+		notifyError(d.ctx, "recap-qt hotkeys are unavailable", err)
 	default:
 		slog.Warn("some global hotkeys could not be registered", "err", err)
-		notifyError(d.ctx, "Some goshot hotkeys could not be registered", err)
+		notifyError(d.ctx, "Some recap-qt hotkeys could not be registered", err)
 	}
 }
 
@@ -396,7 +396,7 @@ func (d *Daemon) OpenSettings() {
 		})
 		if err != nil {
 			slog.Error("settings window", "err", err)
-			notifyError(d.ctx, "Could not open goshot settings", err)
+			notifyError(d.ctx, "Could not open recap-qt settings", err)
 		}
 	}()
 }

@@ -16,10 +16,10 @@ import (
 	qt "github.com/mappu/miqt/qt6"
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
-	"github.com/Oppossome/goshot/internal/gui/kit"
-	"github.com/Oppossome/goshot/internal/gui/ui"
-	"github.com/Oppossome/goshot/internal/platform/placement"
-	"github.com/Oppossome/goshot/internal/platform/record"
+	"github.com/Oppossome/recap-qt/internal/gui/kit"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/platform/placement"
+	"github.com/Oppossome/recap-qt/internal/platform/record"
 )
 
 // ErrCancelled is returned when the user cancels the recording.
@@ -32,7 +32,7 @@ type Options struct {
 	// Stop delivers external stop requests (hotkey, tray, CLI).
 	Stop <-chan struct{}
 	// Area is the recorded area and Screen the whole desktop, in global
-	// pixels. When Area is set and the desktop lets goshot position windows,
+	// pixels. When Area is set and the desktop lets recap-qt position windows,
 	// a frame is drawn around Area and the bar sits beside it. Both stay
 	// outside Area so they are not recorded.
 	Area, Screen image.Rectangle
@@ -197,7 +197,7 @@ func (h *hud) placeWindows(opts Options) {
 	}
 	if layer {
 		ui.MakeLayer(h.win.QWidget, ui.LayerOptions{
-			Namespace: "goshot-recording",
+			Namespace: "recap-qt-recording",
 			Anchor:    ui.Edges{Top: true},
 			Margins:   ui.Margins{Top: barMarginDp},
 		})

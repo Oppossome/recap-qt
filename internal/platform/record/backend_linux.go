@@ -6,7 +6,7 @@ import (
 	"image"
 	"os"
 
-	"github.com/Oppossome/goshot/internal/platform/session"
+	"github.com/Oppossome/recap-qt/internal/platform/session"
 )
 
 // Open prepares a recording backend for this session. screen is the

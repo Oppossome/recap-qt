@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Oppossome/goshot/internal/config"
+	"github.com/Oppossome/recap-qt/internal/config"
 )
 
 func TestFormRoundTrip(t *testing.T) {

@@ -3,13 +3,13 @@ package settings
 import (
 	"strings"
 
-	"github.com/Oppossome/goshot/internal/platform/hotkey"
+	"github.com/Oppossome/recap-qt/internal/platform/hotkey"
 )
 
 // shortcutNames are the hotkey rows in display order.
 var shortcutNames = []string{"Capture area", "Capture screen", "Record area", "Record screen", "Capture text", "Show history"}
 
-// toQtShortcut converts a goshot hotkey ("Super+S") to Qt's portable text
+// toQtShortcut converts a recap-qt hotkey ("Super+S") to Qt's portable text
 // ("Meta+S") for the shortcut recorder. Hotkeys that do not parse are
 // passed through so the row shows what the config holds.
 func toQtShortcut(s string) string {
@@ -20,7 +20,7 @@ func toQtShortcut(s string) string {
 	return strings.ReplaceAll(h.String(), "Super+", "Meta+")
 }
 
-// fromQtShortcut converts Qt's portable text back to goshot's spelling.
+// fromQtShortcut converts Qt's portable text back to recap-qt's spelling.
 func fromQtShortcut(s string) string {
 	return strings.ReplaceAll(s, "Meta+", "Super+")
 }

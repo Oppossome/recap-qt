@@ -5,9 +5,9 @@ import (
 	"image"
 	"log/slog"
 
-	"github.com/Oppossome/goshot/internal/config"
-	"github.com/Oppossome/goshot/internal/gui/overlay"
-	"github.com/Oppossome/goshot/internal/platform/record"
+	"github.com/Oppossome/recap-qt/internal/config"
+	"github.com/Oppossome/recap-qt/internal/gui/overlay"
+	"github.com/Oppossome/recap-qt/internal/platform/record"
 )
 
 // InteractiveOptions configures the capture screen.

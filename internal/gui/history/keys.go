@@ -3,7 +3,7 @@ package history
 import (
 	qt "github.com/mappu/miqt/qt6"
 
-	"github.com/Oppossome/goshot/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
 )
 
 // keyAction is what a key press does in the overlay.

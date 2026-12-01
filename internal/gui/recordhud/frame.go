@@ -9,8 +9,8 @@ import (
 
 	qt "github.com/mappu/miqt/qt6"
 
-	"github.com/Oppossome/goshot/internal/gui/ui"
-	"github.com/Oppossome/goshot/internal/platform/placement"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/platform/placement"
 )
 
 // Frame layout in dp.
@@ -97,7 +97,7 @@ type frame struct {
 	windows []*ui.Window
 }
 
-// overlayFlags keep goshot's recording windows above others, out of the
+// overlayFlags keep recap-qt's recording windows above others, out of the
 // task bar and without a frame.
 const overlayFlags = qt.Tool | qt.WindowStaysOnTopHint | qt.FramelessWindowHint
 
@@ -150,7 +150,7 @@ func (f *frame) close() {
 // edge; otherwise the compositor offsets them by the panels' reserved
 // space, and the frame and bar land below a top panel (or beside a left
 // one) instead of around the area.
-var pinnedLayer = ui.LayerOptions{Namespace: "goshot-recording", ExclusiveZone: -1}
+var pinnedLayer = ui.LayerOptions{Namespace: "recap-qt-recording", ExclusiveZone: -1}
 
 // placeWindow puts a window's top-left corner at units (compositor
 // coordinates) on layer-shell desktops, or at px (pixels) once it is shown

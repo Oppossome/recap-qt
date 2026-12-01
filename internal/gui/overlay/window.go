@@ -10,15 +10,15 @@ import (
 
 	qt "github.com/mappu/miqt/qt6"
 
-	"github.com/Oppossome/goshot/internal/annotate"
-	"github.com/Oppossome/goshot/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/annotate"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
 )
 
 // ErrCancelled is returned when the user dismisses the overlay.
 var ErrCancelled = errors.New("selection cancelled")
 
 // WindowTitle identifies the overlay window (e.g. for compositor rules).
-const WindowTitle = "goshot selection"
+const WindowTitle = "recap-qt selection"
 
 // Input is the frozen screen and the windows that can be snapped to.
 type Input struct {
@@ -253,7 +253,7 @@ func (o *overlayUI) build() {
 	o.sync()
 	if ui.LayerShellSupported() {
 		ui.MakeLayer(o.win.QWidget, ui.LayerOptions{
-			Namespace:     "goshot-capture",
+			Namespace:     "recap-qt-capture",
 			Anchor:        ui.AllEdges,
 			Keyboard:      ui.KeyboardExclusive,
 			ExclusiveZone: -1,
@@ -339,7 +339,7 @@ func (o *overlayUI) dragged() {
 	o.win.Update()
 }
 
-// cursors maps goshot's cursor names to Qt's shapes.
+// cursors maps recap-qt's cursor names to Qt's shapes.
 var cursors = map[string]qt.CursorShape{
 	"crosshair": qt.CrossCursor, "default": qt.ArrowCursor, "text": qt.IBeamCursor,
 	"grab": qt.OpenHandCursor, "grabbing": qt.ClosedHandCursor,

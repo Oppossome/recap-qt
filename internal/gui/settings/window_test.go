@@ -8,9 +8,9 @@ import (
 
 	qt "github.com/mappu/miqt/qt6"
 
-	"github.com/Oppossome/goshot/internal/config"
-	"github.com/Oppossome/goshot/internal/gui/ui"
-	"github.com/Oppossome/goshot/internal/gui/ui/uitest"
+	"github.com/Oppossome/recap-qt/internal/config"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/gui/ui/uitest"
 )
 
 func TestMain(m *testing.M) { uitest.Main(m) }
@@ -38,12 +38,12 @@ func TestSaveEnablesOnlyWhenDirtyAndValid(t *testing.T) {
 	})
 }
 
-// TestPages renders every page into GOSHOT_SETTINGS_SHOTS, a directory,
+// TestPages renders every page into RECAPQT_SETTINGS_SHOTS, a directory,
 // for checking the layout by eye.
 func TestPages(t *testing.T) {
-	dir := os.Getenv("GOSHOT_SETTINGS_SHOTS")
+	dir := os.Getenv("RECAPQT_SETTINGS_SHOTS")
 	if dir == "" {
-		t.Skip("set GOSHOT_SETTINGS_SHOTS=dir to render the pages")
+		t.Skip("set RECAPQT_SETTINGS_SHOTS=dir to render the pages")
 	}
 	ui.Invoke(func() {
 		s := newSettingsUI(Options{Path: filepath.Join(t.TempDir(), "c.toml"), Config: config.Default()})

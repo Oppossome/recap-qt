@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/Oppossome/goshot/internal/platform/session"
+	"github.com/Oppossome/recap-qt/internal/platform/session"
 )
 
 var getenv = os.Getenv

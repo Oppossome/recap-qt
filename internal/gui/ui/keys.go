@@ -6,7 +6,7 @@ import (
 	qt "github.com/mappu/miqt/qt6"
 )
 
-// Key is a key press reduced to what goshot's shortcuts look at: Qt's key
+// Key is a key press reduced to what recap-qt's shortcuts look at: Qt's key
 // code (which is the same for a letter with and without Shift) and the
 // Shift, Ctrl and Alt modifiers.
 type Key struct {

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>goshot Quick Access Design</title>
+<title>recap-qt Quick Access Design</title>
 <link rel="stylesheet" href="system.css">
 <style>
   /* The mock desktop the popups appear on. Not part of the app. */
@@ -119,7 +119,7 @@
 </head>
 <body>
 <nav class="doc-nav">
-  <div class="brand">goshot <span>design system</span></div>
+  <div class="brand">recap-qt <span>design system</span></div>
   <a href="settings.html">Settings</a>
   <a href="editor.html">Editor</a>
   <a href="trim.html">Trim</a>
@@ -176,7 +176,7 @@
     <h2>What changes</h2>
     <p class="sub">Compared with today's popup, shown with its ☰ menu open.</p>
     <div class="compare">
-      <figure><img src="img/current-quickaccess.png" alt="Current goshot Quick Access popup: a capture thumbnail with a menu and close button in the top-right corner, and a dropdown listing Copy, Save, Copy Text, Pin and Edit." width="600" height="450"><figcaption>Today: hover, open ☰, then pick. Copy and Save are two clicks away and the menu covers the capture.</figcaption></figure>
+      <figure><img src="img/current-quickaccess.png" alt="Current recap-qt Quick Access popup: a capture thumbnail with a menu and close button in the top-right corner, and a dropdown listing Copy, Save, Copy Text, Pin and Edit." width="600" height="450"><figcaption>Today: hover, open ☰, then pick. Copy and Save are two clicks away and the menu covers the capture.</figcaption></figure>
       <ol class="changes">
         <li><b>Copy and Save on the capture</b><span>Hover shows a scrim with two buttons in the middle. One click, no menu. The accent goes to whichever of the two hasn't happened yet.</span></li>
         <li><b>The rest in a tool pill</b><span>Edit and Copy Text (or Trim and Convert to GIF for recordings) sit under the main buttons in the editor's tool pill style, each with a tooltip that names its shortcut.</span></li>
@@ -198,7 +198,7 @@
       <div><b>Timer</b><span>Runs from the configured "Hide it after". Pauses on hover, keyboard focus, an open tooltip, a drag in progress and an error. Restarts from full after a successful action, so you can do two things in a row.</span></div>
       <div><b>Primary button</b><span>Copy is accent-filled unless the capture is already on the clipboard; then Save is. When both are done neither is, and Copy reads "Copy again".</span></div>
       <div><b>Convert to GIF</b><span>Stays in the popup and stops its timer until done. The clipboard still holds the MP4, so Copied clears. A saved MP4 is kept and the GIF is written next to it. The master MP4 stays, so Trim afterwards trims it and converts again.</span></div>
-      <div><b>Drag out</b><span>Starts after the pointer moves 8 px with the button down, so a click still focuses the popup. The drag offers only the file (like a file manager does) and only as a copy, so a file manager never moves the saved file away. Dropping on goshot's own popups or the desktop panel does nothing. A cancelled drag leaves the popup as it was.</span></div>
+      <div><b>Drag out</b><span>Starts after the pointer moves 8 px with the button down, so a click still focuses the popup. The drag offers only the file (like a file manager does) and only as a copy, so a file manager never moves the saved file away. Dropping on recap-qt's own popups or the desktop panel does nothing. A cancelled drag leaves the popup as it was.</span></div>
       <div><b>Leaving for another window</b><span>Edit, Copy Text and Trim close the popup as today. Cancelling Edit or Trim brings it back in the same slot with its chips intact.</span></div>
       <div><b>Stacking</b><span>Slots are filled bottom-up. When a popup closes, the ones above slide down. The timer of each popup runs on its own.</span></div>
     </div>
@@ -222,7 +222,7 @@
         <tr><td>Overlay with Copy / Save and the tool pill, replacing <code>controlPill</code> and <code>kit.Menu</code></td><td><code>kit.ToolPill</code> for the secondary actions; two <code>QPushButton</code>s named like <code>kit.ActionBar</code>'s so the accent rule is shared. The scrim is painted in <code>paint</code>.</td></tr>
         <tr><td>Status chips</td><td><code>kit.Badge</code>, already used by <code>videoBadge</code>. Needs <code>Item.Copied bool</code>, set by <code>internal/app/area.go</code> and <code>record.go</code> from <code>commitPlan</code>.</td></tr>
         <tr><td>Show in folder</td><td>New <code>Actions.Reveal func(path string) error</code>; on Linux the FileManager1 D-Bus <code>ShowItems</code> call with an <code>xdg-open</code> of the folder as the fallback.</td></tr>
-        <tr><td>Drag out as a file</td><td><code>QDrag</code> from the card's mouse-move handler, past <code>QApplication::startDragDistance</code>. <code>QMimeData::setUrls</code> with the file's <code>file://</code> URL; Qt turns that into <code>text/uri-list</code> on Wayland and X11 and a <code>CF_HDROP</code> file list on Windows, which is what file managers send. The drag pixmap is the thumbnail. <code>exec(Qt::CopyAction)</code> only. The file is the saved path, the recording's current file (MP4 or GIF), or for an unsaved capture a new <code>Actions.DragFile func(img image.Image) (string, error)</code> that writes it under <code>$XDG_CACHE_HOME/goshot/drag/</code> (<code>%LOCALAPPDATA%</code> on Windows). Those files must outlive the drop, since the receiver may read them later; the daemon clears ones older than a day at startup. Sandboxed (Flatpak) receivers can't read host paths, so check whether Qt adds the <code>application/vnd.portal.filetransfer</code> type for us and add it through <code>internal/platform/portal</code> if not.</td></tr>
+        <tr><td>Drag out as a file</td><td><code>QDrag</code> from the card's mouse-move handler, past <code>QApplication::startDragDistance</code>. <code>QMimeData::setUrls</code> with the file's <code>file://</code> URL; Qt turns that into <code>text/uri-list</code> on Wayland and X11 and a <code>CF_HDROP</code> file list on Windows, which is what file managers send. The drag pixmap is the thumbnail. <code>exec(Qt::CopyAction)</code> only. The file is the saved path, the recording's current file (MP4 or GIF), or for an unsaved capture a new <code>Actions.DragFile func(img image.Image) (string, error)</code> that writes it under <code>$XDG_CACHE_HOME/recap-qt/drag/</code> (<code>%LOCALAPPDATA%</code> on Windows). Those files must outlive the drop, since the receiver may read them later; the daemon clears ones older than a day at startup. Sandboxed (Flatpak) receivers can't read host paths, so check whether Qt adds the <code>application/vnd.portal.filetransfer</code> type for us and add it through <code>internal/platform/portal</code> if not.</td></tr>
         <tr><td>Result line</td><td>Replaces <code>kit.Toast</code> here; the popup grows by 28 dp, so on layer-shell <code>Margins.Bottom</code> stays put and the popup grows upward.</td></tr>
         <tr><td>Convert to GIF</td><td>New <code>Actions.ConvertGIF func(ctx) (Converted, error)</code>, run through <code>p.run</code> like Copy and Save. <code>internal/app/record.go</code> implements it with <code>record.ToGIF</code> on the master MP4 (as <code>outputFile</code> does) and updates <code>file</code> and <code>saved</code>; the popup swaps <code>Item.Video.Path</code>. Offered only while that path is not a <code>.gif</code>.</td></tr>
         <tr><td>Shortcuts</td><td>Extend <code>popupKey</code> and <code>keys_test.go</code> with <code>keyEdit</code>, <code>keyOCR</code>, <code>keyGIF</code>.</td></tr>
@@ -319,7 +319,7 @@
       act(p, a);
     });
     const card = el.querySelector(".card");
-    card.addEventListener("dragstart", (e) => { p.dragging = true; e.dataTransfer.setData("text/plain", "goshot:" + p.id); e.dataTransfer.effectAllowed = "copy"; });
+    card.addEventListener("dragstart", (e) => { p.dragging = true; e.dataTransfer.setData("text/plain", "recap-qt:" + p.id); e.dataTransfer.effectAllowed = "copy"; });
     card.addEventListener("dragend", () => { p.dragging = false; });
   }
 
@@ -372,7 +372,7 @@
 
   function flash(text) {
     const m = document.createElement("div");
-    m.className = "msg me"; m.style.opacity = ".6"; m.textContent = "goshot: " + text;
+    m.className = "msg me"; m.style.opacity = ".6"; m.textContent = "recap-qt: " + text;
     $("log").appendChild(m); $("log").scrollTop = 1e6;
     setTimeout(() => m.remove(), 2200);
   }
@@ -417,7 +417,7 @@
     target.addEventListener("dragleave", (e) => { if (!target.contains(e.relatedTarget)) target.classList.remove("over"); });
     target.addEventListener("drop", (e) => {
       e.preventDefault(); target.classList.remove("over");
-      const pid = Number((e.dataTransfer.getData("text/plain") || "").replace("goshot:", ""));
+      const pid = Number((e.dataTransfer.getData("text/plain") || "").replace("recap-qt:", ""));
       const p = popups.find((q) => q.id === pid);
       if (!p) return;
       show(p);

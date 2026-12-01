@@ -9,10 +9,10 @@ import (
 
 	qt "github.com/mappu/miqt/qt6"
 
-	"github.com/Oppossome/goshot/internal/annotate"
-	"github.com/Oppossome/goshot/internal/annotate/render"
-	"github.com/Oppossome/goshot/internal/gui/editor"
-	"github.com/Oppossome/goshot/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/annotate"
+	"github.com/Oppossome/recap-qt/internal/annotate/render"
+	"github.com/Oppossome/recap-qt/internal/gui/editor"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
 )
 
 // annotationState is the overlay's Annotating phase: the selection is fixed

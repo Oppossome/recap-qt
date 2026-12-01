@@ -18,7 +18,7 @@ func TestVersion(t *testing.T) {
 	if err := cmd.run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := out.String(); got != "goshot dev\n" {
+	if got := out.String(); got != "recap-qt dev\n" {
 		t.Fatalf("stdout = %q", got)
 	}
 }
@@ -28,7 +28,7 @@ func TestUnknownCommandPrintsUsage(t *testing.T) {
 	if _, err := parse([]string{"bogus"}, &out, &errOut); !errors.Is(err, flag.ErrHelp) {
 		t.Fatalf("err = %v", err)
 	}
-	if !strings.Contains(errOut.String(), "usage: goshot") {
+	if !strings.Contains(errOut.String(), "usage: recap-qt") {
 		t.Fatalf("stderr = %q", errOut.String())
 	}
 }

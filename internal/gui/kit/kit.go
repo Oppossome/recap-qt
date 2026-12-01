@@ -1,4 +1,4 @@
-// Package kit holds goshot's design-system widgets, built from the tokens
+// Package kit holds recap-qt's design-system widgets, built from the tokens
 // in doc/design-system/system.css: group cards of rows, switches,
 // segmented buttons, sliders with value pills, shortcut recorders,
 // swatches, keycaps, the footer action bar, the stage canvas, the sidebar
@@ -9,7 +9,7 @@ package kit
 import (
 	qt "github.com/mappu/miqt/qt6"
 
-	"github.com/Oppossome/goshot/internal/gui/ui"
+	"github.com/Oppossome/recap-qt/internal/gui/ui"
 )
 
 // Spacing and radii from the design tokens, in logical pixels.

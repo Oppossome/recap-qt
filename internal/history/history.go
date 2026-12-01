@@ -530,7 +530,7 @@ func (s *Store) load() error {
 	for _, e := range idx.Entries {
 		e = mapPaths(e, s.abs)
 		if !allExist(entryFiles(e)) {
-			s.loadedDropped = true // its files were deleted from outside goshot
+			s.loadedDropped = true // its files were deleted from outside recap-qt
 			continue
 		}
 		if n, err := strconv.ParseInt(e.ID, 36, 64); err == nil {

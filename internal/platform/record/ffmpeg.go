@@ -191,7 +191,7 @@ type processSegment struct {
 
 // startProcess launches cmd, capturing stderr for error messages.
 func startProcess(cmd *exec.Cmd, stop func(*exec.Cmd) error) (*processSegment, error) {
-	stderr, err := os.CreateTemp("", "goshot-rec-*.log")
+	stderr, err := os.CreateTemp("", "recap-qt-rec-*.log")
 	if err != nil {
 		return nil, fmt.Errorf("create recorder log: %w", err)
 	}

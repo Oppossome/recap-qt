@@ -14,7 +14,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"github.com/Oppossome/goshot/internal/platform/portal"
+	"github.com/Oppossome/recap-qt/internal/platform/portal"
 )
 
 // portalCapturer uses org.freedesktop.portal.Screenshot. It works on any
@@ -77,7 +77,7 @@ func fileURIPath(uri string) (string, error) {
 }
 
 // loadAndRemove decodes the image the portal wrote on our behalf and deletes
-// it, since goshot saves captures itself according to its own settings.
+// it, since recap-qt saves captures itself according to its own settings.
 func loadAndRemove(path string) (*image.RGBA, error) {
 	f, err := os.Open(path)
 	if err != nil {

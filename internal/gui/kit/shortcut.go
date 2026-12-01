@@ -31,7 +31,7 @@ func NewShortcutEdit(value string) *ShortcutEdit {
 	})
 	l.AddWidget(s.edit.QWidget)
 	l.AddWidget(clear.QWidget)
-	// Keep only the first key combination: goshot's shortcuts are single
+	// Keep only the first key combination: recap-qt's shortcuts are single
 	// chords, while QKeySequenceEdit records up to four.
 	s.edit.OnKeySequenceChanged(func(seq *qt.QKeySequence) {
 		if seq.Count() > 1 {
