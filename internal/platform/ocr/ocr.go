@@ -105,7 +105,7 @@ func Recognize(ctx context.Context, img image.Image, opts Options) (Result, erro
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = &in, &stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return Result{}, ctx.Err() //nolint:wrapcheck // caller checks context errors
+			return Result{}, ctx.Err() // caller checks context errors
 		}
 		return Result{}, fmt.Errorf("tesseract: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}

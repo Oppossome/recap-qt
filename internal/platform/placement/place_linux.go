@@ -87,7 +87,7 @@ func x11WorkArea(conn *xgb.Conn, root xproto.Window, p image.Point) (image.Recta
 	}
 	prop, err := xproto.GetProperty(conn, false, root, atom, xproto.AtomCardinal, 0, 4).Reply()
 	if err != nil || len(prop.Value) < 16 {
-		return monitor, nil //nolint:nilerr // WM without _NET_WORKAREA: whole monitor is usable
+		return monitor, nil // WM without _NET_WORKAREA: whole monitor is usable
 	}
 	v := func(i int) int { return int(int32(xgb.Get32(prop.Value[i*4:]))) }
 	workarea := image.Rect(v(0), v(1), v(0)+v(2), v(1)+v(3))

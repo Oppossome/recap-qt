@@ -102,15 +102,15 @@ func iconICO(sizes []int) ([]byte, error) {
 	le := binary.LittleEndian
 	b.Write(le.AppendUint16(nil, 0))                  // reserved
 	b.Write(le.AppendUint16(nil, 1))                  // type: icon
-	b.Write(le.AppendUint16(nil, uint16(len(sizes)))) //nolint:gosec // a handful of sizes
+	b.Write(le.AppendUint16(nil, uint16(len(sizes)))) // a handful of sizes
 	offset := headerSize + entrySize*len(sizes)
 	for i, size := range sizes {
 		dim := byte(size % 256) // 0 means 256
 		b.Write([]byte{dim, dim, 0, 0})
 		b.Write(le.AppendUint16(nil, 1))                      // colour planes
 		b.Write(le.AppendUint16(nil, 32))                     // bits per pixel
-		b.Write(le.AppendUint32(nil, uint32(len(images[i])))) //nolint:gosec // small images
-		b.Write(le.AppendUint32(nil, uint32(offset)))         //nolint:gosec // small images
+		b.Write(le.AppendUint32(nil, uint32(len(images[i])))) // small images
+		b.Write(le.AppendUint32(nil, uint32(offset)))         // small images
 		offset += len(images[i])
 	}
 	for _, img := range images {

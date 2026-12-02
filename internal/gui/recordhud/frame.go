@@ -120,7 +120,7 @@ func (f *frame) open(edges []image.Rectangle, scale float32) {
 			defer p.End()
 			ui.FillRect(p, image.Rect(0, 0, w.Width(), w.Height()), f.colour)
 		})
-		placeWindow(w, r.Min, toPx(r.Min, scale), "recording frame")
+		placeWindow(w, r.Min, scale, "recording frame")
 		f.windows = append(f.windows, w)
 		w.Show()
 	}
@@ -153,12 +153,11 @@ func (f *frame) close() {
 var pinnedLayer = ui.LayerOptions{Namespace: "recap-qt-recording", ExclusiveZone: -1}
 
 // placeWindow puts a window's top-left corner at units (compositor
-// coordinates) on layer-shell desktops, or at px (pixels) once it is shown
-// elsewhere. Where only the KWin script can move windows, the window title
-// does it.
-//
-//nolint:unparam // units reaches the layer shell, which exists only on Linux.
-func placeWindow(w *ui.Window, units, px image.Point, what string) {
+// coordinates) on layer-shell desktops, or at units scaled to pixels once
+// it is shown elsewhere. Where only the KWin script can move windows, the
+// window title does it.
+func placeWindow(w *ui.Window, units image.Point, scale float32, what string) {
+	px := toPx(units, scale)
 	if ui.LayerShellSupported() {
 		ui.MakeLayer(w.QWidget, pinnedLayer)
 		ui.PlaceLayerAt(w.QWidget, units)

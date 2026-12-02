@@ -71,7 +71,7 @@ func TestRecordingPartTitle(t *testing.T) {
 			t.Errorf("ParseRecordingPartTitle(%q) = %q, %v, %v", c.title, part, origin, ok)
 		}
 	}
-	for _, bad := range []string{RecordingTitle, "recap-qt recording frame 4 at 1,2", "recap-qt recording bar"} {
+	for _, bad := range []string{RecordingTitle, "recap-qt recording frame 4 at 1,2", "recap-qt recording bar", "recap-qt recording bar at 99999999999999999999,0"} {
 		if _, _, ok := ParseRecordingPartTitle(bad); ok {
 			t.Errorf("ParseRecordingPartTitle(%q) matched", bad)
 		}

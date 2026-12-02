@@ -155,7 +155,7 @@ func Send(ctx context.Context, req Request) (Response, error) {
 	line, err := bufio.NewReader(&limitedReader{conn, maxMessage}).ReadBytes('\n')
 	if err != nil {
 		if ctx.Err() != nil {
-			return Response{}, ctx.Err() //nolint:wrapcheck // caller checks context errors
+			return Response{}, ctx.Err() // caller checks context errors
 		}
 		return Response{}, fmt.Errorf("read response: %w", err)
 	}
@@ -192,5 +192,5 @@ func (l *limitedReader) Read(p []byte) (int, error) {
 	}
 	n, err := l.r.Read(p)
 	l.n -= n
-	return n, err //nolint:wrapcheck // io.Reader contract
+	return n, err // io.Reader contract
 }

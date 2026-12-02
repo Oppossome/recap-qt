@@ -140,15 +140,15 @@ func (x *x11Capturer) Windows(context.Context) ([]Window, error) {
 func (x *x11Capturer) window(id xproto.Window) (Window, bool, error) {
 	attrs, err := xproto.GetWindowAttributes(x.conn, id).Reply()
 	if err != nil || attrs.MapState != xproto.MapStateViewable {
-		return Window{}, false, nil //nolint:nilerr // windows can vanish between list and query
+		return Window{}, false, nil // windows can vanish between list and query
 	}
 	geo, err := xproto.GetGeometry(x.conn, xproto.Drawable(id)).Reply()
 	if err != nil {
-		return Window{}, false, nil //nolint:nilerr // see above
+		return Window{}, false, nil // window gone, as above
 	}
 	pos, err := xproto.TranslateCoordinates(x.conn, id, x.root, 0, 0).Reply()
 	if err != nil {
-		return Window{}, false, nil //nolint:nilerr // see above
+		return Window{}, false, nil // window gone, as above
 	}
 	title, err := x.stringProp(id, "_NET_WM_NAME")
 	if err != nil {
@@ -180,7 +180,7 @@ func (x *x11Capturer) stringProp(id xproto.Window, name string) (string, error) 
 	}
 	prop, err := xproto.GetProperty(x.conn, false, id, atom.Atom, xproto.GetPropertyTypeAny, 0, 1024).Reply()
 	if err != nil {
-		return "", nil //nolint:nilerr // property may be absent or window gone
+		return "", nil // property may be absent or window gone
 	}
 	return string(prop.Value), nil
 }

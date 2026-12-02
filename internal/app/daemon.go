@@ -328,7 +328,7 @@ func (d *Daemon) openSaveFolder() {
 // strings are validated when the config is loaded.
 func hotkeyBindings(cfg config.Config) []hotkey.Binding {
 	parse := func(s string) hotkey.Hotkey {
-		h, _ := hotkey.Parse(s) //nolint:errcheck // validated by config.Load
+		h, _ := hotkey.Parse(s) // validated by config.Load
 		return h
 	}
 	return []hotkey.Binding{

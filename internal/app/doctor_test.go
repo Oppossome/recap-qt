@@ -11,12 +11,11 @@ import (
 	"github.com/Oppossome/recap-qt/internal/platform/capture"
 )
 
-// fakeProbes finds every tool in tools and opens every backend except broken.
-//
-//nolint:unparam // env is set only by the Linux tests; Windows builds see nil.
-func fakeProbes(env map[string]string, tools []string, broken capture.Backend) probes {
+// fakeProbes finds every tool in tools and opens every backend except
+// broken. Its environment is empty; tests that need one use withEnv.
+func fakeProbes(tools []string, broken capture.Backend) probes {
 	return probes{
-		env: func(k string) string { return env[k] },
+		env: func(string) string { return "" },
 		lookPath: func(name string) (string, error) {
 			for _, t := range tools {
 				if t == name {
@@ -73,26 +72,26 @@ Session
 func TestOCRChecksReportMissingLanguage(t *testing.T) {
 	cfg := config.Default()
 	cfg.OCR.Languages = []string{"eng", "deu"}
-	checks := ocrChecks(context.Background(), cfg, fakeProbes(nil, []string{"tesseract"}, ""))
+	checks := ocrChecks(context.Background(), cfg, fakeProbes([]string{"tesseract"}, ""))
 	if len(checks) != 3 || checks[1].Status != StatusOK || checks[2].Status != StatusWarn {
 		t.Fatalf("checks = %+v", checks)
 	}
 }
 
 func TestOCRChecksWithoutTesseract(t *testing.T) {
-	checks := ocrChecks(context.Background(), config.Default(), fakeProbes(nil, nil, ""))
+	checks := ocrChecks(context.Background(), config.Default(), fakeProbes(nil, ""))
 	if len(checks) != 1 || checks[0].Status != StatusWarn || !strings.Contains(checks[0].Hint, "tesseract") {
 		t.Fatalf("checks = %+v", checks)
 	}
 }
 
 func TestCaptureChecksFailWhenNoBackendOpens(t *testing.T) {
-	checks := captureChecks(config.Default(), fakeProbes(nil, nil, capture.BackendX11))
+	checks := captureChecks(config.Default(), fakeProbes(nil, capture.BackendX11))
 	last := checks[len(checks)-1]
 	if last.Status != StatusFail {
 		t.Fatalf("checks = %+v", checks)
 	}
-	if checks := captureChecks(config.Default(), fakeProbes(nil, nil, "")); Report([]Section{{Checks: checks}}).Failed() {
+	if checks := captureChecks(config.Default(), fakeProbes(nil, "")); Report([]Section{{Checks: checks}}).Failed() {
 		t.Fatalf("working backend reported as failed: %+v", checks)
 	}
 }

@@ -316,7 +316,7 @@ func (b *portalBackend) StartSegment(ctx context.Context, path string) (Segment,
 	cmd.ExtraFiles = []*os.File{remote} // becomes fd 3 in the child
 	return startProcess(cmd, func(c *exec.Cmd) error {
 		// With -e, SIGINT makes gst-launch send EOS and finish the file.
-		return c.Process.Signal(syscall.SIGINT) //nolint:wrapcheck // wrapped by Stop
+		return c.Process.Signal(syscall.SIGINT) // wrapped by Stop
 	})
 }
 

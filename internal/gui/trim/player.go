@@ -131,7 +131,7 @@ func (p *player) Loop(in, out, from int) {
 func (p *player) loop(ctx context.Context, gen, in, out, from int) error {
 	st, err := record.OpenStream(ctx, p.path, p.clock.SeekTime(from), p.size)
 	if err != nil {
-		return err //nolint:wrapcheck // already contextual
+		return err // already contextual
 	}
 	frameDur := p.clock.FrameTime(1)
 	pace := time.Now()
@@ -141,7 +141,7 @@ func (p *player) loop(ctx context.Context, gen, in, out, from int) error {
 		next, err := record.OpenStream(ctx, p.path, p.clock.SeekTime(in), p.size)
 		if err != nil {
 			st.Close()
-			return err //nolint:wrapcheck // already contextual
+			return err // already contextual
 		}
 		shown, err := p.playPass(ctx, gen, st, i, out, frameDur, &pace)
 		st.Close()
@@ -163,7 +163,7 @@ func (p *player) playPass(ctx context.Context, gen int, st *record.Stream, i, ou
 			return shown, nil
 		}
 		if err != nil {
-			return shown, err //nolint:wrapcheck // already contextual
+			return shown, err // already contextual
 		}
 		// If decoding fell behind, restart the clock instead of rushing
 		// frames out to catch up.

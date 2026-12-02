@@ -57,7 +57,7 @@ func Listen(ctx context.Context) (net.Listener, error) {
 func listenUnix(path string) (net.Listener, error) {
 	ln, err := net.Listen("unix", path)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // wrapped by Listen
+		return nil, err // wrapped by Listen
 	}
 	// Only the owner may connect.
 	if err := os.Chmod(path, 0o600); err != nil {

@@ -24,9 +24,15 @@ func testPlatformProbes() platformProbes {
 
 var kdeWayland = map[string]string{"XDG_SESSION_TYPE": "wayland", "XDG_CURRENT_DESKTOP": "KDE"}
 
+// withEnv returns p with its environment read from env.
+func withEnv(p probes, env map[string]string) probes {
+	p.env = func(k string) string { return env[k] }
+	return p
+}
+
 func TestHealthyWaylandReport(t *testing.T) {
 	tools := []string{"ffmpeg", "gst-launch-1.0", "gst-inspect-1.0", "wl-copy", "tesseract"}
-	r := buildReport(context.Background(), config.Default(), fakeProbes(kdeWayland, tools, ""))
+	r := buildReport(context.Background(), config.Default(), withEnv(fakeProbes(tools, ""), kdeWayland))
 	if r.Failed() {
 		t.Fatalf("healthy session failed: %+v", r)
 	}
@@ -40,7 +46,7 @@ func TestHealthyWaylandReport(t *testing.T) {
 }
 
 func TestStalePortalSuggestsRestart(t *testing.T) {
-	p := fakeProbes(kdeWayland, nil, "")
+	p := withEnv(fakeProbes(nil, ""), kdeWayland)
 	p.platform.portal = func(context.Context) (portal.Diagnosis, error) {
 		return portal.Diagnosis{Interfaces: []string{"org.freedesktop.portal.Screenshot"}, Stale: true}, nil
 	}
@@ -56,7 +62,7 @@ func TestStalePortalSuggestsRestart(t *testing.T) {
 }
 
 func TestPortalUnreachable(t *testing.T) {
-	p := fakeProbes(kdeWayland, nil, "")
+	p := withEnv(fakeProbes(nil, ""), kdeWayland)
 	p.platform.portal = func(context.Context) (portal.Diagnosis, error) { return portal.Diagnosis{}, errors.New("no bus") }
 	if checks := portalChecks(context.Background(), p); len(checks) != 1 || checks[0].Status != StatusFail {
 		t.Fatalf("checks = %+v", checks)
@@ -64,7 +70,7 @@ func TestPortalUnreachable(t *testing.T) {
 }
 
 func TestMissingGStreamerPlugin(t *testing.T) {
-	p := fakeProbes(kdeWayland, []string{"ffmpeg", "gst-launch-1.0", "gst-inspect-1.0"}, "")
+	p := withEnv(fakeProbes([]string{"ffmpeg", "gst-launch-1.0", "gst-inspect-1.0"}, ""), kdeWayland)
 	p.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
 		if args[0] == "x264enc" {
 			return []byte("No such element or plugin 'x264enc'\n"), errors.New("exit status 254")
@@ -79,7 +85,7 @@ func TestMissingGStreamerPlugin(t *testing.T) {
 }
 
 func TestX11SkipsPortal(t *testing.T) {
-	p := fakeProbes(map[string]string{"XDG_SESSION_TYPE": "x11"}, nil, "")
+	p := withEnv(fakeProbes(nil, ""), map[string]string{"XDG_SESSION_TYPE": "x11"})
 	if checks := portalChecks(context.Background(), p); checks != nil {
 		t.Fatalf("checks = %+v", checks)
 	}

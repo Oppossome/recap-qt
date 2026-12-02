@@ -190,7 +190,7 @@ func (h *hud) placeWindows(opts Options) {
 		h.frame.open(a.frame, unit)
 		if a.barBeside {
 			h.win.SetWindowTitle(placement.RecordingPartTitle(placement.RecordingBar, a.bar))
-			placeWindow(h.win, a.bar, toPx(a.bar, unit), "recording bar")
+			placeWindow(h.win, a.bar, unit, "recording bar")
 			h.setKeyboard()
 			return
 		}

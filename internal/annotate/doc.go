@@ -150,7 +150,7 @@ func (s State) MarshalJSON() ([]byte, error) {
 		}
 		out.Shapes = append(out.Shapes, envelope{Type: typeName(shape), Data: data})
 	}
-	return json.Marshal(out) //nolint:wrapcheck // plain encoding of known types
+	return json.Marshal(out) // plain encoding of known types
 }
 
 // UnmarshalJSON decodes and validates a state written by MarshalJSON.

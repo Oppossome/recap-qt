@@ -108,8 +108,12 @@ func ParseRecordingPartTitle(title string) (part RecordingPart, origin image.Poi
 	if m == nil {
 		return "", image.Point{}, false
 	}
-	num := func(s string) int { v, _ := strconv.Atoi(s); return v } //nolint:errcheck // digits matched above
-	return RecordingPart(m[1]), image.Pt(num(m[2]), num(m[3])), true
+	x, errX := strconv.Atoi(m[2])
+	y, errY := strconv.Atoi(m[3])
+	if errX != nil || errY != nil {
+		return "", image.Point{}, false
+	}
+	return RecordingPart(m[1]), image.Pt(x, y), true
 }
 
 // At returns a Position that puts a window's top-left corner at p,

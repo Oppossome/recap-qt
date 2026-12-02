@@ -114,16 +114,16 @@ func systemProbes() probes {
 		env:      os.Getenv,
 		lookPath: exec.LookPath,
 		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
-			return exec.CommandContext(ctx, name, args...).CombinedOutput() //nolint:wrapcheck // callers add context
+			return exec.CommandContext(ctx, name, args...).CombinedOutput() // callers add context
 		},
 		ocrLangs:  ocr.InstalledLanguages,
 		autoChain: capture.AutoChain,
 		openCapture: func(b capture.Backend) error {
 			c, err := capture.New(b)
 			if err != nil {
-				return err //nolint:wrapcheck // shown as the check detail
+				return err // shown as the check detail
 			}
-			return c.Close() //nolint:wrapcheck // shown as the check detail
+			return c.Close() // shown as the check detail
 		},
 		platform: systemPlatformProbes(),
 	}

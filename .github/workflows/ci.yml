@@ -39,6 +39,14 @@ jobs:
         run: nix develop -c env QT_QPA_PLATFORM=offscreen go test ./...
       - name: Lint
         run: nix develop -c go tool golangci-lint run
+      # Fix the code instead of silencing the linter. golangci-lint cannot
+      # enforce this itself: a directive can suppress nolintlint too.
+      - name: Ban nolint directives
+        run: |
+          if git grep -nE '//[[:space:]]*nolint' -- '*.go'; then
+            echo "::error:://nolint directives are not allowed; fix the lint issue instead."
+            exit 1
+          fi
       - name: Build
         run: nix develop -c go build ./...
       # The package build compiles miqt again inside the Nix sandbox (no Go

@@ -152,7 +152,7 @@ func (s *Stream) Next() (*image.RGBA, error) {
 		if errors.Is(err, io.ErrUnexpectedEOF) {
 			return nil, io.EOF
 		}
-		return nil, err //nolint:wrapcheck // io.EOF must stay recognisable
+		return nil, err // io.EOF must stay recognisable
 	}
 	return img, nil
 }

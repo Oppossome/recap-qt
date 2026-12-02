@@ -24,6 +24,7 @@ Follow the official Go module layout guidance (https://go.dev/doc/modules/layout
 - **Error Handling**: Fail fast with explicit, contextual errors. Never swallow exceptions or use silent fallbacks unless specified.
 - **Types & Boundaries**: Validate external inputs at boundaries; avoid loose/stringly-typed shortcuts where strong types exist.
 - **Tests**: Add or update unit/integration tests for changed behavior. Do not weaken assertions or delete failing tests to pass.
+- **No `//nolint`**: Fix the code (or refactor) instead of suppressing a linter. CI rejects any `//nolint` directive.
 
 # Boundaries (Do Not Touch)
 

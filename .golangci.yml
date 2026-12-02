@@ -4,7 +4,14 @@ linters:
   enable:
     - errorlint
     - misspell
+    - nolintlint
     - unparam
+  # //nolint is banned (CI greps for it); nolintlint flags any that slip
+  # in while editing.
+  settings:
+    nolintlint:
+      require-explanation: true
+      require-specific: true
 formatters:
   enable:
     - gofumpt

@@ -221,7 +221,9 @@ const stopTimeout = 15 * time.Second
 func (p *processSegment) Stop() error {
 	defer p.cleanup()
 	if err := p.stop(); err != nil {
-		p.cmd.Process.Kill() //nolint:errcheck,gosec // best effort after a failed stop
+		if killErr := p.cmd.Process.Kill(); killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
+			slog.Warn("kill recorder after failed stop", "err", killErr)
+		}
 		p.reap()
 		return fmt.Errorf("ask recorder to stop: %w", err)
 	}
@@ -270,7 +272,7 @@ func startFFmpeg(ctx context.Context, args []string) (Segment, error) {
 	seg, err := startProcess(cmd, func(*exec.Cmd) error {
 		_, err := io.WriteString(stdin, "q")
 		_ = stdin.Close()
-		return err //nolint:wrapcheck // wrapped by Stop
+		return err // wrapped by Stop
 	})
 	if err != nil {
 		return nil, err
