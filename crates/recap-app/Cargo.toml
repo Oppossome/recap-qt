@@ -1,0 +1,21 @@
+[package]
+name = "recap"
+description = "Screenshot, screen recording and annotation tool for Linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "recap"
+path = "src/main.rs"
+
+[dependencies]
+recap-core.workspace = true
+cxx.workspace = true
+cxx-qt.workspace = true
+cxx-qt-lib.workspace = true
+
+[build-dependencies]
+cxx-qt-build.workspace = true
+qt-build-utils.workspace = true

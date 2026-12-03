@@ -1,0 +1,1074 @@
+//! Settings (FEATURES › 07) and the [`SettingsStore`] that owns them (architecture §04).
+//!
+//! One store, one writer path: every change goes through [`SettingsStore::update`], which
+//! validates, commits, notifies subscribers and schedules a debounced, atomic write of
+//! `settings.toml`.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
+
+use crate::naming::{self, PatternError};
+
+/// Bumped when the on-disk format changes incompatibly.
+pub const SETTINGS_VERSION: u32 = 1;
+
+/// The 9-colour annotation palette (FEATURES › Annotation engine › Style).
+pub const PALETTE: [&str; 9] = [
+    "#ff4d5e", "#ff9f1a", "#ffd23f", "#3ddc97", "#3fa7ff", "#a66bff", "#ff6fae", "#ffffff",
+    "#111318",
+];
+
+// ---------------------------------------------------------------------------------------------
+// Value types
+// ---------------------------------------------------------------------------------------------
+
+/// Annotation tools that can be the starting tool. Crop is editor-only and not offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolKind {
+    Select,
+    Pen,
+    Line,
+    #[default]
+    Arrow,
+    Rectangle,
+    Ellipse,
+    Highlighter,
+    Text,
+    Step,
+    Pixelate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stroke {
+    Thin,
+    #[default]
+    Medium,
+    Thick,
+}
+
+impl Stroke {
+    /// Stroke width in units (FEATURES: Thin 2 / Medium 4 / Thick 8).
+    pub const fn width(self) -> u32 {
+        match self {
+            Stroke::Thin => 2,
+            Stroke::Medium => 4,
+            Stroke::Thick => 8,
+        }
+    }
+}
+
+/// What `Enter` does in the capture tool (FEATURES › 07 › Capture).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnterAction {
+    #[default]
+    Copy,
+    Save,
+    CopyAndSave,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoDismiss {
+    Never,
+    #[serde(rename = "5s")]
+    S5,
+    #[default]
+    #[serde(rename = "10s")]
+    S10,
+    #[serde(rename = "30s")]
+    S30,
+}
+
+impl AutoDismiss {
+    pub const fn duration(self) -> Option<Duration> {
+        match self {
+            AutoDismiss::Never => None,
+            AutoDismiss::S5 => Some(Duration::from_secs(5)),
+            AutoDismiss::S10 => Some(Duration::from_secs(10)),
+            AutoDismiss::S30 => Some(Duration::from_secs(30)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Corner {
+    #[default]
+    BottomLeft,
+    BottomRight,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GifWidth {
+    #[serde(rename = "480")]
+    W480,
+    #[default]
+    #[serde(rename = "640")]
+    W640,
+    Full,
+}
+
+impl GifWidth {
+    /// Target width, or `None` for the source width.
+    pub const fn pixels(self) -> Option<u32> {
+        match self {
+            GifWidth::W480 => Some(480),
+            GifWidth::W640 => Some(640),
+            GifWidth::Full => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageFormat {
+    #[default]
+    Png,
+    Jpg,
+}
+
+impl ImageFormat {
+    pub const fn extension(self) -> &'static str {
+        match self {
+            ImageFormat::Png => "png",
+            ImageFormat::Jpg => "jpg",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColourFormat {
+    #[default]
+    Hex,
+    Rgb,
+    Hsl,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sections
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct General {
+    pub launch_at_login: bool,
+    pub toasts: bool,
+}
+
+impl Default for General {
+    fn default() -> Self {
+        Self {
+            launch_at_login: true,
+            toasts: true,
+        }
+    }
+}
+
+/// Global shortcuts. `None` = "Not set".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shortcuts {
+    #[serde(with = "unset_as_empty")]
+    pub capture_menu: Option<String>,
+    #[serde(with = "unset_as_empty")]
+    pub screenshot: Option<String>,
+    #[serde(with = "unset_as_empty")]
+    pub record: Option<String>,
+    #[serde(with = "unset_as_empty")]
+    pub grab_text: Option<String>,
+    #[serde(with = "unset_as_empty")]
+    pub pick_colour: Option<String>,
+    #[serde(with = "unset_as_empty")]
+    pub history: Option<String>,
+}
+
+impl Default for Shortcuts {
+    fn default() -> Self {
+        Self {
+            capture_menu: Some("Print".into()),
+            screenshot: Some("Shift+Print".into()),
+            record: Some("Super+Shift+R".into()),
+            grab_text: Some("Super+Shift+T".into()),
+            pick_colour: Some("Super+Shift+C".into()),
+            history: Some("Super+Shift+H".into()),
+        }
+    }
+}
+
+/// A global action that can have a shortcut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShortcutAction {
+    CaptureMenu,
+    Screenshot,
+    Record,
+    GrabText,
+    PickColour,
+    History,
+}
+
+impl ShortcutAction {
+    pub const ALL: [ShortcutAction; 6] = [
+        ShortcutAction::CaptureMenu,
+        ShortcutAction::Screenshot,
+        ShortcutAction::Record,
+        ShortcutAction::GrabText,
+        ShortcutAction::PickColour,
+        ShortcutAction::History,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            ShortcutAction::CaptureMenu => "Open capture menu",
+            ShortcutAction::Screenshot => "Screenshot",
+            ShortcutAction::Record => "Record",
+            ShortcutAction::GrabText => "Grab text",
+            ShortcutAction::PickColour => "Pick colour",
+            ShortcutAction::History => "Open history",
+        }
+    }
+}
+
+impl Shortcuts {
+    pub fn get(&self, action: ShortcutAction) -> Option<&str> {
+        self.slot(action).as_deref()
+    }
+
+    pub fn set(&mut self, action: ShortcutAction, value: Option<String>) {
+        *self.slot_mut(action) = value;
+    }
+
+    fn slot(&self, action: ShortcutAction) -> &Option<String> {
+        match action {
+            ShortcutAction::CaptureMenu => &self.capture_menu,
+            ShortcutAction::Screenshot => &self.screenshot,
+            ShortcutAction::Record => &self.record,
+            ShortcutAction::GrabText => &self.grab_text,
+            ShortcutAction::PickColour => &self.pick_colour,
+            ShortcutAction::History => &self.history,
+        }
+    }
+
+    fn slot_mut(&mut self, action: ShortcutAction) -> &mut Option<String> {
+        match action {
+            ShortcutAction::CaptureMenu => &mut self.capture_menu,
+            ShortcutAction::Screenshot => &mut self.screenshot,
+            ShortcutAction::Record => &mut self.record,
+            ShortcutAction::GrabText => &mut self.grab_text,
+            ShortcutAction::PickColour => &mut self.pick_colour,
+            ShortcutAction::History => &mut self.history,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CaptureDefaults {
+    pub window_snapping: bool,
+    pub crosshair_guides: bool,
+    pub enter_action: EnterAction,
+}
+
+impl Default for CaptureDefaults {
+    fn default() -> Self {
+        Self {
+            window_snapping: true,
+            crosshair_guides: true,
+            enter_action: EnterAction::Copy,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AnnotationDefaults {
+    pub tool: ToolKind,
+    /// `#rrggbb`.
+    pub colour: String,
+    pub stroke: Stroke,
+    pub remember_last_used: bool,
+}
+
+impl Default for AnnotationDefaults {
+    fn default() -> Self {
+        Self {
+            tool: ToolKind::Arrow,
+            colour: PALETTE[0].into(),
+            stroke: Stroke::Medium,
+            remember_last_used: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecordingDefaults {
+    pub system_audio: bool,
+    pub microphone: bool,
+    /// PipeWire node name, or `None` for the system default.
+    pub microphone_device: Option<String>,
+    pub fps: u32,
+    pub countdown: bool,
+}
+
+impl Default for RecordingDefaults {
+    fn default() -> Self {
+        Self {
+            system_audio: true,
+            microphone: false,
+            microphone_device: None,
+            fps: 30,
+            countdown: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GifDefaults {
+    pub fps: u32,
+    pub width: GifWidth,
+    pub loop_forever: bool,
+}
+
+impl Default for GifDefaults {
+    fn default() -> Self {
+        Self {
+            fps: 15,
+            width: GifWidth::W640,
+            loop_forever: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuickAccess {
+    pub show_after_capture: bool,
+    pub auto_dismiss: AutoDismiss,
+    pub corner: Corner,
+    pub play_on_hover: bool,
+    pub gif: GifDefaults,
+}
+
+impl Default for QuickAccess {
+    fn default() -> Self {
+        Self {
+            show_after_capture: true,
+            auto_dismiss: AutoDismiss::S10,
+            corner: Corner::BottomLeft,
+            play_on_hover: true,
+            gif: GifDefaults::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Files {
+    /// May start with `~`.
+    pub screenshots_dir: String,
+    pub recordings_dir: String,
+    pub screenshot_pattern: String,
+    pub recording_pattern: String,
+    pub editor_format: ImageFormat,
+    pub jpg_quality: u8,
+}
+
+impl Default for Files {
+    fn default() -> Self {
+        Self {
+            screenshots_dir: "~/Pictures/Recap".into(),
+            recordings_dir: "~/Videos/Recap".into(),
+            screenshot_pattern: naming::DEFAULT_SCREENSHOT_PATTERN.into(),
+            recording_pattern: naming::DEFAULT_RECORDING_PATTERN.into(),
+            editor_format: ImageFormat::Png,
+            jpg_quality: 92,
+        }
+    }
+}
+
+impl Files {
+    pub fn screenshots_path(&self) -> PathBuf {
+        naming::expand_tilde(&self.screenshots_dir)
+    }
+
+    pub fn recordings_path(&self) -> PathBuf {
+        naming::expand_tilde(&self.recordings_dir)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextColour {
+    /// Tesseract language codes, e.g. `eng`.
+    pub ocr_languages: Vec<String>,
+    pub colour_format: ColourFormat,
+}
+
+impl Default for TextColour {
+    fn default() -> Self {
+        Self {
+            ocr_languages: vec!["eng".into()],
+            colour_format: ColourFormat::Hex,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HistoryPrefs {
+    pub limit: u32,
+    pub keep_copied: bool,
+}
+
+impl Default for HistoryPrefs {
+    fn default() -> Self {
+        Self {
+            limit: 50,
+            keep_copied: true,
+        }
+    }
+}
+
+pub const HISTORY_LIMITS: [u32; 5] = [10, 25, 50, 100, 250];
+
+/// All settings: one sub-struct per section of the Settings window.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub version: u32,
+    pub general: General,
+    pub shortcuts: Shortcuts,
+    pub capture: CaptureDefaults,
+    pub annotation: AnnotationDefaults,
+    pub recording: RecordingDefaults,
+    pub quick_access: QuickAccess,
+    pub files: Files,
+    pub text_colour: TextColour,
+    pub history: HistoryPrefs,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            version: SETTINGS_VERSION,
+            general: General::default(),
+            shortcuts: Shortcuts::default(),
+            capture: CaptureDefaults::default(),
+            annotation: AnnotationDefaults::default(),
+            recording: RecordingDefaults::default(),
+            quick_access: QuickAccess::default(),
+            files: Files::default(),
+            text_colour: TextColour::default(),
+            history: HistoryPrefs::default(),
+        }
+    }
+}
+
+/// Sections of the Settings window, for "Reset section" and deep links.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingsSection {
+    General,
+    Shortcuts,
+    Capture,
+    Annotation,
+    Recording,
+    QuickAccess,
+    Files,
+    TextColour,
+    History,
+    About,
+}
+
+impl SettingsSection {
+    pub const ALL: [SettingsSection; 10] = [
+        SettingsSection::General,
+        SettingsSection::Shortcuts,
+        SettingsSection::Capture,
+        SettingsSection::Annotation,
+        SettingsSection::Recording,
+        SettingsSection::QuickAccess,
+        SettingsSection::Files,
+        SettingsSection::TextColour,
+        SettingsSection::History,
+        SettingsSection::About,
+    ];
+
+    /// Identifier used on the command line and in QML (`quick-access`, `text-colour`…).
+    pub const fn id(self) -> &'static str {
+        match self {
+            SettingsSection::General => "general",
+            SettingsSection::Shortcuts => "shortcuts",
+            SettingsSection::Capture => "capture",
+            SettingsSection::Annotation => "annotation",
+            SettingsSection::Recording => "recording",
+            SettingsSection::QuickAccess => "quick-access",
+            SettingsSection::Files => "files",
+            SettingsSection::TextColour => "text-colour",
+            SettingsSection::History => "history",
+            SettingsSection::About => "about",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.id() == id)
+    }
+}
+
+impl Settings {
+    /// Put one section (or everything) back to defaults.
+    pub fn reset(&mut self, section: Option<SettingsSection>) {
+        let d = Settings::default();
+        match section {
+            None => *self = d,
+            Some(SettingsSection::General) => self.general = d.general,
+            Some(SettingsSection::Shortcuts) => self.shortcuts = d.shortcuts,
+            Some(SettingsSection::Capture) => self.capture = d.capture,
+            Some(SettingsSection::Annotation) => self.annotation = d.annotation,
+            Some(SettingsSection::Recording) => self.recording = d.recording,
+            Some(SettingsSection::QuickAccess) => self.quick_access = d.quick_access,
+            Some(SettingsSection::Files) => self.files = d.files,
+            Some(SettingsSection::TextColour) => self.text_colour = d.text_colour,
+            Some(SettingsSection::History) => self.history = d.history,
+            Some(SettingsSection::About) => {}
+        }
+    }
+
+    /// Check every rule. The first problem is returned.
+    pub fn validate(&self) -> Result<(), Invalid> {
+        // Shortcuts: each well-formed, none used twice.
+        let mut seen: Vec<(String, ShortcutAction)> = Vec::new();
+        for action in ShortcutAction::ALL {
+            let Some(s) = self.shortcuts.get(action) else {
+                continue;
+            };
+            let norm = normalize_shortcut(s).map_err(|e| Invalid::shortcut(action, e))?;
+            if let Some((_, other)) = seen.iter().find(|(k, _)| *k == norm) {
+                return Err(Invalid::shortcut(
+                    action,
+                    format!("Used by {}", other.label()),
+                ));
+            }
+            seen.push((norm, action));
+        }
+
+        if !is_hex_colour(&self.annotation.colour) {
+            return Err(Invalid::new("annotation.colour", "Not a #rrggbb colour"));
+        }
+        if !matches!(self.recording.fps, 30 | 60) {
+            return Err(Invalid::new("recording.fps", "Frame rate must be 30 or 60"));
+        }
+        if !matches!(self.quick_access.gif.fps, 10 | 15 | 24) {
+            return Err(Invalid::new(
+                "quick_access.gif.fps",
+                "GIF frame rate must be 10, 15 or 24",
+            ));
+        }
+
+        let pattern = |field: &'static str, p: &str| {
+            naming::validate_pattern(p)
+                .map_err(|e: PatternError| Invalid::new(field, e.to_string()))
+        };
+        pattern("files.screenshot_pattern", &self.files.screenshot_pattern)?;
+        pattern("files.recording_pattern", &self.files.recording_pattern)?;
+        if self.files.screenshots_dir.trim().is_empty() {
+            return Err(Invalid::new("files.screenshots_dir", "Choose a folder"));
+        }
+        if self.files.recordings_dir.trim().is_empty() {
+            return Err(Invalid::new("files.recordings_dir", "Choose a folder"));
+        }
+        if !(50..=100).contains(&self.files.jpg_quality) {
+            return Err(Invalid::new(
+                "files.jpg_quality",
+                "JPG quality must be between 50 and 100",
+            ));
+        }
+
+        if self.text_colour.ocr_languages.is_empty() {
+            return Err(Invalid::new(
+                "text_colour.ocr_languages",
+                "Choose at least one language",
+            ));
+        }
+        if !HISTORY_LIMITS.contains(&self.history.limit) {
+            return Err(Invalid::new(
+                "history.limit",
+                "History limit must be 10, 25, 50, 100 or 250",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// A rejected change. `field` is the dotted path (`files.jpg_quality`); `message` is shown
+/// to the user as is.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{field}: {message}")]
+pub struct Invalid {
+    pub field: String,
+    pub message: String,
+}
+
+impl Invalid {
+    pub fn new(field: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            field: field.into(),
+            message: message.into(),
+        }
+    }
+
+    fn shortcut(action: ShortcutAction, message: impl Into<String>) -> Self {
+        let key = serde_plain_name(action);
+        Self::new(format!("shortcuts.{key}"), message)
+    }
+}
+
+fn serde_plain_name(action: ShortcutAction) -> &'static str {
+    match action {
+        ShortcutAction::CaptureMenu => "capture_menu",
+        ShortcutAction::Screenshot => "screenshot",
+        ShortcutAction::Record => "record",
+        ShortcutAction::GrabText => "grab_text",
+        ShortcutAction::PickColour => "pick_colour",
+        ShortcutAction::History => "history",
+    }
+}
+
+fn is_hex_colour(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shortcuts
+// ---------------------------------------------------------------------------------------------
+
+const MODIFIERS: [&str; 4] = ["Ctrl", "Alt", "Shift", "Super"];
+
+/// Keys that may be bound without a modifier (FEATURES › 07 › Shortcut recorder).
+fn is_lone_key(key: &str) -> bool {
+    matches!(key, "Print" | "Pause" | "ScrollLock" | "Insert")
+        || key
+            .strip_prefix('F')
+            .and_then(|n| n.parse::<u8>().ok())
+            .is_some_and(|n| (1..=12).contains(&n))
+}
+
+/// Parse `Super+Shift+R` into canonical form (modifiers in fixed order, then the key).
+/// Errors carry the message the Settings window shows.
+pub fn normalize_shortcut(s: &str) -> Result<String, String> {
+    let parts: Vec<&str> = s.split('+').map(str::trim).collect();
+    let (key, mods) = parts.split_last().ok_or("Press a key")?;
+    if key.is_empty() || MODIFIERS.contains(key) {
+        return Err("Press a key".into());
+    }
+    let mut have = [false; 4];
+    for m in mods {
+        let i = MODIFIERS
+            .iter()
+            .position(|x| x == m)
+            .ok_or_else(|| format!("Unknown modifier {m}"))?;
+        have[i] = true;
+    }
+    if !have.iter().any(|h| *h) && !is_lone_key(key) {
+        return Err("Add Ctrl, Alt, Shift or Super".into());
+    }
+    let mut out: Vec<&str> = MODIFIERS
+        .iter()
+        .zip(have)
+        .filter_map(|(m, h)| h.then_some(*m))
+        .collect();
+    out.push(key);
+    Ok(out.join("+"))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Store
+// ---------------------------------------------------------------------------------------------
+
+/// What happened while loading settings from disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadOutcome {
+    /// File read and valid.
+    Loaded,
+    /// No file yet: defaults.
+    Missing,
+    /// File unreadable or invalid: defaults are used and the broken file was kept at `backup`.
+    Broken { reason: String, backup: PathBuf },
+}
+
+/// The single owner of the settings (architecture §04 › Settings store).
+pub struct SettingsStore {
+    tx: watch::Sender<Arc<Settings>>,
+    /// Serialises `update`/`reset` so read-modify-write cannot interleave.
+    write_lock: Mutex<()>,
+    persist: Option<Persister>,
+}
+
+impl SettingsStore {
+    /// An in-memory store with defaults; nothing is written to disk.
+    pub fn in_memory() -> Self {
+        Self::with_settings(Settings::default())
+    }
+
+    pub fn with_settings(settings: Settings) -> Self {
+        let (tx, _) = watch::channel(Arc::new(settings));
+        Self {
+            tx,
+            write_lock: Mutex::new(()),
+            persist: None,
+        }
+    }
+
+    /// Load `path` (see [`LoadOutcome`]) and write every later change back to it,
+    /// debounced by `debounce` (architecture: ~300 ms).
+    pub fn open(path: impl Into<PathBuf>, debounce: Duration) -> (Self, LoadOutcome) {
+        let path = path.into();
+        let (settings, outcome) = load_file(&path);
+        let mut store = Self::with_settings(settings);
+        store.persist = Some(Persister::spawn(path, debounce, store.tx.subscribe()));
+        (store, outcome)
+    }
+
+    /// A cheap snapshot.
+    pub fn get(&self) -> Arc<Settings> {
+        self.tx.borrow().clone()
+    }
+
+    /// Change settings: `f` edits a copy, which is validated and then committed.
+    /// On error nothing changes. Returns whether anything actually changed.
+    pub fn update(&self, f: impl FnOnce(&mut Settings)) -> Result<bool, Invalid> {
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = (*self.get()).clone();
+        f(&mut next);
+        next.version = SETTINGS_VERSION;
+        next.validate()?;
+        Ok(self.commit(next))
+    }
+
+    /// Reset a section, or everything with `None`.
+    pub fn reset(&self, section: Option<SettingsSection>) {
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = (*self.get()).clone();
+        next.reset(section);
+        self.commit(next);
+    }
+
+    pub fn subscribe(&self) -> watch::Receiver<Arc<Settings>> {
+        self.tx.subscribe()
+    }
+
+    /// Write pending changes now (e.g. on quit). No-op for in-memory stores.
+    pub fn flush(&self) -> std::io::Result<()> {
+        match &self.persist {
+            Some(p) => save_file(&p.path, &self.get()),
+            None => Ok(()),
+        }
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.persist.as_ref().map(|p| p.path.as_path())
+    }
+
+    fn commit(&self, next: Settings) -> bool {
+        self.tx.send_if_modified(|cur| {
+            if **cur == next {
+                false
+            } else {
+                *cur = Arc::new(next);
+                true
+            }
+        })
+    }
+}
+
+impl Drop for SettingsStore {
+    fn drop(&mut self) {
+        if let Some(p) = self.persist.take() {
+            p.stop();
+        }
+    }
+}
+
+/// Background writer: waits for changes, then writes once nothing changed for `debounce`.
+struct Persister {
+    path: PathBuf,
+    stop_tx: mpsc::Sender<()>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Persister {
+    fn spawn(path: PathBuf, debounce: Duration, mut rx: watch::Receiver<Arc<Settings>>) -> Self {
+        // The watch channel is async; bridge it to a blocking loop with a tiny poll.
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        let thread_path = path.clone();
+        let poll = debounce
+            .min(Duration::from_millis(50))
+            .max(Duration::from_millis(5));
+        let thread = std::thread::Builder::new()
+            .name("recap-settings-writer".into())
+            .spawn(move || {
+                let mut dirty_since: Option<std::time::Instant> = None;
+                loop {
+                    let stopping = match stop_rx.recv_timeout(poll) {
+                        Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => true,
+                        Err(mpsc::RecvTimeoutError::Timeout) => false,
+                    };
+                    if rx.has_changed().unwrap_or(false) {
+                        rx.borrow_and_update();
+                        dirty_since = Some(std::time::Instant::now());
+                    }
+                    let due = dirty_since.is_some_and(|t| t.elapsed() >= debounce);
+                    if dirty_since.is_some() && (due || stopping) {
+                        let snapshot = rx.borrow().clone();
+                        if let Err(e) = save_file(&thread_path, &snapshot) {
+                            eprintln!("recap: could not save settings: {e}");
+                        }
+                        dirty_since = None;
+                    }
+                    if stopping {
+                        break;
+                    }
+                }
+            })
+            .expect("spawn settings writer");
+        Self {
+            path,
+            stop_tx,
+            thread: Some(thread),
+        }
+    }
+
+    fn stop(mut self) {
+        let _ = self.stop_tx.send(());
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+fn load_file(path: &Path) -> (Settings, LoadOutcome) {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return (Settings::default(), LoadOutcome::Missing);
+        }
+        Err(e) => return broken(path, e.to_string()),
+    };
+    match toml::from_str::<Settings>(&text) {
+        Ok(s) if s.version > SETTINGS_VERSION => broken(
+            path,
+            format!("written by a newer Recap (version {})", s.version),
+        ),
+        Ok(s) => match s.validate() {
+            Ok(()) => (s, LoadOutcome::Loaded),
+            Err(e) => broken(path, e.to_string()),
+        },
+        Err(e) => broken(path, e.message().to_owned()),
+    }
+}
+
+fn broken(path: &Path, reason: String) -> (Settings, LoadOutcome) {
+    let backup = path.with_extension("toml.bak");
+    let _ = std::fs::copy(path, &backup);
+    (Settings::default(), LoadOutcome::Broken { reason, backup })
+}
+
+/// Atomic write: temp file in the same directory, then rename.
+fn save_file(path: &Path, settings: &Settings) -> std::io::Result<()> {
+    let text = toml::to_string_pretty(settings).map_err(std::io::Error::other)?;
+    crate::fsutil::write_atomic(path, text.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_match_features() {
+        let s = Settings::default();
+        assert!(s.validate().is_ok());
+        assert_eq!(s.shortcuts.capture_menu.as_deref(), Some("Print"));
+        assert_eq!(s.annotation.colour, "#ff4d5e");
+        assert_eq!(s.annotation.stroke.width(), 4);
+        assert!(s.recording.system_audio && !s.recording.microphone);
+        assert_eq!(
+            s.quick_access.auto_dismiss.duration(),
+            Some(Duration::from_secs(10))
+        );
+        assert_eq!(s.quick_access.gif.fps, 15);
+        assert_eq!(s.files.jpg_quality, 92);
+        assert_eq!(s.history.limit, 50);
+    }
+
+    #[test]
+    fn shortcut_rules() {
+        assert_eq!(
+            normalize_shortcut("Shift+Super+R").unwrap(),
+            "Shift+Super+R"
+        );
+        assert_eq!(
+            normalize_shortcut("Super+Shift+R").unwrap(),
+            "Shift+Super+R"
+        );
+        assert_eq!(normalize_shortcut("Print").unwrap(), "Print");
+        assert_eq!(normalize_shortcut("F12").unwrap(), "F12");
+        assert!(normalize_shortcut("F13").is_err());
+        assert!(normalize_shortcut("R").is_err());
+        assert!(normalize_shortcut("Ctrl+Shift").is_err());
+        assert!(normalize_shortcut("Hyper+R").is_err());
+    }
+
+    #[test]
+    fn duplicate_shortcut_rejected() {
+        let store = SettingsStore::in_memory();
+        let err = store
+            .update(|s| s.shortcuts.record = Some("Shift+Super+T".into()))
+            .unwrap_err();
+        assert_eq!(err.field, "shortcuts.grab_text");
+        assert_eq!(err.message, "Used by Record");
+        // Nothing changed.
+        assert_eq!(
+            store.get().shortcuts.record.as_deref(),
+            Some("Super+Shift+R")
+        );
+    }
+
+    #[test]
+    fn validation_rules() {
+        let store = SettingsStore::in_memory();
+        assert!(store.update(|s| s.files.jpg_quality = 49).is_err());
+        assert!(
+            store
+                .update(|s| s.files.screenshot_pattern = "a/b".into())
+                .is_err()
+        );
+        assert!(
+            store
+                .update(|s| s.files.recording_pattern = "".into())
+                .is_err()
+        );
+        assert!(
+            store
+                .update(|s| s.text_colour.ocr_languages.clear())
+                .is_err()
+        );
+        assert!(store.update(|s| s.history.limit = 7).is_err());
+        assert!(
+            store
+                .update(|s| s.annotation.colour = "red".into())
+                .is_err()
+        );
+        assert_eq!(store.update(|s| s.files.jpg_quality = 80), Ok(true));
+        assert_eq!(store.update(|s| s.files.jpg_quality = 80), Ok(false));
+    }
+
+    #[test]
+    fn subscribers_see_changes() {
+        let store = SettingsStore::in_memory();
+        let mut rx = store.subscribe();
+        store.update(|s| s.recording.microphone = true).unwrap();
+        assert!(rx.has_changed().unwrap());
+        assert!(rx.borrow_and_update().recording.microphone);
+    }
+
+    #[test]
+    fn reset_section_only() {
+        let store = SettingsStore::in_memory();
+        store
+            .update(|s| {
+                s.recording.microphone = true;
+                s.general.toasts = false;
+            })
+            .unwrap();
+        store.reset(Some(SettingsSection::Recording));
+        assert!(!store.get().recording.microphone);
+        assert!(!store.get().general.toasts);
+        store.reset(None);
+        assert_eq!(*store.get(), Settings::default());
+    }
+
+    #[test]
+    fn toml_round_trip() {
+        let mut s = Settings::default();
+        s.quick_access.auto_dismiss = AutoDismiss::Never;
+        s.quick_access.gif.width = GifWidth::Full;
+        s.shortcuts.history = None;
+        let text = toml::to_string_pretty(&s).unwrap();
+        assert!(text.contains("auto_dismiss = \"never\""));
+        assert_eq!(toml::from_str::<Settings>(&text).unwrap(), s);
+    }
+
+    #[test]
+    fn partial_file_fills_defaults() {
+        let s: Settings = toml::from_str("[general]\ntoasts = false\n").unwrap();
+        assert!(!s.general.toasts);
+        assert!(s.general.launch_at_login);
+        assert_eq!(s.history.limit, 50);
+    }
+
+    #[test]
+    fn open_missing_broken_and_persist() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recap/settings.toml");
+
+        let (store, outcome) = SettingsStore::open(&path, Duration::from_millis(20));
+        assert_eq!(outcome, LoadOutcome::Missing);
+        store.update(|s| s.files.jpg_quality = 77).unwrap();
+        drop(store); // flushes
+        let (store, outcome) = SettingsStore::open(&path, Duration::from_millis(20));
+        assert_eq!(outcome, LoadOutcome::Loaded);
+        assert_eq!(store.get().files.jpg_quality, 77);
+        drop(store);
+
+        std::fs::write(&path, "this is = = not toml").unwrap();
+        let (store, outcome) = SettingsStore::open(&path, Duration::from_millis(20));
+        assert!(matches!(outcome, LoadOutcome::Broken { .. }));
+        assert_eq!(*store.get(), Settings::default());
+        assert!(path.with_extension("toml.bak").exists());
+
+        std::fs::write(&path, "[files]\njpg_quality = 3\n").unwrap();
+        let (_, outcome) = SettingsStore::open(&path, Duration::from_millis(20));
+        assert!(matches!(outcome, LoadOutcome::Broken { reason, .. } if reason.contains("JPG")));
+    }
+
+    #[test]
+    fn debounced_write_happens() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let (store, _) = SettingsStore::open(&path, Duration::from_millis(30));
+        store.update(|s| s.general.toasts = false).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while !path.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("toasts = false"));
+    }
+}
+
+/// Unset shortcuts are written as `""` so they survive a reload (a missing key would
+/// fall back to the default).
+mod unset_as_empty {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &Option<String>, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(v.as_deref().unwrap_or(""))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok((!s.trim().is_empty()).then_some(s))
+    }
+}

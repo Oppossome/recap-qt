@@ -1,0 +1,204 @@
+//! Still images: [`Frame`], monitor [`Output`]s and the [`FrozenDesktop`].
+
+use std::sync::Arc;
+
+use crate::geometry::{PxPoint, PxRect, PxSize, Scale};
+
+/// An RGBA8 image, straight (non-premultiplied) alpha, rows packed with no padding.
+///
+/// Pixel data is shared (`Arc<[u8]>`), so cloning a frame and sending it to another
+/// thread is cheap (architecture §06).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Frame {
+    size: PxSize,
+    data: Arc<[u8]>,
+}
+
+impl std::fmt::Debug for Frame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Frame")
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("frame data is {actual} bytes, expected {expected} for {width}×{height} RGBA")]
+pub struct FrameSizeMismatch {
+    pub width: u32,
+    pub height: u32,
+    pub expected: usize,
+    pub actual: usize,
+}
+
+impl Frame {
+    pub const BYTES_PER_PIXEL: usize = 4;
+
+    pub fn new(size: PxSize, data: impl Into<Arc<[u8]>>) -> Result<Self, FrameSizeMismatch> {
+        let data = data.into();
+        let expected = size.width as usize * size.height as usize * Self::BYTES_PER_PIXEL;
+        if data.len() != expected {
+            return Err(FrameSizeMismatch {
+                width: size.width,
+                height: size.height,
+                expected,
+                actual: data.len(),
+            });
+        }
+        Ok(Self { size, data })
+    }
+
+    /// A frame filled with one colour.
+    pub fn filled(size: PxSize, rgba: [u8; 4]) -> Self {
+        let n = size.width as usize * size.height as usize;
+        let data: Vec<u8> = rgba.iter().copied().cycle().take(n * 4).collect();
+        Self {
+            size,
+            data: data.into(),
+        }
+    }
+
+    pub fn size(&self) -> PxSize {
+        self.size
+    }
+
+    pub fn width(&self) -> u32 {
+        self.size.width
+    }
+
+    pub fn height(&self) -> u32 {
+        self.size.height
+    }
+
+    pub fn data(&self) -> &[u8] {
+        &self.data
+    }
+
+    pub fn stride(&self) -> usize {
+        self.size.width as usize * Self::BYTES_PER_PIXEL
+    }
+
+    /// The RGBA value at `p`, or `None` outside the frame.
+    pub fn pixel(&self, p: PxPoint) -> Option<[u8; 4]> {
+        if p.x < 0 || p.y < 0 || p.x as u32 >= self.size.width || p.y as u32 >= self.size.height {
+            return None;
+        }
+        let i = p.y as usize * self.stride() + p.x as usize * 4;
+        Some([
+            self.data[i],
+            self.data[i + 1],
+            self.data[i + 2],
+            self.data[i + 3],
+        ])
+    }
+
+    /// Copy out a region (clipped to the frame). Returns `None` if nothing is left.
+    pub fn crop(&self, region: PxRect) -> Option<Frame> {
+        let bounds = PxRect::new(0, 0, self.size.width, self.size.height);
+        let r = region.intersect(&bounds)?;
+        let row_bytes = r.width as usize * 4;
+        let mut out = Vec::with_capacity(row_bytes * r.height as usize);
+        for y in r.y..r.bottom() {
+            let start = y as usize * self.stride() + r.x as usize * 4;
+            out.extend_from_slice(&self.data[start..start + row_bytes]);
+        }
+        Some(Frame {
+            size: r.size(),
+            data: out.into(),
+        })
+    }
+}
+
+/// One monitor.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Output {
+    /// Connector name, e.g. `DP-1`.
+    pub name: String,
+    /// Position and size in the global desktop, in device pixels.
+    pub geometry: PxRect,
+    /// Logical ↔ device pixel factor.
+    pub scale: Scale,
+}
+
+/// One still image per output, all taken at the same instant (architecture §04).
+///
+/// Shared by the Capture menu (01), the capture tool (02), OCR and colour pick.
+#[derive(Debug, Clone)]
+pub struct FrozenDesktop {
+    pub screens: Vec<FrozenScreen>,
+}
+
+#[derive(Debug, Clone)]
+pub struct FrozenScreen {
+    pub output: Output,
+    pub frame: Frame,
+}
+
+impl FrozenDesktop {
+    /// The screen whose output contains the global point `p`.
+    pub fn screen_at(&self, p: PxPoint) -> Option<&FrozenScreen> {
+        self.screens.iter().find(|s| s.output.geometry.contains(p))
+    }
+
+    pub fn screen(&self, name: &str) -> Option<&FrozenScreen> {
+        self.screens.iter().find(|s| s.output.name == name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gradient(w: u32, h: u32) -> Frame {
+        let mut d = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                d.extend_from_slice(&[x as u8, y as u8, 0, 255]);
+            }
+        }
+        Frame::new(PxSize::new(w, h), d).unwrap()
+    }
+
+    #[test]
+    fn rejects_wrong_length() {
+        assert!(Frame::new(PxSize::new(2, 2), vec![0u8; 15]).is_err());
+    }
+
+    #[test]
+    fn pixel_lookup() {
+        let f = gradient(4, 3);
+        assert_eq!(f.pixel(PxPoint::new(3, 2)), Some([3, 2, 0, 255]));
+        assert_eq!(f.pixel(PxPoint::new(4, 0)), None);
+        assert_eq!(f.pixel(PxPoint::new(-1, 0)), None);
+    }
+
+    #[test]
+    fn crop_clips() {
+        let f = gradient(10, 10);
+        let c = f.crop(PxRect::new(8, 7, 5, 5)).unwrap();
+        assert_eq!(c.size(), PxSize::new(2, 3));
+        assert_eq!(c.pixel(PxPoint::new(0, 0)), Some([8, 7, 0, 255]));
+        assert_eq!(c.pixel(PxPoint::new(1, 2)), Some([9, 9, 0, 255]));
+        assert!(f.crop(PxRect::new(20, 20, 5, 5)).is_none());
+    }
+
+    #[test]
+    fn frozen_screen_lookup() {
+        let mk = |name: &str, x| FrozenScreen {
+            output: Output {
+                name: name.into(),
+                geometry: PxRect::new(x, 0, 100, 100),
+                scale: Scale(1.0),
+            },
+            frame: Frame::filled(PxSize::new(100, 100), [0, 0, 0, 255]),
+        };
+        let d = FrozenDesktop {
+            screens: vec![mk("DP-1", 0), mk("DP-2", 100)],
+        };
+        assert_eq!(
+            d.screen_at(PxPoint::new(150, 10)).unwrap().output.name,
+            "DP-2"
+        );
+        assert!(d.screen_at(PxPoint::new(250, 10)).is_none());
+    }
+}

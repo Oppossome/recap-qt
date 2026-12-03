@@ -5,9 +5,19 @@
 
 let
   qt = pkgs.qt6;
+  # qmake from qtbase only knows qtbase. cxx-qt-build asks qmake where every module
+  # lives, so point it at one merged tree with all the modules we link.
+  qtEnv = qt.env "recap-qt-${qt.qtbase.version}" [
+    qt.qtdeclarative
+    qt.qtwayland
+    qt.qtsvg
+  ];
 in
 pkgs.mkShell {
   name = "recap-dev";
+
+  # Debug C++ (cxx-qt, moc) is built without -O; fortify would warn on every file.
+  hardeningDisable = [ "fortify" ];
 
   nativeBuildInputs = with pkgs; [
     # Rust toolchain
@@ -48,15 +58,15 @@ pkgs.mkShell {
   # bindgen needs libclang
   LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
 
-  # cxx-qt locates Qt through qmake
-  QMAKE = "${qt.qtbase}/bin/qmake";
-
   # Tesseract language data
   TESSDATA_PREFIX = "${pkgs.tesseract}/share/tessdata";
 
   RUST_BACKTRACE = "1";
 
   shellHook = ''
+    # cxx-qt locates Qt through qmake. Set here because the Qt setup hook overwrites
+    # QMAKE with qtbase's own qmake.
+    export QMAKE="${qtEnv}/bin/qmake"
     # Let `cargo run` find Qt plugins and QML modules without wrapping the binary
     export QT_PLUGIN_PATH="${qt.qtbase}/${qt.qtbase.qtPluginPrefix}:${qt.qtwayland}/${qt.qtbase.qtPluginPrefix}:${qt.qtsvg}/${qt.qtbase.qtPluginPrefix}''${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
     export QML2_IMPORT_PATH="${qt.qtdeclarative}/${qt.qtbase.qtQmlPrefix}''${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}"
