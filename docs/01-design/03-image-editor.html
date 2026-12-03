@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recap · Image editor</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+  main { flex: 1; display: flex; min-height: 0; }
+  .rail { width: 60px; flex: none; display: flex; flex-direction: column; align-items: center; padding: 12px 0; background: var(--panel-solid); border-right: 1px solid var(--line); }
+  .rail .annot-bar { padding: 0; }
+  .stage {
+    flex: 1; position: relative; display: grid; place-items: center; overflow: hidden;
+    background: radial-gradient(circle at 1px 1px, rgba(255,255,255,.07) 1px, transparent 0) 0 0 / 18px 18px, #0b0c10;
+  }
+  .frame { display: grid; place-items: center; transition: background .2s; border-radius: 2px; }
+  .frame.on { box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+  #cv { display: block; touch-action: none; }
+  .stage-info { position: absolute; left: 14px; bottom: 12px; display: flex; gap: 12px; font: 12px var(--mono); color: var(--dim); }
+  .crop-bar { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 14px; }
+  .crop-bar .dims { font: 12px var(--mono); color: var(--muted); }
+  .drop { position: absolute; inset: 12px; border: 2px dashed var(--accent); border-radius: 16px; display: none; place-items: center; background: rgba(124,108,255,.08); font-weight: 600; z-index: 5; }
+  .stage.dragging .drop { display: grid; }
+
+  .side-head { display: flex; align-items: center; gap: 10px; padding: 16px 18px; border-bottom: 1px solid var(--line); }
+  .side-head .t { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
+  .side-head .t .i { color: var(--accent-2); }
+  .side.off .section.bz { opacity: .35; pointer-events: none; }
+  .grads { display: grid; grid-template-columns: repeat(6, 1fr); gap: 7px; }
+  .grads button { aspect-ratio: 1; border: 0; border-radius: 8px; cursor: pointer; background: var(--g); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }
+  .grads button.on { box-shadow: 0 0 0 2px var(--panel-solid), 0 0 0 4px var(--accent-2); }
+  .custom { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+  .custom label { color: var(--muted); width: 72px; }
+  .custom input[type=color] { width: 30px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+  .custom .arrow { color: var(--dim); }
+  .seg.full { display: flex; }
+  .seg.full button { flex: 1; }
+  .out { margin-top: 12px; font: 12px var(--mono); color: var(--muted); }
+  .side .btn.primary.wide { width: 100%; justify-content: center; margin-top: 14px; height: 36px; }
+  .presets-note { margin-top: 8px; font-size: 11px; color: var(--dim); }
+</style>
+</head>
+<body class="app" data-settings="annotation">
+<header class="topbar tips-below">
+  <div class="brand"><span class="logo"></span>Recap <span class="muted">Editor</span></div>
+  <div class="file"><b id="fname">Screenshot.png</b><span class="muted" id="fdims"></span></div>
+  <span class="spacer"></span>
+  <button class="ibtn" id="settingsBtn" data-icon="gear" data-tip="Settings   Ctrl+,"></button>
+  <button class="btn" id="openBtn" data-icon="folder">Open…</button>
+  <input type="file" id="file" accept="image/*" hidden>
+  <button class="btn" id="copyBtn" data-icon="copy">Copy</button>
+  <button class="btn primary" id="saveBtn" data-icon="save">Save</button>
+</header>
+<main>
+  <aside class="rail tips-right"><div id="tools"></div></aside>
+  <section class="stage" id="stage">
+    <div class="frame" id="frame"><canvas id="cv"></canvas></div>
+    <div class="crop-bar glass" id="cropBar" hidden>
+      <span class="dims" id="cropDims"></span>
+      <button class="btn" id="cropCancel">Cancel</button>
+      <button class="btn primary" id="cropApply" data-icon="check">Apply <kbd>Enter</kbd></button>
+    </div>
+    <div class="stage-info"><span id="zoom"></span><span>Paste or drop an image to edit it</span></div>
+    <div class="drop">Drop image to open</div>
+  </section>
+  <aside class="side" id="side">
+    <div class="side-head">
+      <span class="t" data-icon="sparkles">Beautify</span><span class="spacer"></span>
+      <label class="switch"><input type="checkbox" id="bOn" checked><i></i></label>
+    </div>
+    <div class="section bz">
+      <div class="label">Background</div>
+      <div class="grads" id="grads"></div>
+      <div class="custom"><label>Custom</label><input type="color" id="c1" value="#7c6cff"><span class="arrow">→</span><input type="color" id="c2" value="#ff7e9d"></div>
+      <div class="row" style="margin-top:8px"><label>Angle</label><input type="range" id="angle" min="0" max="360" value="135"><output id="angleO"></output></div>
+    </div>
+    <div class="section bz">
+      <div class="label">Frame</div>
+      <div class="row"><label>Padding</label><input type="range" id="pad" min="0" max="160" value="64"><output id="padO"></output></div>
+      <div class="row"><label>Corners</label><input type="range" id="radius" min="0" max="40" value="12"><output id="radiusO"></output></div>
+      <div class="row"><label>Shadow</label><input type="range" id="shadow" min="0" max="100" value="55"><output id="shadowO"></output></div>
+    </div>
+    <div class="section bz">
+      <div class="label">Aspect ratio</div>
+      <div class="seg full" id="aspect"><button class="on" data-r="auto">Auto</button><button data-r="16:9">16:9</button><button data-r="4:3">4:3</button><button data-r="1:1">1:1</button><button data-r="9:16">9:16</button></div>
+    </div>
+    <div class="section">
+      <div class="label">Export</div>
+      <div class="row"><label>Format</label><div class="seg" id="fmt"><button class="on" data-v="png">PNG</button><button data-v="jpg">JPG</button></div></div>
+      <div class="row"><label>Scale</label><div class="seg" id="scale"><button class="on" data-v="1">1×</button><button data-v="2">2×</button></div></div>
+      <div class="out" id="outSize"></div>
+      <button class="btn primary wide" id="saveBtn2" data-icon="save">Save image</button>
+    </div>
+  </aside>
+</main>
+
+<script src="ui.js"></script>
+<script src="desktop.js"></script>
+<script src="annotate.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const cv = $('#cv'), ctx = cv.getContext('2d');
+const stage = $('#stage'), frame = $('#frame');
+
+const GRADS = [
+  ['#7f53ac', '#647dee'], ['#ff7e5f', '#feb47b'], ['#2193b0', '#6dd5ed'], ['#11998e', '#38ef7d'],
+  ['#f857a6', '#ff5858'], ['#fc466b', '#3f5efb'], ['#e0c3fc', '#8ec5fc'], ['#f7971e', '#ffd200'],
+  ['#a18cd1', '#fbc2eb'], ['#0f2027', '#2c5364'], ['#ffecd2', '#fcb69f'], ['#434343', '#0a0a0a'],
+];
+const st = { grad: GRADS[0], ratio: 'auto', fmt: 'png', scale: 1 };
+let view = { s: 1 }, out = {};
+
+const ann = new Annot.Annotator({ canvas: cv, base: document.createElement('canvas'), onChange: render, tool: 'arrow' });
+Annot.buildToolbar($('#tools'), ann, {
+  tools: ['select', 'crop', 'pen', 'line', 'arrow', 'rect', 'ellipse', 'highlighter', 'text', 'step', 'pixelate'],
+  vertical: true, popDir: 'right',
+});
+
+/* ---------------- Rendering & layout ---------------- */
+function render() {
+  const b = ann.base;
+  if (cv.width !== b.width || cv.height !== b.height) { cv.width = b.width; cv.height = b.height; layout(); }
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.drawImage(b, 0, 0);
+  ann.drawShapes(ctx);
+}
+
+function gradCSS() { return `linear-gradient(${$('#angle').value}deg, ${st.grad[0]}, ${st.grad[1]})`; }
+
+function layout() {
+  const iw = ann.base.width, ih = ann.base.height;
+  if (!iw) return;
+  const k = Math.max(1, Math.max(iw, ih) / 1000);
+  const on = $('#bOn').checked;
+  const pad = on ? +$('#pad').value * k : 0;
+  let Wd = iw + pad * 2, Hd = ih + pad * 2;
+  if (on && st.ratio !== 'auto') {
+    const [a, c] = st.ratio.split(':').map(Number), R = a / c;
+    if (Wd / Hd < R) Wd = Hd * R; else Hd = Wd / R;
+  }
+  Wd = Math.round(Wd); Hd = Math.round(Hd);
+  const radius = +$('#radius').value * k, sh = +$('#shadow').value;
+  out = { W: Wd, H: Hd, iw, ih, k, on, radius, sh };
+
+  const sr = stage.getBoundingClientRect();
+  const s = Math.min(1, (sr.width - 80) / Wd, (sr.height - 90) / Hd);
+  view.s = s;
+  frame.style.width = Wd * s + 'px';
+  frame.style.height = Hd * s + 'px';
+  frame.style.background = on ? gradCSS() : 'transparent';
+  frame.classList.toggle('on', on);
+  cv.style.width = iw * s + 'px';
+  cv.style.height = ih * s + 'px';
+  cv.style.borderRadius = on ? radius * s + 'px' : '0';
+  cv.style.boxShadow = on && sh ? `0 ${sh * 0.3 * k * s}px ${sh * 1.2 * k * s}px rgba(0,0,0,${0.12 + sh * 0.005})` : 'none';
+
+  $('#zoom').textContent = Math.round(s * 100) + '%';
+  $('#fdims').textContent = `${iw} × ${ih}`;
+  $('#outSize').textContent = `Output  ${Wd * st.scale} × ${Hd * st.scale} px`;
+  $('#side').classList.toggle('off', !on);
+  for (const id of ['angle', 'pad', 'radius', 'shadow']) $('#' + id + 'O').textContent = $('#' + id).value + (id === 'angle' ? '°' : '');
+}
+
+/* ---------------- Beautify controls ---------------- */
+$('#grads').innerHTML = GRADS.map((g, i) => `<button data-i="${i}" style="--g:linear-gradient(135deg, ${g[0]}, ${g[1]})"></button>`).join('');
+function markGrad() { $('#grads').querySelectorAll('button').forEach((b) => b.classList.toggle('on', GRADS[+b.dataset.i] === st.grad)); }
+$('#grads').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  st.grad = GRADS[+b.dataset.i];
+  $('#c1').value = st.grad[0]; $('#c2').value = st.grad[1];
+  markGrad(); layout();
+});
+for (const id of ['c1', 'c2']) $('#' + id).addEventListener('input', () => { st.grad = [$('#c1').value, $('#c2').value]; markGrad(); layout(); });
+for (const id of ['angle', 'pad', 'radius', 'shadow', 'bOn']) $('#' + id).addEventListener('input', layout);
+function seg(id, key, after) {
+  $(id).addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    st[key] = b.dataset.r || b.dataset.v;
+    if (key === 'scale') st.scale = +st.scale;
+    $(id).querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    after && after();
+  });
+}
+seg('#aspect', 'ratio', layout); seg('#fmt', 'fmt', () => { $('#saveBtn2').lastChild.textContent = `Save ${st.fmt.toUpperCase()}`; }); seg('#scale', 'scale', layout);
+addEventListener('resize', layout);
+
+/* ---------------- Crop ---------------- */
+ann.sub((a) => {
+  const c = a.pendingCrop;
+  $('#cropBar').hidden = !c;
+  if (c) $('#cropDims').textContent = `${Math.round(c.w)} × ${Math.round(c.h)}`;
+});
+function applyCrop() {
+  const b = ann.base, p = ann.pendingCrop;
+  if (!p) return;
+  const x = Math.max(0, Math.round(p.x)), y = Math.max(0, Math.round(p.y));
+  const w = Math.min(b.width, Math.round(p.x + p.w)) - x, h = Math.min(b.height, Math.round(p.y + p.h)) - y;
+  if (w < 4 || h < 4) return;
+  ann.snapshot();
+  const nb = document.createElement('canvas');
+  nb.width = w; nb.height = h;
+  nb.getContext('2d').drawImage(b, x, y, w, h, 0, 0, w, h);
+  ann.shapes.forEach((s) => s.points.forEach((q) => { q.x -= x; q.y -= y; }));
+  ann.base = nb;
+  ann.pendingCrop = null;
+  ann.setTool('arrow');
+  UI.toast(`Cropped to ${w} × ${h}`, { icon: 'crop' });
+}
+$('#cropApply').addEventListener('click', applyCrop);
+$('#settingsBtn').addEventListener('click', () => UI.openSettings('annotation'));
+$('#cropCancel').addEventListener('click', () => { ann.pendingCrop = null; ann.emit(); render(); });
+window.addEventListener('keydown', (e) => {
+  if (/INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  if (e.key === 'Enter' && ann.pendingCrop) { e.preventDefault(); applyCrop(); }
+  if (e.key === 'Escape') { ann.pendingCrop = null; ann.selected = null; ann.emit(); render(); }
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
+  if (mod && e.key.toLowerCase() === 'c' && !window.getSelection().toString()) { e.preventDefault(); copy(); }
+});
+
+/* ---------------- Export ---------------- */
+function compose() {
+  ann.commitText();
+  const { W, H, iw, ih, k, on, radius, sh } = out;
+  const sc = st.scale;
+  const flat = document.createElement('canvas');
+  flat.width = iw; flat.height = ih;
+  const f = flat.getContext('2d');
+  f.drawImage(ann.base, 0, 0);
+  ann.drawShapes(f, { clean: true });
+  const c = document.createElement('canvas');
+  c.width = W * sc; c.height = H * sc;
+  const x = c.getContext('2d');
+  x.scale(sc, sc);
+  if (!on) { x.drawImage(flat, 0, 0); return c; }
+  const a = (+$('#angle').value * Math.PI) / 180;
+  const dx = Math.sin(a), dy = -Math.cos(a);
+  const len = Math.abs(W * dx) + Math.abs(H * dy);
+  const g = x.createLinearGradient(W / 2 - (dx * len) / 2, H / 2 - (dy * len) / 2, W / 2 + (dx * len) / 2, H / 2 + (dy * len) / 2);
+  g.addColorStop(0, st.grad[0]); g.addColorStop(1, st.grad[1]);
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  const ix = (W - iw) / 2, iy = (H - ih) / 2;
+  if (sh) {
+    x.save();
+    x.shadowColor = `rgba(0,0,0,${0.12 + sh * 0.005})`;
+    x.shadowBlur = sh * 1.2 * k; x.shadowOffsetY = sh * 0.3 * k;
+    x.beginPath(); x.roundRect(ix, iy, iw, ih, radius); x.fillStyle = '#000'; x.fill();
+    x.restore();
+  }
+  x.save(); x.beginPath(); x.roundRect(ix, iy, iw, ih, radius); x.clip(); x.drawImage(flat, ix, iy); x.restore();
+  return c;
+}
+function baseName() { return $('#fname').textContent.replace(/\.[a-z]+$/i, ''); }
+function save() {
+  const c = compose();
+  const type = st.fmt === 'jpg' ? 'image/jpeg' : 'image/png';
+  const a = document.createElement('a');
+  a.download = `${baseName()}-edited.${st.fmt}`;
+  a.href = c.toDataURL(type, 0.92);
+  a.click();
+  UI.toast(`Saved ${c.width} × ${c.height} → ~/Pictures/Recap/${a.download}`, { icon: 'save' });
+}
+async function copy() {
+  const c = compose();
+  try {
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    UI.toast(`Copied ${c.width} × ${c.height} to clipboard`);
+  } catch { UI.toast('Copied (clipboard blocked by browser)'); }
+}
+$('#saveBtn').addEventListener('click', save);
+$('#saveBtn2').addEventListener('click', save);
+$('#copyBtn').addEventListener('click', copy);
+
+/* ---------------- Loading images ---------------- */
+function setBase(c, name) {
+  ann.reset();
+  ann.base = c;
+  ann.unit = Math.max(1, Math.max(c.width, c.height) / 1000);
+  $('#fname').textContent = name;
+  cv.width = c.width; cv.height = c.height;
+  layout(); render(); ann.emit();
+}
+function loadSrc(src, name) {
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth; c.height = img.naturalHeight;
+    c.getContext('2d').drawImage(img, 0, 0);
+    setBase(c, name);
+  };
+  img.src = src;
+}
+function loadFile(file) {
+  if (!file || !file.type.startsWith('image/')) return;
+  const r = new FileReader();
+  r.onload = () => loadSrc(r.result, file.name || 'Pasted image.png');
+  r.readAsDataURL(file);
+}
+$('#openBtn').addEventListener('click', () => $('#file').click());
+$('#file').addEventListener('change', (e) => loadFile(e.target.files[0]));
+window.addEventListener('paste', (e) => {
+  const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/'));
+  if (item) loadFile(item.getAsFile());
+});
+stage.addEventListener('dragover', (e) => { e.preventDefault(); stage.classList.add('dragging'); });
+stage.addEventListener('dragleave', (e) => { if (e.target === stage || !stage.contains(e.relatedTarget)) stage.classList.remove('dragging'); });
+stage.addEventListener('drop', (e) => { e.preventDefault(); stage.classList.remove('dragging'); loadFile(e.dataTransfer.files[0]); });
+
+function loadDefault() {
+  // Crop the browser window out of the fake desktop, at 2x for crispness.
+  const S = 2, DW = 1600, DH = 1000;
+  const d = document.createElement('canvas');
+  d.width = DW * S; d.height = DH * S;
+  const dc = d.getContext('2d');
+  dc.setTransform(S, 0, 0, S, 0, 0);
+  const info = Desktop.draw(dc, DW, DH, { t: 14 });
+  const w = info.windows.find((x) => x.title.includes('Release'));
+  const c = document.createElement('canvas');
+  // stop above the terminal that overlaps the bottom of the browser window
+  const term = info.windows.find((x) => x.title.startsWith('zsh'));
+  const ch = term && term.y > w.y ? Math.min(w.h, term.y - w.y - 12) : w.h;
+  c.width = Math.round(w.w * S); c.height = Math.round(ch * S);
+  c.getContext('2d').drawImage(d, w.x * S, w.y * S, c.width, c.height, 0, 0, c.width, c.height);
+  setBase(c, `Screenshot ${UI.stamp()}.png`);
+  // A few sample annotations so the canvas isn't empty
+  const T = (s) => info.texts.find((t) => t.text === s);
+  const L = (x, y) => ({ x: (x - w.x) * S, y: (y - w.y) * S });
+  const title = T('Recap 0.4'), sub = T('Release notes · December 2026'), dl = T('Download for Linux');
+  const u = ann.unit, red = '#ff4d5e';
+  if (title && sub) {
+    ann.shapes.push({ type: 'rect', color: red, size: 4, u, points: [L(title.x - 10, title.y - 8), L(sub.x + sub.w + 12, sub.y + sub.h + 6)] });
+    ann.shapes.push({ type: 'step', color: red, size: 4, u, n: 1, points: [L(sub.x + sub.w + 12, title.y - 8)] });
+  }
+  if (dl) {
+    ann.shapes.push({ type: 'arrow', color: red, size: 4, u, points: [L(dl.x + dl.w + 150, dl.y - 40), L(dl.x + dl.w + 30, dl.y + 4)] });
+    ann.shapes.push({ type: 'step', color: red, size: 4, u, n: 2, points: [L(dl.x + dl.w + 166, dl.y - 52)] });
+  }
+  render();
+}
+
+const fromCapture = UI.unstash('recap:edit');
+if (fromCapture && UI.param('from')) loadSrc(fromCapture.src, fromCapture.name);
+else loadDefault();
+markGrad();
+</script>
+</body>
+</html>

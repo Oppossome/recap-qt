@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recap · Capture menu</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+  #overlay { z-index: 2; }
+  .flash { position: fixed; inset: 0; background: #fff; z-index: 5; pointer-events: none; animation: flash .35s ease-out forwards; }
+  @keyframes flash { from { opacity: .55; } to { opacity: 0; } }
+
+
+  .menu {
+    position: fixed; left: 50%; top: 50%; z-index: 10;
+    transform: translate(-50%, -50%) scale(.96); opacity: 0;
+    animation: pop .22s cubic-bezier(.2,.9,.3,1.2) .05s forwards;
+    padding: 12px; width: 560px;
+  }
+  @keyframes pop { to { transform: translate(-50%, -50%) scale(1); opacity: 1; } }
+  .modes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .mode {
+    position: relative; cursor: pointer; outline: none;
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    padding: 18px 8px 14px; border-radius: 12px; border: 1px solid transparent;
+    background: rgba(255,255,255,.03);
+    transition: background .12s, border-color .12s;
+  }
+  .mode:hover, .mode.sel { background: rgba(255,255,255,.07); }
+  .mode.sel { border-color: var(--tint); box-shadow: 0 0 0 3px var(--tint-bg); }
+  .mode .mi { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--tint-bg); color: var(--tint); }
+  .mode .mi .i { width: 24px; height: 24px; }
+  .mode b { font-size: 13px; font-weight: 600; }
+  .mode kbd { position: absolute; top: 8px; right: 8px; opacity: .7; }
+
+  .mode span { font-size: 11.5px; color: var(--muted); line-height: 1.35; text-align: center; margin-top: -4px; }
+
+  /* Audio toggles in the footer; tinted red while Record is selected */
+  .rec-audio { display: flex; align-items: center; gap: 4px; padding: 2px 2px 2px 8px; border-radius: 8px; transition: background .12s; }
+  .rec-audio .lbl { color: var(--dim); margin-right: 4px; }
+  .rec-audio.linked { background: rgba(255,77,94,.08); }
+  .rec-audio.linked .lbl { color: #ff8592; }
+  .aud { width: 28px; height: 24px; display: grid; place-items: center; border: 0; border-radius: 6px; background: rgba(255,255,255,.06); color: var(--dim); cursor: pointer; }
+  .aud .i { width: 15px; height: 15px; }
+  .aud:hover { color: var(--text); }
+  .aud.on { background: rgba(61,220,151,.16); color: var(--green); }
+
+  .menu-foot { display: flex; align-items: center; margin: 10px 2px 0; font-size: 12px; color: var(--dim); }
+  .foot-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--dim); font-size: 12px; cursor: pointer; }
+  .foot-btn:hover { color: var(--text); background: rgba(255,255,255,.06); }
+  .foot-btn .i { width: 15px; height: 15px; }
+  .foot-btn.icon { width: 28px; padding: 0; justify-content: center; }
+  .esc { display: inline-flex; align-items: center; gap: 5px; margin-right: 6px; }
+
+  @keyframes tick { from { transform: scale(1.25); opacity: 0; } 20% { opacity: 1; transform: scale(1); } to { opacity: .2; } }
+
+  /* OCR */
+  .ocr-panel { position: fixed; z-index: 15; width: 340px; padding: 0; overflow: hidden; }
+  .ocr-panel header { display: flex; align-items: center; gap: 8px; padding: 12px 12px 10px 14px; border-bottom: 1px solid var(--line); }
+  .ocr-panel header .i { color: var(--accent-2); }
+  .ocr-panel header b { font-weight: 600; }
+  .ocr-panel .lang { font-size: 11px; padding: 2px 6px; border-radius: 5px; background: rgba(255,255,255,.08); color: var(--muted); }
+  .ocr-panel textarea {
+    display: block; width: 100%; height: 170px; resize: vertical; margin: 0; padding: 12px 14px;
+    background: transparent; border: 0; outline: 0; color: var(--text); font: 12.5px/1.55 var(--mono); user-select: text;
+  }
+  .ocr-panel footer { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
+  .ocr-empty { padding: 22px 16px; color: var(--muted); text-align: center; }
+
+  /* Colour picker */
+  .loupe { position: fixed; z-index: 15; pointer-events: none; width: 154px; }
+  .loupe canvas { display: block; width: 154px; height: 154px; border-radius: 50%; box-shadow: 0 0 0 3px #fff, 0 0 0 4px rgba(0,0,0,.4), 0 14px 30px rgba(0,0,0,.45); }
+  .loupe .lbl { margin: 10px auto 0; width: max-content; display: flex; align-items: center; gap: 8px; padding: 5px 10px 5px 6px; border-radius: 8px; background: rgba(10,11,15,.9); font: 600 12px var(--mono); box-shadow: 0 6px 18px rgba(0,0,0,.4); }
+  .loupe .lbl i { width: 18px; height: 18px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.25); }
+  .picks { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 15; display: flex; align-items: center; gap: 12px; padding: 10px 12px; }
+  .picks .list { display: flex; gap: 6px; min-height: 30px; align-items: center; }
+  .picks .list:empty::before { content: "Click anywhere to pick a colour"; color: var(--muted); font-size: 12px; padding: 0 4px; }
+  .picks .p { width: 30px; height: 30px; border-radius: 8px; border: 0; cursor: pointer; box-shadow: inset 0 0 0 1px rgba(255,255,255,.2); position: relative; }
+  .picks .p:first-child { box-shadow: 0 0 0 2px var(--panel-solid), 0 0 0 4px var(--accent-2); }
+</style>
+</head>
+<body class="fullscreen">
+<canvas id="screen" class="screen"></canvas>
+<canvas id="overlay" class="screen"></canvas>
+<div class="flash"></div>
+
+<div class="menu glass" id="menu">
+  <div class="modes" id="modes">
+    <div class="mode" role="button" data-mode="shot" style="--tint:#a99dff;--tint-bg:rgba(124,108,255,.18)">
+      <div class="mi" data-icon="screenshot"></div><b>Screenshot</b><span>Region, window or full screen</span><kbd>1</kbd>
+    </div>
+    <div class="mode" role="button" data-mode="rec" style="--tint:#ff7a87;--tint-bg:rgba(255,77,94,.16)">
+      <div class="mi" data-icon="video"></div><b>Record</b><span>Video of an area, with audio</span><kbd>2</kbd>
+    </div>
+    <div class="mode" role="button" data-mode="ocr" style="--tint:#6cc4ff;--tint-bg:rgba(63,167,255,.16)">
+      <div class="mi" data-icon="ocr"></div><b>Grab text</b><span>OCR any text on screen</span><kbd>3</kbd>
+    </div>
+    <div class="mode" role="button" data-mode="color" style="--tint:#ffc65c;--tint-bg:rgba(255,176,46,.16)">
+      <div class="mi" data-icon="pipette"></div><b>Pick colour</b><span>Magnifier, copies HEX</span><kbd>4</kbd>
+    </div>
+  </div>
+  <div class="menu-foot tips-below">
+    <div class="rec-audio" id="audio"><span class="lbl">Audio</span><button class="aud" data-audio="sys"></button><button class="aud" data-audio="mic"></button></div>
+    <span class="spacer"></span>
+    <span class="esc"><kbd>Esc</kbd> cancel</span>
+    <button class="foot-btn icon" id="historyBtn" data-icon="clock" data-tip="History   H"></button>
+    <button class="foot-btn icon" id="settingsBtn" data-icon="gear" data-tip="Settings   Ctrl+,"></button>
+  </div>
+</div>
+
+<div class="hint glass" id="hint" hidden></div>
+<div class="ocr-panel glass" id="ocrPanel" hidden></div>
+<div class="loupe" id="loupe" hidden><canvas width="154" height="154"></canvas><div class="lbl"><i></i><span></span></div></div>
+<div class="picks glass" id="picks" hidden>
+  <div class="list" id="pickList"></div>
+  <div class="seg" id="fmt"><button data-f="hex">HEX</button><button data-f="rgb">RGB</button><button data-f="hsl">HSL</button></div>
+  <button class="btn" id="pickDone">Done <kbd>Esc</kbd></button>
+</div>
+
+<script src="ui.js"></script>
+<script src="desktop.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const dpr = Math.max(1, window.devicePixelRatio || 1);
+const screen = $('#screen'), overlay = $('#overlay');
+const sctx = screen.getContext('2d'), octx = overlay.getContext('2d');
+let W, H, info;
+let mode = 'menu';           // menu | ocr | color
+let selIdx = 0;
+// Audio and colour format are shared with Settings (07) through UI.setting.
+let audio = { sys: !!UI.setting('rec.sys', true), mic: !!UI.setting('rec.mic', false) };
+
+function setup() {
+  W = innerWidth; H = innerHeight;
+  for (const c of [screen, overlay]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  info = Desktop.draw(sctx, W, H, { t: 14, clock: '14:32' });
+  drawOverlay();
+}
+
+/* ---------------- Menu ---------------- */
+const modes = [...document.querySelectorAll('.mode')];
+function select(i) {
+  selIdx = (i + modes.length) % modes.length;
+  modes.forEach((m, j) => m.classList.toggle('sel', j === selIdx));
+  $('#audio').classList.toggle('linked', modes[selIdx].dataset.mode === 'rec');
+}
+modes.forEach((m, i) => {
+  m.addEventListener('mouseenter', () => select(i));
+  m.addEventListener('click', () => start(m.dataset.mode));
+});
+// Audio toggles sit in the footer: icon only, tooltip carries the name, state and key.
+function renderAudio() {
+  document.querySelectorAll('[data-audio]').forEach((c) => {
+    const on = audio[c.dataset.audio];
+    const sys = c.dataset.audio === 'sys';
+    c.classList.toggle('on', on);
+    c.dataset.tip = `${sys ? 'System audio' : 'Microphone'}: ${on ? 'on' : 'off'}   ${sys ? 'S' : 'M'}`;
+    c.innerHTML = UI.icon(sys ? (on ? 'speaker' : 'speakerOff') : (on ? 'mic' : 'micOff'));
+  });
+  UI.setSetting('rec.sys', audio.sys);
+  UI.setSetting('rec.mic', audio.mic);
+}
+document.querySelectorAll('[data-audio]').forEach((c) => c.addEventListener('click', (e) => {
+  e.stopPropagation();
+  audio[c.dataset.audio] = !audio[c.dataset.audio];
+  renderAudio();
+}));
+function start(m) {
+  if (m === 'shot' || m === 'rec') {
+    location.href = m === 'shot' ? '02-capture-tool.html' : `04-recording.html?sys=${+audio.sys}&mic=${+audio.mic}`;
+    return;
+  }
+  $('#menu').hidden = true;
+  mode = m;
+  if (m === 'ocr') enterOcr(); else enterColor();
+}
+
+function backToMenu() {
+  mode = 'menu';
+  ocr.sel = null; ocr.result = null;
+  $('#menu').hidden = false;
+  $('#hint').hidden = true; $('#ocrPanel').hidden = true; $('#loupe').hidden = true; $('#picks').hidden = true;
+  overlay.style.cursor = 'default';
+  drawOverlay();
+}
+
+/* ---------------- OCR ---------------- */
+const ocr = { sel: null, start: null, scan: 0, result: null };
+function enterOcr() {
+  const h = $('#hint');
+  h.innerHTML = `<span>${UI.icon('ocr')}<b>Grab text</b></span><span>Drag over any text</span><span><kbd>Esc</kbd> back</span>`;
+  h.hidden = false;
+  overlay.style.cursor = 'crosshair';
+  drawOverlay();
+}
+function runOcr() {
+  const r = ocr.sel;
+  const res = Desktop.ocr(info.texts, r);
+  const t0 = performance.now();
+  (function anim(now) {
+    ocr.scan = Math.min(1, (now - t0) / 650);
+    drawOverlay();
+    if (ocr.scan < 1) return requestAnimationFrame(anim);
+    ocr.scan = 0; ocr.result = res; drawOverlay(); showOcrPanel(res);
+  })(t0);
+}
+function showOcrPanel(res) {
+  const p = $('#ocrPanel'), r = ocr.sel;
+  const words = res.text ? res.text.split(/\s+/).filter(Boolean).length : 0;
+  p.innerHTML = res.text
+    ? `<header>${UI.icon('ocr')}<b>Extracted text</b><span class="muted">${words} words · ${res.items.length} lines</span><span class="spacer"></span><span class="lang">EN</span></header>
+       <textarea spellcheck="false"></textarea>
+       <footer><button class="btn primary" id="ocrCopy">${UI.icon('copy')}Copy</button><button class="btn" id="ocrLine">Copy as one line</button><span class="spacer"></span><button class="btn" id="ocrAgain">New area</button></footer>`
+    : `<header>${UI.icon('ocr')}<b>No text found</b></header><div class="ocr-empty">Try a larger area, or one with readable text.</div><footer><span class="spacer"></span><button class="btn" id="ocrAgain">New area</button></footer>`;
+  if (res.text) p.querySelector('textarea').value = res.text;
+  p.hidden = false;
+  const pw = 340, ph = p.offsetHeight, m = 14;
+  let x = r.x + r.w + m, y = r.y;
+  if (x + pw > W - m) x = r.x - pw - m;
+  if (x < m) { x = Math.min(Math.max(m, r.x), W - pw - m); y = r.y + r.h + m; }
+  y = Math.max(m, Math.min(y, H - ph - m));
+  p.style.left = x + 'px'; p.style.top = y + 'px';
+  const copy = (txt) => { navigator.clipboard?.writeText(txt).catch(() => {}); UI.toast('Text copied to clipboard'); };
+  $('#ocrCopy')?.addEventListener('click', () => copy(p.querySelector('textarea').value));
+  $('#ocrLine')?.addEventListener('click', () => copy(p.querySelector('textarea').value.replace(/\s*\n\s*/g, ' ')));
+  $('#ocrAgain').addEventListener('click', () => { ocr.sel = null; ocr.result = null; p.hidden = true; drawOverlay(); });
+}
+
+/* ---------------- Colour picker ---------------- */
+const picks = [];
+let fmt = UI.setting('color.format', 'hex'), lastPx = null;
+const loupe = $('#loupe'), lctx = loupe.querySelector('canvas').getContext('2d');
+function enterColor() {
+  const h = $('#hint');
+  h.innerHTML = `<span>${UI.icon('pipette')}<b>Pick colour</b></span><span>Click to copy</span><span><kbd>Shift</kbd> fine aim</span><span><kbd>Esc</kbd> done</span>`;
+  h.hidden = false;
+  overlay.style.cursor = 'none';
+  $('#picks').hidden = false;
+  renderPicks();
+  drawOverlay();
+}
+const hex2 = (n) => n.toString(16).padStart(2, '0');
+function fmtColor([r, g, b], f = fmt) {
+  if (f === 'rgb') return `rgb(${r}, ${g}, ${b})`;
+  if (f === 'hsl') {
+    const R = r / 255, G = g / 255, B = b / 255, mx = Math.max(R, G, B), mn = Math.min(R, G, B), l = (mx + mn) / 2;
+    let h = 0, s = 0;
+    if (mx !== mn) {
+      const d = mx - mn;
+      s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+      h = mx === R ? (G - B) / d + (G < B ? 6 : 0) : mx === G ? (B - R) / d + 2 : (R - G) / d + 4;
+      h *= 60;
+    }
+    return `hsl(${Math.round(h)}, ${Math.round(s * 100)}%, ${Math.round(l * 100)}%)`;
+  }
+  return ('#' + hex2(r) + hex2(g) + hex2(b)).toUpperCase();
+}
+function sample(x, y) {
+  const d = sctx.getImageData(Math.round(x * dpr), Math.round(y * dpr), 1, 1).data;
+  return [d[0], d[1], d[2]];
+}
+function updateLoupe(x, y) {
+  const N = 15, S = 154, cell = S / N;
+  const sx = Math.round(x * dpr) - (N >> 1), sy = Math.round(y * dpr) - (N >> 1);
+  lctx.imageSmoothingEnabled = false;
+  lctx.fillStyle = '#000'; lctx.fillRect(0, 0, S, S);
+  lctx.drawImage(screen, sx, sy, N, N, 0, 0, S, S);
+  lctx.strokeStyle = 'rgba(0,0,0,.18)'; lctx.lineWidth = 1;
+  for (let i = 1; i < N; i++) {
+    lctx.beginPath(); lctx.moveTo(i * cell, 0); lctx.lineTo(i * cell, S); lctx.stroke();
+    lctx.beginPath(); lctx.moveTo(0, i * cell); lctx.lineTo(S, i * cell); lctx.stroke();
+  }
+  const c = (N >> 1) * cell;
+  lctx.lineWidth = 2; lctx.strokeStyle = '#fff'; lctx.strokeRect(c, c, cell, cell);
+  lctx.lineWidth = 1; lctx.strokeStyle = '#000'; lctx.strokeRect(c - 1.5, c - 1.5, cell + 3, cell + 3);
+  const px = sample(x, y);
+  lastPx = px;
+  loupe.querySelector('.lbl i').style.background = fmtColor(px, 'hex');
+  loupe.querySelector('.lbl span').textContent = fmtColor(px);
+  let lx = x + 22, ly = y + 22;
+  if (lx + 160 > W) lx = x - 176;
+  if (ly + 200 > H) ly = y - 214;
+  loupe.style.left = lx + 'px'; loupe.style.top = ly + 'px';
+  loupe.hidden = false;
+}
+function renderPicks() {
+  $('#pickList').innerHTML = picks.map((p, i) => `<button class="p" data-i="${i}" style="background:${fmtColor(p, 'hex')}" data-tip="${fmtColor(p)}"></button>`).join('');
+}
+$('#pickList').addEventListener('click', (e) => {
+  const b = e.target.closest('.p'); if (!b) return;
+  const txt = fmtColor(picks[+b.dataset.i]);
+  navigator.clipboard?.writeText(txt).catch(() => {});
+  UI.toast(`Copied ${txt}`);
+});
+$('#fmt').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  fmt = b.dataset.f;
+  UI.setSetting('color.format', fmt);
+  $('#fmt').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  renderPicks();
+});
+$('#pickDone').addEventListener('click', backToMenu);
+
+/* ---------------- Overlay drawing ---------------- */
+function label(ctx, text, x, y) {
+  ctx.font = `600 11px ${Desktop.SANS}`;
+  const w = ctx.measureText(text).width + 14;
+  ctx.fillStyle = 'rgba(10,11,15,.88)';
+  ctx.beginPath(); ctx.roundRect(x, y, w, 20, 5); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.fillText(text, x + 7, y + 14);
+}
+function drawOverlay() {
+  octx.clearRect(0, 0, W, H);
+  if (mode === 'menu') {
+    octx.fillStyle = 'rgba(6,8,14,.48)'; octx.fillRect(0, 0, W, H);
+    return;
+  }
+  if (mode === 'ocr') {
+    const r = ocr.sel;
+    octx.beginPath(); octx.rect(0, 0, W, H);
+    if (r) octx.rect(r.x, r.y, r.w, r.h);
+    octx.fillStyle = 'rgba(6,8,14,.55)'; octx.fill('evenodd');
+    if (!r) return;
+    if (ocr.result) {
+      for (const t of ocr.result.items) {
+        octx.fillStyle = 'rgba(108,196,255,.18)'; octx.strokeStyle = 'rgba(108,196,255,.75)'; octx.lineWidth = 1;
+        octx.beginPath(); octx.roundRect(t.x - 3, t.y - 1, t.w + 6, t.h + 2, 3); octx.fill(); octx.stroke();
+      }
+    }
+    if (ocr.scan > 0) {
+      const y = r.y + r.h * ocr.scan;
+      const g = octx.createLinearGradient(0, y - 40, 0, y);
+      g.addColorStop(0, 'rgba(108,196,255,0)'); g.addColorStop(1, 'rgba(108,196,255,.35)');
+      octx.fillStyle = g; octx.fillRect(r.x, Math.max(r.y, y - 40), r.w, Math.min(40, y - r.y));
+      octx.fillStyle = '#6cc4ff'; octx.fillRect(r.x, y - 1, r.w, 2);
+    }
+    octx.strokeStyle = '#6cc4ff'; octx.lineWidth = 1.5; octx.strokeRect(r.x, r.y, r.w, r.h);
+    label(octx, `${Math.round(r.w)} × ${Math.round(r.h)}`, r.x, r.y > 28 ? r.y - 26 : r.y + 6);
+  }
+}
+
+/* ---------------- Pointer + keys ---------------- */
+overlay.addEventListener('pointerdown', (e) => {
+  if (mode === 'ocr') {
+    $('#ocrPanel').hidden = true;
+    ocr.result = null;
+    ocr.start = { x: e.clientX, y: e.clientY };
+    ocr.sel = { ...ocr.start, w: 0, h: 0 };
+    drawOverlay();
+  } else if (mode === 'color' && lastPx) {
+    picks.unshift(lastPx); if (picks.length > 8) picks.pop();
+    renderPicks();
+    const txt = fmtColor(lastPx);
+    navigator.clipboard?.writeText(txt).catch(() => {});
+    UI.toast(`Copied ${txt}`);
+  }
+});
+let fine = null;
+window.addEventListener('pointermove', (e) => {
+  if (mode === 'ocr' && ocr.start) {
+    ocr.sel = { x: Math.min(ocr.start.x, e.clientX), y: Math.min(ocr.start.y, e.clientY), w: Math.abs(e.clientX - ocr.start.x), h: Math.abs(e.clientY - ocr.start.y) };
+    drawOverlay();
+  } else if (mode === 'color' && e.target === overlay) {
+    // Shift = fine aim: cursor moves at 1/4 speed around where Shift was pressed
+    if (e.shiftKey) {
+      if (!fine) fine = { ox: e.clientX, oy: e.clientY, x: e.clientX, y: e.clientY };
+      updateLoupe(fine.x + (e.clientX - fine.ox) / 4, fine.y + (e.clientY - fine.oy) / 4);
+    } else { fine = null; updateLoupe(e.clientX, e.clientY); }
+  } else if (mode === 'color') loupe.hidden = true;
+});
+window.addEventListener('pointerup', () => {
+  if (mode === 'ocr' && ocr.start) {
+    ocr.start = null;
+    if (ocr.sel.w > 8 && ocr.sel.h > 8) runOcr(); else { ocr.sel = null; drawOverlay(); }
+  }
+});
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'TEXTAREA') { if (e.key === 'Escape') backToMenu(); return; }
+  if (e.key === 'Escape') {
+    if (mode !== 'menu') return backToMenu();
+    UI.toast('Cancelled — screens unfrozen', { icon: 'snow' });
+    return;
+  }
+  if (mode !== 'menu') return;
+  if (e.key >= '1' && e.key <= '4') { select(+e.key - 1); start(modes[selIdx].dataset.mode); }
+  else if (e.key === 'ArrowRight' || e.key === 'Tab') { e.preventDefault(); select(selIdx + 1); }
+  else if (e.key === 'ArrowLeft') select(selIdx - 1);
+  else if (e.key === 'Enter') start(modes[selIdx].dataset.mode);
+  else if (e.key.toLowerCase() === 's') { audio.sys = !audio.sys; renderAudio(); }
+  else if (e.key.toLowerCase() === 'm') { audio.mic = !audio.mic; renderAudio(); }
+  else if (e.key.toLowerCase() === 'h') openHistory();
+});
+
+addEventListener('resize', setup);
+function syncSettings() {
+  audio = { sys: !!UI.setting('rec.sys', true), mic: !!UI.setting('rec.mic', false) };
+  fmt = UI.setting('color.format', 'hex');
+  $('#fmt').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.f === fmt));
+  renderAudio();
+  if (mode === 'color') renderPicks();
+}
+// Settings changed in another window: pick it up live.
+window.addEventListener('storage', (e) => { if (e.key === UI.SETTINGS_KEY) syncSettings(); });
+// Settings is a normal window, so opening it cancels the capture first (the overlay would cover it).
+function openSettings() {
+  UI.toast('Screens unfrozen — opening Settings', { icon: 'gear' });
+  UI.openSettings('capture');
+}
+UI.onSettingsKey = openSettings;
+$('#settingsBtn').addEventListener('click', openSettings);
+// History is its own panel: leave the capture (unfreeze) and show it.
+function openHistory() { location.href = '08-history.html'; }
+$('#historyBtn').addEventListener('click', openHistory);
+
+document.addEventListener('DOMContentLoaded', () => { syncSettings(); select(0); });
+setup();
+</script>
+</body>
+</html>

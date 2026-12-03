@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recap · Quick access</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+  .stack { position: fixed; left: 22px; bottom: 22px; z-index: 10; display: flex; flex-direction: column; gap: 10px; width: 300px; }
+
+  .card { animation: slideIn .35s cubic-bezier(.2,.9,.3,1.15); }
+  .card.leaving { animation: slideOut .28s ease-in forwards; }
+  @keyframes slideIn { from { transform: translateX(-120%); opacity: 0; } }
+  @keyframes slideOut { to { transform: translateX(-120%); opacity: 0; } }
+
+  .life { height: 2px; margin: 6px 4px 0; border-radius: 2px; background: rgba(255,255,255,.08); overflow: hidden; }
+  .life i { display: block; height: 100%; background: var(--accent-2); transform-origin: left; animation: life var(--life, 20s) linear forwards; }
+  .card:hover .life i, .card.pinned .life i, .card.busy .life i, .card.menu-open .life i { animation-play-state: paused; }
+  .card.pinned .life i { background: var(--dim); }
+  @keyframes life { to { transform: scaleX(0); } }
+
+  .gifpop { position: absolute; left: calc(100% + 12px); bottom: 0; display: none; }
+  .card.menu-open .gifpop { display: block; }
+
+  .empty { position: fixed; left: 22px; bottom: 22px; z-index: 10; padding: 16px 18px; display: flex; align-items: center; gap: 14px; }
+</style>
+</head>
+<body class="fullscreen">
+<canvas id="bg" class="screen"></canvas>
+<div class="stack" id="stack">
+</div>
+<div class="empty glass" id="empty" hidden><span class="muted">Quick access is empty.</span><button class="btn primary" id="replay2">Replay demo</button></div>
+
+<script src="ui.js"></script>
+<script src="desktop.js"></script>
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const dpr = Math.max(1, window.devicePixelRatio || 1);
+const bg = $('#bg'), bctx = bg.getContext('2d');
+let W, H;
+function setupBg() {
+  W = innerWidth; H = innerHeight;
+  bg.width = Math.round(W * dpr); bg.height = Math.round(H * dpr);
+  bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  Desktop.draw(bctx, W, H, { t: 14, clock: '14:33' });
+}
+addEventListener('resize', setupBg);
+setupBg();
+
+/* ---------------- Frame source for video thumbnails ---------------- */
+const DW = 1280, DH = 800;
+const frameCanvas = document.createElement('canvas');
+frameCanvas.width = DW; frameCanvas.height = DH;
+const fctx = frameCanvas.getContext('2d');
+function drawFrame(target, t, region) {
+  Desktop.draw(fctx, DW, DH, { t: t % 16, cursor: true });
+  const c = target.getContext('2d');
+  c.drawImage(frameCanvas, region.x * DW, region.y * DH, region.w * DW, region.h * DH, 0, 0, target.width, target.height);
+}
+const DEFAULT_REGION = { x: 0.24, y: 0.4, w: 0.5, h: 0.56 };
+
+/* ---------------- Items ---------------- */
+let items = [], seq = 0;
+const kb = (n) => (n > 1024 ? (n / 1024).toFixed(1) + ' MB' : Math.round(n) + ' KB');
+function demoItems() {
+  const list = [];
+  list.push({ kind: 'shot', name: 'Screenshot 2026-12-02 14-28-51.png', w: 1248, h: 1100, src: null, ago: '4 min ago' });
+  list.push({ kind: 'rec', name: 'Recording 2026-12-02 14-30-12.mp4', duration: 14.2, region: DEFAULT_REGION, w: 1280, h: 896, ago: '2 min ago' });
+  const last = UI.unstash('recap:last');
+  const fresh = UI.param('new');
+  if (last && fresh === last.kind) list.push({ ...last, ago: 'just now', fresh: true });
+  return list;
+}
+function addItem(it) {
+  it.id = ++seq;
+  items.push(it);
+  const el = document.createElement('div');
+  el.className = 'card cap glass';
+  el.dataset.id = it.id;
+  el.draggable = true;
+  const dur = it.duration ? UI.fmtTime(it.duration, false).replace(/^0/, '') : '';
+  const badge = it.kind === 'shot' ? `${UI.icon('image')}PNG` : it.kind === 'rec' ? `${UI.icon('video')}MP4 · ${dur}` : `${UI.icon('gif')}GIF · ${dur}`;
+  const size = it.kind === 'shot' ? kb((it.w * it.h) / 3200) : it.kind === 'rec' ? kb(it.duration * 420) : kb(it.sizeKb || 2100);
+  const extra = it.kind === 'shot'
+    ? `<button data-a="edit" title="Edit">${UI.icon('edit')}</button>`
+    : it.kind === 'rec'
+      ? `<button data-a="trim" title="Trim">${UI.icon('scissors')}</button><button data-a="gif" title="To GIF">${UI.icon('gif')}</button>`
+      : `<button data-a="trim" title="Trim">${UI.icon('scissors')}</button>`;
+  el.innerHTML = `
+    <div class="thumb"></div>
+    <div class="info"><b title="${it.name}">${it.name}</b><span>${it.w} × ${it.h} · ${size} · ${it.ago || 'just now'}</span></div>
+    <div class="life" style="--life:${it.fresh ? 25 : 18 + it.id * 4}s"><i></i></div>
+    <div class="gifpop glass">
+      <h4>${UI.icon('gif')}Convert to GIF</h4>
+      <div class="r">Frame rate <div class="seg" data-k="fps"><button data-v="10">10</button><button class="on" data-v="15">15</button><button data-v="24">24</button></div></div>
+      <div class="r">Width <div class="seg" data-k="width"><button data-v="480">480</button><button class="on" data-v="640">640</button><button data-v="${it.w}">Full</button></div></div>
+      <div class="r">Loop forever <label class="switch"><input type="checkbox" checked><i></i></label></div>
+      <div class="est"></div>
+      <div class="acts"><button class="btn" data-a="gifCancel">Cancel</button><button class="btn primary" data-a="gifGo">Convert</button></div>
+    </div>`;
+  const th = $('.thumb', el);
+  if (it.kind === 'shot') {
+    if (it.src) th.innerHTML = `<img src="${it.src}" alt="">`;
+    else { const c = document.createElement('canvas'); c.width = 600; c.height = 375; th.appendChild(c); drawShotThumb(c); }
+  } else {
+    const c = document.createElement('canvas'); c.width = 480; c.height = 300; th.appendChild(c);
+    it.canvas = c;
+    drawFrame(c, it.kind === 'gif' ? 3 : 6, it.region || DEFAULT_REGION);
+    if (it.kind === 'rec') th.insertAdjacentHTML('beforeend', `<div class="play"><span>${UI.icon('play')}</span></div>`);
+  }
+  th.insertAdjacentHTML('beforeend', `
+    <span class="badge ${it.kind}">${badge}</span>
+    <div class="hover">
+      <div class="mid"><button class="pillbtn" data-a="copy">${UI.icon('copy')}Copy</button><button class="pillbtn ghost" data-a="save">${UI.icon('save')}Save</button></div>
+      <div class="tools">${extra}<button data-a="pin" title="Keep (don't auto-dismiss)">${UI.icon('pin')}</button><button data-a="close" title="Dismiss">${UI.icon('x')}</button></div>
+      <span class="drag-hint">${UI.icon('grip')}Drag to an app</span>
+    </div>
+    <div class="busy-ov"><span>Converting to GIF…</span><div class="bar"><i></i></div><small></small></div>`);
+  $('.life i', el).addEventListener('animationend', () => dismiss(it.id));
+  el.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', it.name); UI.toast(`Drop into any app to attach ${it.name}`, { icon: 'copy' }); });
+  $('#stack').appendChild(el);
+  updateGifEst(el, it);
+  updateEmpty();
+  return el;
+}
+function drawShotThumb(c) {
+  const d = document.createElement('canvas');
+  d.width = 1600; d.height = 1000;
+  const info = Desktop.draw(d.getContext('2d'), 1600, 1000, { t: 14 });
+  const w = info.windows.find((x) => x.title.includes('Release'));
+  const x = c.getContext('2d');
+  const s = Math.max(c.width / w.w, c.height / w.h);
+  x.drawImage(d, w.x, w.y, c.width / s, c.height / s, 0, 0, c.width, c.height);
+}
+function dismiss(id) {
+  const el = document.querySelector(`.card[data-id="${id}"]`);
+  if (!el || el.classList.contains('leaving')) return;
+  el.classList.add('leaving');
+  el.addEventListener('animationend', (e) => { if (e.target !== el) return; el.remove(); items = items.filter((i) => i.id !== id); updateEmpty(); });
+}
+function updateEmpty() {
+  const n = document.querySelectorAll('.card:not(.leaving)').length;
+  $('#empty').hidden = n > 0;
+}
+
+/* ---------------- Hover playback ---------------- */
+let hovered = null, playStart = 0;
+document.addEventListener('pointerover', (e) => {
+  const card = e.target.closest('.card');
+  const it = card && items.find((i) => i.id === +card.dataset.id);
+  const next = it && it.kind === 'rec' ? it : null;
+  if (next !== hovered) { hovered = next; playStart = performance.now(); }
+});
+function loop(now) {
+  if (hovered && hovered.canvas) drawFrame(hovered.canvas, ((now - playStart) / 1000) % hovered.duration, hovered.region || DEFAULT_REGION);
+  // GIFs animate all the time, at a choppy GIF-ish 10 fps
+  for (const it of items) {
+    if (it.kind !== 'gif' || !it.canvas) continue;
+    const f = Math.floor(now / (1000 / it.fps));
+    if (f !== it.lastF) { it.lastF = f; drawFrame(it.canvas, it.trimStart + ((f / it.fps) % it.duration), it.region || DEFAULT_REGION); }
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+/* ---------------- Actions ---------------- */
+function segVal(el, k) { return +$(`.seg[data-k=${k}] .on`, el).dataset.v; }
+function updateGifEst(el, it) {
+  const est = $('.est', el); if (!est || !it.duration) return;
+  const fps = segVal(el, 'fps'), w = segVal(el, 'width');
+  const kbs = it.duration * fps * Math.pow(w / 480, 2) * 11;
+  est.textContent = `≈ ${kb(kbs)} · ${Math.round(it.duration * fps)} frames`;
+}
+async function toGif(el, it) {
+  const fps = segVal(el, 'fps'), w = segVal(el, 'width');
+  el.classList.remove('menu-open');
+  el.classList.add('busy');
+  const bar = $('.busy-ov .bar i', el), small = $('.busy-ov small', el);
+  const total = Math.round(it.duration * fps), t0 = performance.now(), ms = 2200;
+  await new Promise((res) => {
+    (function step(now) {
+      const p = Math.min(1, (now - t0) / ms);
+      bar.style.width = p * 100 + '%';
+      small.textContent = `Frame ${Math.round(p * total)} / ${total} · ${fps} fps · ${w}px`;
+      p < 1 ? requestAnimationFrame(step) : res();
+    })(t0);
+  });
+  el.classList.remove('busy');
+  const sizeKb = it.duration * fps * Math.pow(w / 480, 2) * 11;
+  addItem({ kind: 'gif', name: it.name.replace(/\.mp4$/, '.gif'), duration: it.duration, region: it.region, w, h: Math.round((w * it.h) / it.w), fps, trimStart: 0, sizeKb, ago: 'just now', fresh: true });
+  UI.toast(`GIF ready · ${kb(sizeKb)}`, { icon: 'gif' });
+}
+document.addEventListener('click', (e) => {
+  const segBtn = e.target.closest('.gifpop .seg button');
+  const card = e.target.closest('.card');
+  if (segBtn) {
+    segBtn.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === segBtn));
+    updateGifEst(card, items.find((i) => i.id === +card.dataset.id));
+    return;
+  }
+  const a = e.target.closest('[data-a]')?.dataset.a;
+  if (!a || !card) return;
+  const it = items.find((i) => i.id === +card.dataset.id);
+  switch (a) {
+    case 'close': dismiss(it.id); break;
+    case 'pin': card.classList.toggle('pinned'); UI.toast(card.classList.contains('pinned') ? 'Kept — won’t auto-dismiss' : 'Will auto-dismiss', { icon: 'pin' }); break;
+    case 'copy': UI.toast(`Copied ${it.kind === 'shot' ? 'image' : 'file'} to clipboard`); break;
+    case 'save': UI.toast(`Saved to ~/${it.kind === 'shot' ? 'Pictures' : 'Videos'}/Recap/${it.name}`, { icon: 'save' }); break;
+    case 'edit': {
+      if (it.src) UI.stash('recap:edit', { src: it.src, name: it.name });
+      location.href = it.src ? '03-image-editor.html?from=quick' : '03-image-editor.html';
+      break;
+    }
+    case 'trim': {
+      const r = it.region || DEFAULT_REGION;
+      location.href = `06-video-trimmer.html?d=${it.duration.toFixed(2)}&r=${[r.x, r.y, r.w, r.h].map((v) => v.toFixed(4)).join(',')}&name=${encodeURIComponent(it.name)}`;
+      break;
+    }
+    case 'gif': card.classList.toggle('menu-open'); break;
+    case 'gifCancel': card.classList.remove('menu-open'); break;
+    case 'gifGo': toGif(card, it); break;
+  }
+});
+
+function replay() {
+  document.querySelectorAll('.card').forEach((c) => c.remove());
+  items = [];
+  demoItems().forEach((it, i) => setTimeout(() => addItem(it), 200 + i * 220));
+}
+$('#replay2').addEventListener('click', replay);
+replay();
+</script>
+</body>
+</html>

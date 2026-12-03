@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recap · Capture &amp; annotate</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+  #cv { touch-action: none; }
+  .bar { position: fixed; z-index: 20; display: flex; align-items: center; gap: 2px; padding: 5px; }
+  .bar .actions { display: flex; align-items: center; gap: 2px; }
+  .bar .btn { height: 34px; }
+  .bar .ibtn.close:hover { background: rgba(255,77,94,.18); color: #ff8592; }
+  .pinned {
+    position: fixed; z-index: 15; cursor: grab; border-radius: 4px;
+    box-shadow: 0 0 0 1px rgba(124,108,255,.8), 0 18px 40px rgba(0,0,0,.55);
+  }
+  .pinned img { display: block; width: 100%; height: 100%; border-radius: 4px; pointer-events: none; }
+  .pinned .x { position: absolute; top: -10px; right: -10px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: #111; color: #fff; display: none; place-items: center; cursor: pointer; }
+  .pinned:hover .x { display: grid; }
+  .pinned .x .i { width: 12px; height: 12px; }
+</style>
+</head>
+<body class="fullscreen">
+<canvas id="cv" class="screen"></canvas>
+
+<div class="hint glass" id="hint">
+</div>
+
+<div class="bar glass" id="bar" hidden>
+  <div id="tools"></div>
+  <div class="sep"></div>
+  <div class="actions">
+    <button class="ibtn" data-a="editor" data-tip="Open in editor   Ctrl+E"></button>
+    <button class="ibtn" data-a="pin" data-tip="Pin to screen   Ctrl+P"></button>
+    <button class="ibtn" data-a="save" data-tip="Save   Ctrl+S"></button>
+    <button class="btn primary" data-a="copy" data-tip="Copy   Enter / Ctrl+C"></button>
+    <button class="ibtn close" data-a="close" data-tip="Cancel   Esc"></button>
+  </div>
+</div>
+
+<script src="ui.js"></script>
+<script src="desktop.js"></script>
+<script src="annotate.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const { Annotator, buildToolbar, norm, inR } = Annot;
+const dpr = Math.max(1, window.devicePixelRatio || 1);
+const cv = $('#cv'), ctx = cv.getContext('2d');
+const base = document.createElement('canvas');
+let W, H, wins = [];
+let phase = 'select';      // select | edit
+let sel = null, start = null, hoverWin = null, op = null, mouse = null;
+
+// Static markup that needs icons
+$('#hint').innerHTML = `<span>${UI.icon('screenshot')}<b>Screenshot</b></span><span>Drag to select</span><span>Click a window to snap</span><span><kbd>Space</kbd> full screen</span><span><kbd>Esc</kbd> cancel</span>`;
+const A = (a, ic, label = '') => { const b = $(`[data-a=${a}]`); b.innerHTML = UI.icon(ic) + label; };
+A('editor', 'edit'); A('pin', 'pin'); A('save', 'save'); A('copy', 'copy', 'Copy'); A('close', 'x');
+
+function setup() {
+  W = innerWidth; H = innerHeight;
+  base.width = cv.width = Math.round(W * dpr);
+  base.height = cv.height = Math.round(H * dpr);
+  const b = base.getContext('2d');
+  b.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const info = Desktop.draw(b, W, H, { t: 14, clock: '14:32' });
+  wins = info.windows.map((w) => ({ x: w.x * dpr, y: w.y * dpr, w: w.w * dpr, h: w.h * dpr, title: w.title })).reverse();
+  if (window.ann) ann.base = base;
+  resetSelect();
+}
+
+const pt = (e) => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; };
+
+/* Region handles (device px) */
+function handles(r) {
+  const { x, y, w, h } = r;
+  return { nw: [x, y], n: [x + w / 2, y], ne: [x + w, y], e: [x + w, y + h / 2], se: [x + w, y + h], s: [x + w / 2, y + h], sw: [x, y + h], w: [x, y + h / 2] };
+}
+function handleAt(p) {
+  if (!sel) return null;
+  const hs = handles(sel), R = 9 * dpr;
+  for (const k in hs) if (Math.abs(p.x - hs[k][0]) < R && Math.abs(p.y - hs[k][1]) < R) return k;
+  return null;
+}
+
+/* This listener is registered before the Annotator's, so it can claim the event first. */
+cv.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  const p = pt(e);
+  if (phase === 'select') {
+    start = p; sel = null;
+    e.stopImmediatePropagation();
+    return;
+  }
+  const h = handleAt(p);
+  if (h) { op = { type: 'resize', h, orig: { ...sel }, start: p }; e.stopImmediatePropagation(); return; }
+  if (ann.tool === 'select' && inR(p, sel) && !ann.hit(p)) {
+    op = { type: 'move', orig: { ...sel }, start: p };
+    ann.selected = null;
+    e.stopImmediatePropagation();
+    return;
+  }
+  if (!inR(p, sel)) e.stopImmediatePropagation();
+});
+
+const ann = window.ann = new Annotator({ canvas: cv, base, unit: dpr, clip: () => (phase === 'edit' ? sel : null), onChange: draw, tool: 'arrow' });
+ann.enabled = false;
+const toolbar = buildToolbar($('#tools'), ann, { tools: ['select', 'pen', 'line', 'arrow', 'rect', 'ellipse', 'highlighter', 'text', 'step', 'pixelate'], popDir: 'up' });
+
+window.addEventListener('pointermove', (e) => {
+  const p = pt(e);
+  mouse = p;
+  if (phase === 'select') {
+    if (start) sel = norm(start, p);
+    else hoverWin = wins.find((w) => inR(p, w)) || null;
+    draw();
+    return;
+  }
+  if (op) {
+    const dx = p.x - op.start.x, dy = p.y - op.start.y, o = op.orig;
+    if (op.type === 'move') {
+      sel = { x: Math.max(0, Math.min(cv.width - o.w, o.x + dx)), y: Math.max(0, Math.min(cv.height - o.h, o.y + dy)), w: o.w, h: o.h };
+    } else {
+      let l = o.x, t = o.y, r = o.x + o.w, b = o.y + o.h;
+      if (op.h.includes('w')) l += dx;
+      if (op.h.includes('e')) r += dx;
+      if (op.h.includes('n')) t += dy;
+      if (op.h.includes('s')) b += dy;
+      sel = norm({ x: l, y: t }, { x: r, y: b });
+    }
+    draw(); positionBar();
+    return;
+  }
+  // cursor feedback
+  const h = handleAt(p);
+  cv.style.cursor = h ? `${h}-resize`
+    : !inR(p, sel) ? 'default'
+    : ann.tool === 'select' ? (ann.hit(p) ? 'move' : 'grab')
+    : ann.tool === 'text' ? 'text' : 'crosshair';
+});
+
+window.addEventListener('pointerup', () => {
+  if (phase === 'select' && start) {
+    start = null;
+    if (!sel || sel.w < 6 * dpr || sel.h < 6 * dpr) sel = hoverWin ? { ...hoverWin } : { x: 0, y: 0, w: cv.width, h: cv.height };
+    enterEdit();
+  }
+  if (op) op = null;
+});
+
+function enterEdit() {
+  phase = 'edit';
+  sel = { x: Math.round(sel.x), y: Math.round(sel.y), w: Math.round(sel.w), h: Math.round(sel.h) };
+  ann.enabled = true;
+  $('#hint').hidden = true;
+  $('#bar').hidden = false;
+  positionBar();
+  draw();
+}
+function resetSelect() {
+  phase = 'select'; sel = null; start = null; op = null;
+  ann.reset(); ann.enabled = false;
+  $('#bar').hidden = true;
+  $('#hint').hidden = false;
+  cv.style.cursor = 'crosshair';
+  draw();
+}
+
+function positionBar() {
+  const bar = $('#bar');
+  const bw = bar.offsetWidth, bh = bar.offsetHeight, m = 10;
+  const s = { x: sel.x / dpr, y: sel.y / dpr, w: sel.w / dpr, h: sel.h / dpr };
+  let top = s.y + s.h + m, dir = 'up';
+  if (top + bh > H - 8) { top = s.y - bh - m - 26; dir = 'down'; }
+  if (top < 8) { top = s.y + s.h - bh - m; dir = 'up'; }
+  const left = Math.max(8, Math.min(W - bw - 8, s.x + s.w / 2 - bw / 2));
+  bar.style.left = left + 'px'; bar.style.top = top + 'px';
+  bar.classList.toggle('tips-below', dir === 'down');
+  toolbar.setPopDir(dir);
+}
+
+/* ---------------- Rendering ---------------- */
+function tag(text, x, y) {
+  const u = dpr;
+  ctx.font = `600 ${11 * u}px ${Desktop.SANS}`;
+  const w = ctx.measureText(text).width + 14 * u;
+  ctx.fillStyle = 'rgba(10,11,15,.88)';
+  ctx.beginPath(); ctx.roundRect(x, y, w, 21 * u, 5 * u); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.textBaseline = 'alphabetic'; ctx.fillText(text, x + 7 * u, y + 14.5 * u);
+}
+function dimOutside(r, alpha) {
+  ctx.beginPath(); ctx.rect(0, 0, cv.width, cv.height);
+  if (r) ctx.rect(r.x, r.y, r.w, r.h);
+  ctx.fillStyle = `rgba(6,8,14,${alpha})`; ctx.fill('evenodd');
+}
+function draw() {
+  const u = dpr;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.drawImage(ann.base, 0, 0);
+  if (phase === 'select') {
+    const r = sel || hoverWin;
+    dimOutside(r, 0.5);
+    if (r) {
+      ctx.strokeStyle = '#a99dff'; ctx.lineWidth = 2 * u;
+      if (!sel) ctx.setLineDash([6 * u, 5 * u]);
+      ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.setLineDash([]);
+      const txt = sel ? `${Math.round(r.w)} × ${Math.round(r.h)}` : `${r.title}  ·  ${Math.round(r.w)} × ${Math.round(r.h)}`;
+      tag(txt, r.x, r.y > 30 * u ? r.y - 27 * u : r.y + 6 * u);
+    }
+    if (mouse && !sel) {
+      ctx.strokeStyle = 'rgba(169,157,255,.45)'; ctx.lineWidth = 1 * u;
+      ctx.beginPath(); ctx.moveTo(0, mouse.y); ctx.lineTo(cv.width, mouse.y); ctx.moveTo(mouse.x, 0); ctx.lineTo(mouse.x, cv.height); ctx.stroke();
+    }
+    return;
+  }
+  dimOutside(sel, 0.55);
+  ann.drawShapes(ctx);
+  ctx.strokeStyle = '#a99dff'; ctx.lineWidth = 1.5 * u;
+  ctx.strokeRect(sel.x, sel.y, sel.w, sel.h);
+  const hs = handles(sel);
+  for (const k in hs) {
+    ctx.beginPath(); ctx.arc(hs[k][0], hs[k][1], 4.5 * u, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 1.5 * u; ctx.strokeStyle = '#7c6cff'; ctx.stroke();
+  }
+  tag(`${sel.w} × ${sel.h}`, sel.x, sel.y > 30 * u ? sel.y - 27 * u : sel.y + 6 * u);
+}
+
+/* ---------------- Actions ---------------- */
+function flatten() {
+  ann.commitText();
+  const c = document.createElement('canvas');
+  c.width = sel.w; c.height = sel.h;
+  const x = c.getContext('2d');
+  x.drawImage(ann.base, sel.x, sel.y, sel.w, sel.h, 0, 0, sel.w, sel.h);
+  x.translate(-sel.x, -sel.y);
+  ann.drawShapes(x, { clean: true });
+  return c;
+}
+function thumbOf(c, max = 900) {
+  const k = Math.min(1, max / Math.max(c.width, c.height));
+  const t = document.createElement('canvas');
+  t.width = Math.round(c.width * k); t.height = Math.round(c.height * k);
+  t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
+  return t.toDataURL('image/jpeg', 0.85);
+}
+function handoff(c) {
+  UI.stash('recap:last', { kind: 'shot', src: thumbOf(c), w: c.width, h: c.height, name: `Screenshot ${UI.stamp()}.png` });
+  setTimeout(() => { location.href = '05-quick-access.html?new=shot'; }, 1100);
+}
+async function copy() {
+  const c = flatten();
+  let ok = false;
+  try {
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    ok = true;
+  } catch { /* clipboard blocked on file:// — still a mockup */ }
+  UI.toast(ok ? `Copied ${c.width} × ${c.height} to clipboard` : `Copied ${c.width} × ${c.height} (clipboard blocked by browser)`);
+  handoff(c);
+}
+function save() {
+  const c = flatten();
+  const a = document.createElement('a');
+  a.download = `Screenshot ${UI.stamp()}.png`;
+  a.href = c.toDataURL('image/png');
+  a.click();
+  UI.toast(`Saved to ~/Pictures/Recap/${a.download}`, { icon: 'save' });
+  handoff(c);
+}
+function openEditor() {
+  const c = flatten();
+  const ok = UI.stash('recap:edit', { src: c.toDataURL('image/png'), name: `Screenshot ${UI.stamp()}.png` })
+    || UI.stash('recap:edit', { src: thumbOf(c, 1600), name: `Screenshot ${UI.stamp()}.png` });
+  if (ok) location.href = '03-image-editor.html?from=capture';
+}
+function pin() {
+  const c = flatten();
+  const el = document.createElement('div');
+  el.className = 'pinned';
+  Object.assign(el.style, { left: sel.x / dpr + 'px', top: sel.y / dpr + 'px', width: sel.w / dpr + 'px', height: sel.h / dpr + 'px' });
+  el.innerHTML = `<img src="${c.toDataURL()}"><button class="x" title="Unpin">${UI.icon('x')}</button>`;
+  document.body.appendChild(el);
+  el.querySelector('.x').addEventListener('click', () => el.remove());
+  el.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.x')) return;
+    const ox = e.clientX - el.offsetLeft, oy = e.clientY - el.offsetTop;
+    const mv = (ev) => { el.style.left = ev.clientX - ox + 'px'; el.style.top = ev.clientY - oy + 'px'; };
+    const upf = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', upf); };
+    addEventListener('pointermove', mv); addEventListener('pointerup', upf);
+  });
+  UI.toast('Pinned — drag to move, × to close', { icon: 'pin' });
+  resetSelect();
+}
+
+$('#bar').addEventListener('click', (e) => {
+  const a = e.target.closest('[data-a]')?.dataset.a;
+  if (a === 'copy') copy();
+  else if (a === 'save') save();
+  else if (a === 'editor') openEditor();
+  else if (a === 'pin') pin();
+  else if (a === 'close') resetSelect();
+});
+
+window.addEventListener('keydown', (e) => {
+  if (/INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (e.key === 'Escape') {
+    if (ann.selected) { ann.selected = null; draw(); return; }
+    if (phase === 'edit') return resetSelect();
+    location.href = '01-capture-menu.html';
+    return;
+  }
+  if (phase === 'select' && e.key === ' ') { e.preventDefault(); sel = { x: 0, y: 0, w: cv.width, h: cv.height }; enterEdit(); return; }
+  if (phase !== 'edit') return;
+  if (e.key === 'Enter' || (mod && k === 'c')) { e.preventDefault(); copy(); }
+  else if (mod && k === 's') { e.preventDefault(); save(); }
+  else if (mod && k === 'e') { e.preventDefault(); openEditor(); }
+  else if (mod && k === 'p') { e.preventDefault(); pin(); }
+});
+
+addEventListener('resize', setup);
+setup();
+</script>
+</body>
+</html>

@@ -1,0 +1,647 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recap · Architecture</title>
+<link rel="stylesheet" href="../01-design/shared.css">
+<style>
+  body { overflow-y: auto; user-select: text; background: var(--bg); font-size: 14px; line-height: 1.6; }
+  body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: radial-gradient(1200px 600px at 20% -10%, rgba(124,108,255,.18), transparent 60%), radial-gradient(900px 500px at 100% 0%, rgba(63,167,255,.1), transparent 60%); }
+  .layout { max-width: 1240px; margin: 0 auto; padding: 56px 28px 96px; display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 48px; }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } nav.toc { position: static !important; } }
+
+  /* Sidebar */
+  nav.toc { position: sticky; top: 32px; align-self: start; font-size: 13px; }
+  nav.toc b { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin-bottom: 10px; }
+  nav.toc a { display: flex; gap: 10px; padding: 5px 10px; border-radius: 7px; color: var(--muted); text-decoration: none; }
+  nav.toc a span { font: 600 11px/2 var(--mono); color: var(--dim); }
+  nav.toc a:hover { background: rgba(255,255,255,.05); color: var(--text); }
+  nav.toc .back { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+
+  /* Header */
+  header { display: flex; align-items: center; gap: 14px; }
+  header .logo { width: 34px; height: 34px; border-radius: 10px; }
+  header .logo::after { inset: 9px; }
+  h1 { font-size: 28px; margin: 0; letter-spacing: -.01em; }
+  .lede { color: var(--muted); font-size: 15px; max-width: 700px; margin: 14px 0 10px; line-height: 1.6; }
+  .status { display: inline-flex; gap: 8px; align-items: center; font-size: 12px; color: var(--amber); background: rgba(255,176,46,.1); border: 1px solid rgba(255,176,46,.25); padding: 4px 10px; border-radius: 999px; }
+
+  /* Sections */
+  section { margin-top: 56px; scroll-margin-top: 24px; }
+  h2 { font-size: 20px; margin: 0 0 6px; display: flex; align-items: baseline; gap: 12px; letter-spacing: -.005em; }
+  h2 .n { font: 600 12px var(--mono); color: var(--accent-2); }
+  h3 { font-size: 15px; margin: 28px 0 8px; display: flex; align-items: center; gap: 10px; }
+  p { margin: 8px 0; max-width: 760px; }
+  .sub { color: var(--muted); margin: 0 0 18px; }
+  ul, ol { margin: 8px 0; padding-left: 20px; max-width: 760px; }
+  li { margin: 3px 0; }
+  li::marker { color: var(--dim); }
+  a { color: var(--accent-2); }
+  code { font: 12.5px var(--mono); background: rgba(255,255,255,.06); padding: 1px 5px; border-radius: 4px; color: #d6d9e2; }
+  kbd { font: 11.5px var(--mono); background: var(--panel-3); border: 1px solid var(--line-2); border-bottom-width: 2px; padding: 0 5px; border-radius: 4px; }
+  pre { font: 12.5px/1.6 var(--mono); background: var(--panel-solid); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; overflow-x: auto; margin: 12px 0; color: #cfd3dd; }
+  pre .c { color: var(--dim); }
+  pre .k { color: #c792ea; }
+  pre .t { color: #82cfff; }
+
+  /* Tables */
+  .tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-solid); margin: 12px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: left; padding: 9px 14px; vertical-align: top; border-bottom: 1px solid var(--line); }
+  th { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); font-weight: 600; background: rgba(255,255,255,.02); }
+  tr:last-child td { border-bottom: 0; }
+  td:first-child { white-space: nowrap; }
+
+  /* Cards */
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin: 14px 0; }
+  .card { padding: 16px 18px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel-solid); border-top: 2px solid var(--tint, var(--accent)); }
+  .card h4 { margin: 0 0 4px; font: 600 14px var(--mono); color: var(--tint, var(--accent-2)); }
+  .card p { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
+  .card ul { font-size: 13px; padding-left: 18px; color: var(--text); }
+
+  .callout { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 10px 14px; border-radius: 0 10px 10px 0; margin: 14px 0; max-width: 760px; }
+
+  /* Process diagram */
+  .proc { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; align-items: center; gap: 14px; margin: 16px 0; }
+  @media (max-width: 720px) { .proc { grid-template-columns: 1fr; } .proc .arrow { transform: rotate(90deg); justify-self: center; } }
+  .proc .col { display: grid; gap: 8px; }
+  .node { padding: 10px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line-2); font-size: 12.5px; text-align: center; }
+  .node.hi { background: var(--accent-soft); border-color: rgba(124,108,255,.5); }
+  .node small { display: block; color: var(--muted); font-size: 11px; }
+  .arrow { color: var(--dim); font-size: 20px; }
+
+  /* Crate graph */
+  .graph { background: var(--panel-solid); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin: 14px 0; }
+  .graph svg { width: 100%; height: auto; display: block; }
+  .graph text { font-family: var(--mono); font-size: 13px; fill: var(--text); }
+  .graph .lbl { font-family: var(--sans); font-size: 11px; fill: var(--muted); }
+
+  /* State flows */
+  .flows { display: grid; gap: 10px; margin: 14px 0; }
+  .flow { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255,255,255,.02); display: flex; flex-wrap: wrap; align-items: center; gap: 7px; font-size: 12.5px; }
+  .flow b { width: 100%; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); }
+  .st { padding: 3px 9px; border-radius: 6px; background: rgba(255,255,255,.06); border: 1px solid transparent; }
+  .st.purple { background: rgba(124,108,255,.16); border-color: rgba(124,108,255,.35); }
+  .st.red { background: rgba(255,77,94,.13); border-color: rgba(255,77,94,.35); }
+  .st.blue { background: rgba(63,167,255,.13); border-color: rgba(63,167,255,.35); }
+  .st.amber { background: rgba(255,176,46,.12); border-color: rgba(255,176,46,.35); }
+  .st.green { background: rgba(61,220,151,.12); border-color: rgba(61,220,151,.35); }
+  .ev { color: var(--dim); font-size: 11.5px; }
+  .ev::before { content: "→ "; }
+  .ev i { font-style: normal; color: var(--muted); }
+
+  /* Milestones */
+  .steps { counter-reset: s; list-style: none; padding: 0; display: grid; gap: 8px; max-width: none; }
+  .steps li { counter-increment: s; display: grid; grid-template-columns: 34px 1fr; gap: 12px; align-items: start; padding: 10px 14px; border-radius: 12px; background: var(--panel-solid); border: 1px solid var(--line); margin: 0; }
+  .steps li::before { content: counter(s); width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-2); font: 600 12px var(--mono); }
+  .steps li b { display: block; }
+  .steps li span { color: var(--muted); font-size: 13px; }
+
+  .q { list-style: none; padding: 0; display: grid; gap: 8px; max-width: none; }
+  .q li { padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(255,176,46,.22); background: rgba(255,176,46,.05); margin: 0; }
+  .q li b { color: var(--amber); }
+</style>
+</head>
+<body>
+<div class="layout">
+
+<nav class="toc">
+  <b>Architecture</b>
+  <a href="#goals"><span>01</span>Goals &amp; constraints</a>
+  <a href="#process"><span>02</span>Process model</a>
+  <a href="#layout"><span>03</span>Repository layout</a>
+  <a href="#crates"><span>04</span>Crates in detail</a>
+  <a href="#states"><span>05</span>Overlays &amp; windows</a>
+  <a href="#threads"><span>06</span>Threading &amp; async</a>
+  <a href="#coords"><span>07</span>Coordinates &amp; HiDPI</a>
+  <a href="#testing"><span>08</span>Testing</a>
+  <a href="#build"><span>09</span>Build order</a>
+  <a href="#open"><span>10</span>Open decisions</a>
+  <div class="back">
+    <a href="../01-design/index.html">← UI mockups</a>
+    <a href="../01-design/FEATURES.md">← FEATURES.md</a>
+  </div>
+</nav>
+
+<main>
+  <header><span class="logo"></span><h1>Recap — Architecture</h1></header>
+  <p class="lede">How the Recap codebase is organised, and why. The <em>what</em> lives in <a href="../01-design/FEATURES.md">FEATURES.md</a> and the <a href="../01-design/index.html">HTML mockups</a>; this page is the <em>how</em>.</p>
+  <span class="status">● Proposal · 2026-12-02 · open decisions in §10</span>
+
+  <!-- 01 -->
+  <section id="goals">
+    <h2><span class="n">01</span>Goals and constraints</h2>
+    <p class="sub">Taken from the design sheets and <code>shell.nix</code>.</p>
+    <div class="tbl"><table>
+      <tr><th>Constraint</th><th>Source</th><th>Consequence</th></tr>
+      <tr><td>Linux desktop, Wayland first</td><td><code>shell.nix</code> (qtwayland, portal, PipeWire)</td><td>Capture goes through xdg-desktop-portal + PipeWire, or compositor protocols. No direct framebuffer access.</td></tr>
+      <tr><td>Rust + Qt 6</td><td><code>Cargo.toml</code>, <code>shell.nix</code></td><td>Logic in Rust, UI in QML, joined with <b>cxx-qt</b>.</td></tr>
+      <tr><td>Eight screens, three flows</td><td>FEATURES › User flows</td><td>One long-running process with an overlay state machine plus independent windows, not eight programs.</td></tr>
+      <tr><td>Annotation engine shared by 02 and 03</td><td>FEATURES › Annotation engine</td><td>Annotation model is its own crate, used by both screens.</td></tr>
+      <tr><td>Shapes in image pixels, HiDPI-safe</td><td>FEATURES › Annotation › Output</td><td>All models use <b>device pixels</b>; QML (logical pixels) converts at the boundary.</td></tr>
+      <tr><td>Frozen multi-monitor overlays</td><td>FEATURES › 01, Shared</td><td>A <code>FrozenDesktop</code> (one frame per output) is captured once and shared by 01, 02, OCR and colour pick.</td></tr>
+      <tr><td>Record, trim, GIF, WebM</td><td>FEATURES › 04, 06</td><td>ffmpeg (libav) in-process; PipeWire for video and audio streams.</td></tr>
+      <tr><td>OCR</td><td>FEATURES › 01 Grab text</td><td>Tesseract behind a small wrapper crate.</td></tr>
+      <tr><td>Settings window + values shared with the Capture menu</td><td>FEATURES › 07, 01 Options</td><td>One <code>SettingsStore</code>: single writer, change notifications, one file on disk.</td></tr>
+      <tr><td>History of past captures, configurable size, drag-out</td><td>FEATURES › 08</td><td>A <code>HistoryStore</code> in <code>recap-core</code>: an index on disk plus thumbnails, fed by every finished capture.</td></tr>
+    </table></div>
+    <p class="muted">Non-goals for v1: Windows/macOS, cloud upload, a tray menu (not in the mockups).</p>
+  </section>
+
+  <!-- 02 -->
+  <section id="process">
+    <h2><span class="n">02</span>Process model</h2>
+    <p class="sub">One resident process (<code>recap daemon</code>) plus a thin CLI that talks to it over D-Bus.</p>
+    <div class="proc">
+      <div class="col">
+        <div class="node">Global shortcut<small>portal GlobalShortcuts</small></div>
+        <div class="node"><code>recap capture</code> / <code>record</code></div>
+        <div class="node"><code>recap edit</code> / <code>trim &lt;file&gt;</code></div>
+        <div class="node"><code>recap settings [section]</code></div>
+        <div class="node"><code>recap history</code></div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="col"><div class="node">D-Bus<small>org.recap.Recap</small></div></div>
+      <div class="arrow">→</div>
+      <div class="col"><div class="node hi"><b>AppController</b><small>inside the daemon</small></div></div>
+    </div>
+    <h3>Why resident</h3>
+    <ul>
+      <li>Quick access (05) must stay on screen after a capture finishes, and History (08) must open instantly from a shortcut.</li>
+      <li>The frozen-screen grab must be fast; a warm process with Qt and the portal session open avoids a cold start on every keypress.</li>
+      <li>Only one overlay may exist at a time; a single process enforces that for free.</li>
+    </ul>
+    <p>If no daemon is running, the CLI starts one (D-Bus activation file, or spawn and wait for the bus name).</p>
+  </section>
+
+  <!-- 03 -->
+  <section id="layout">
+    <h2><span class="n">03</span>Repository layout</h2>
+    <p class="sub">A Cargo workspace. Pure-Rust crates have <b>no Qt dependency</b> so they build and test fast; only <code>recap-app</code> links Qt.</p>
+<pre>recap-qt/
+├── Cargo.toml                 <span class="c"># [workspace]</span>
+├── crates/
+│   ├── recap-core/            <span class="c"># shared types: geometry, Frame, Capture, settings, history, paths, naming</span>
+│   ├── recap-annotate/        <span class="c"># annotation model, tools, hit-testing, undo/redo, Painter trait</span>
+│   ├── recap-beautify/        <span class="c"># Beautify layout maths + shadow blur (editor 03)</span>
+│   ├── recap-capture/         <span class="c"># screen freeze, window list, live screencast (backends)</span>
+│   ├── recap-media/           <span class="c"># recording, audio levels, trim/export, GIF, thumbnails (ffmpeg)</span>
+│   ├── recap-ocr/             <span class="c"># Tesseract wrapper</span>
+│   └── recap-app/             <span class="c"># the binary: cxx-qt bridges, AppController, D-Bus, QML</span>
+│       ├── src/
+│       │   ├── main.rs        <span class="c"># CLI parsing, daemon start</span>
+│       │   ├── controller.rs  <span class="c"># AppController: overlay state machine, Quick access, History sheet</span>
+│       │   ├── windows.rs     <span class="c"># WindowRegistry: opens/closes Editor, Trimmer &amp; Settings sessions</span>
+│       │   ├── shortcuts.rs   <span class="c"># binds global shortcuts from settings</span>
+│       │   ├── autostart.rs   <span class="c"># writes/removes the autostart entry</span>
+│       │   ├── dbus.rs
+│       │   ├── bridge/        <span class="c"># overlay singletons + per-window session QObjects</span>
+│       │   └── qt_painter.rs  <span class="c"># QPainter impl of recap_annotate::Painter</span>
+│       └── qml/
+│           ├── theme/         <span class="c"># Theme.qml: colours per mode, glass panels, fonts</span>
+│           ├── components/    <span class="c"># Toast, Tooltip, Popover, Toolbar, Icon, SizeLabel, HintBar,</span>
+│           │                  <span class="c">#   CaptureCard + GifPopover (shared by 05 and 08)</span>
+│           ├── capture/       <span class="c"># CaptureMenu, OcrMode, ColorPickMode</span>
+│           ├── screenshot/    <span class="c"># CaptureTool (02)</span>
+│           ├── editor/        <span class="c"># ImageEditor, BeautifyPanel, ExportPanel (03)</span>
+│           ├── recording/     <span class="c"># RecordingOverlay, ControlBar, LevelMeter (04)</span>
+│           ├── quickaccess/   <span class="c"># QuickAccessStack (05)</span>
+│           ├── trimmer/       <span class="c"># Trimmer, Timeline, TrimPanel, ExportDialog (06)</span>
+│           ├── settings/      <span class="c"># SettingsWindow, ShortcutRecorder, section pages (07)</span>
+│           └── history/       <span class="c"># HistorySheet (08)</span>
+├── assets/icons/              <span class="c"># SVGs ported from docs/01-design/ui.js</span>
+├── docs/
+│   ├── 01-design/             <span class="c"># mockups + FEATURES.md (reference)</span>
+│   └── 02-architecture/       <span class="c"># this page</span>
+└── shell.nix</pre>
+
+    <h3>Crate dependency graph</h3>
+    <div class="graph">
+      <svg viewBox="0 0 880 230" role="img" aria-label="recap-app depends on all six crates; each of those depends only on recap-core">
+        <defs>
+          <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#646b7a"/></marker>
+        </defs>
+        <g stroke="#646b7a" stroke-width="1.4" fill="none" marker-end="url(#ah)">
+          <!-- app → middle row -->
+          <path d="M440,48 L90,92"/><path d="M440,48 L265,92"/><path d="M440,48 L440,92"/>
+          <path d="M440,48 L615,92"/><path d="M440,48 L790,92"/>
+          <!-- middle row → core -->
+          <path d="M90,128 L410,178"/><path d="M265,128 L425,178"/><path d="M440,128 L440,178"/>
+          <path d="M615,128 L455,178"/><path d="M790,128 L470,178"/>
+        </g>
+        <g>
+          <rect x="360" y="12" width="160" height="36" rx="9" fill="rgba(124,108,255,.18)" stroke="rgba(124,108,255,.6)"/>
+          <text x="440" y="35" text-anchor="middle">recap-app</text>
+          <text x="530" y="35" class="lbl">only crate that links Qt</text>
+        </g>
+        <g fill="#1c1f28" stroke="rgba(255,255,255,.13)">
+          <rect x="25" y="92" width="130" height="36" rx="9"/><rect x="200" y="92" width="130" height="36" rx="9"/>
+          <rect x="375" y="92" width="130" height="36" rx="9"/><rect x="550" y="92" width="130" height="36" rx="9"/>
+          <rect x="725" y="92" width="130" height="36" rx="9"/>
+        </g>
+        <g text-anchor="middle">
+          <text x="90" y="115">annotate</text><text x="265" y="115">beautify</text><text x="440" y="115">capture</text>
+          <text x="615" y="115">media</text><text x="790" y="115">ocr</text>
+        </g>
+        <g>
+          <rect x="360" y="180" width="160" height="36" rx="9" fill="rgba(61,220,151,.12)" stroke="rgba(61,220,151,.5)"/>
+          <text x="440" y="203" text-anchor="middle">recap-core</text>
+          <text x="530" y="203" class="lbl">shared vocabulary, no Qt</text>
+        </g>
+      </svg>
+    </div>
+    <div class="callout"><b>Rule:</b> crates below <code>recap-app</code> never depend on each other except through <code>recap-core</code>. Each feature area stays replaceable and testable alone.</div>
+
+    <h3>Mockup → code map</h3>
+    <div class="tbl"><table>
+      <tr><th>Mockup</th><th>QML</th><th>Rust bridge</th><th>Rust logic</th></tr>
+      <tr><td><a href="../01-design/01-capture-menu.html">01-capture-menu</a></td><td><code>qml/capture/</code></td><td><code>bridge/capture_menu.rs</code></td><td>capture, ocr, core::settings</td></tr>
+      <tr><td><a href="../01-design/02-capture-tool.html">02-capture-tool</a></td><td><code>qml/screenshot/</code></td><td><code>bridge/capture_tool.rs</code></td><td>annotate, capture (window list)</td></tr>
+      <tr><td><a href="../01-design/03-image-editor.html">03-image-editor</a></td><td><code>qml/editor/</code></td><td><code>bridge/editor.rs</code> · <code>EditorSession</code>, one per window</td><td>annotate, beautify</td></tr>
+      <tr><td><a href="../01-design/04-recording.html">04-recording</a></td><td><code>qml/recording/</code></td><td><code>bridge/recorder.rs</code></td><td>capture (screencast), media</td></tr>
+      <tr><td><a href="../01-design/05-quick-access.html">05-quick-access</a></td><td><code>qml/quickaccess/</code> + <code>components/CaptureCard</code></td><td><code>bridge/quick_access.rs</code></td><td>media (GIF), core</td></tr>
+      <tr><td><a href="../01-design/06-video-trimmer.html">06-video-trimmer</a></td><td><code>qml/trimmer/</code></td><td><code>bridge/trimmer.rs</code> · <code>TrimmerSession</code>, one per window</td><td>media</td></tr>
+      <tr><td><a href="../01-design/07-settings.html">07-settings</a></td><td><code>qml/settings/</code></td><td><code>bridge/settings.rs</code> · <code>SettingsSession</code>, one window</td><td>core::settings, media (mic list), ocr (languages)</td></tr>
+      <tr><td><a href="../01-design/08-history.html">08-history</a></td><td><code>qml/history/</code> + <code>components/CaptureCard</code></td><td><code>bridge/history.rs</code> · <code>HistoryModel</code> (list model over the store)</td><td>core::history, media (thumbnails, GIF)</td></tr>
+      <tr><td><code>annotate.js</code></td><td><code>components/AnnotationCanvas</code></td><td><code>bridge/annotation_item.rs</code></td><td>annotate</td></tr>
+      <tr><td><code>ui.js</code>, <code>shared.css</code></td><td><code>theme/</code>, <code>components/</code></td><td>—</td><td>—</td></tr>
+      <tr><td><code>shared.css</code> › <code>.cap</code>, <code>.gifpop</code></td><td><code>components/CaptureCard</code>, <code>components/GifPopover</code></td><td>—</td><td>media (GIF jobs)</td></tr>
+    </table></div>
+  </section>
+
+  <!-- 04 -->
+  <section id="crates">
+    <h2><span class="n">04</span>Crates in detail</h2>
+    <div class="cards">
+      <div class="card" style="--tint:#3ddc97">
+        <h4>recap-core</h4>
+        <p>Shared vocabulary. No I/O beyond the filesystem.</p>
+        <ul>
+          <li><code>PxPoint</code>, <code>PxRect</code>, <code>PxSize</code> in device pixels; <code>round_even</code> for recording</li>
+          <li><code>Frame</code>: RGBA8, <code>Arc&lt;[u8]&gt;</code></li>
+          <li><code>Output</code>: name (<code>DP-1</code>), geometry, scale</li>
+          <li><code>FrozenDesktop</code>: one frame per output, same instant</li>
+          <li><code>Settings</code> struct + <code>SettingsStore</code> (§04 › Settings store), validation, <code>settings.toml</code> load/save</li>
+          <li><code>HistoryStore</code> (§04 › History store): entries, pruning, thumbnails, <code>history.json</code></li>
+          <li>Save paths and file-name patterns</li>
+        </ul>
+      </div>
+      <div class="card" style="--tint:#a99dff">
+        <h4>recap-annotate</h4>
+        <p>Port of <code>annotate.js</code>. Pure data and logic.</p>
+        <ul>
+          <li><code>Shape</code>: Pen, Line, Arrow, Rect, Ellipse, Highlighter, Text, Step, Pixelate</li>
+          <li><code>Tool</code> incl. Select and Crop, with the keys from FEATURES</li>
+          <li>Undo/redo, selection, draft, pending crop</li>
+          <li>Rules: 45° snap, square/circle, step numbering, contrast text, <code>unit</code> scaling</li>
+          <li><code>Painter</code> trait: the crate decides <em>what</em> to draw; the app's <code>QtPainter</code> draws it, on screen and on export alike</li>
+        </ul>
+      </div>
+      <div class="card" style="--tint:#ffc65c">
+        <h4>recap-beautify</h4>
+        <p>Maths for the Beautify panel in 03.</p>
+        <ul>
+          <li>Output size from padding, aspect ratio and scale</li>
+          <li>Gradient end points from angle; 12 presets as data</li>
+          <li>Shadow parameters from the 0–100 slider</li>
+          <li>Box-blur for the shadow mask (QPainter has no blur)</li>
+        </ul>
+      </div>
+      <div class="card" style="--tint:#6cc4ff">
+        <h4>recap-capture</h4>
+        <p>Everything that reads the screen, behind one trait.</p>
+        <ul>
+          <li><code>freeze()</code> → 01, 02, OCR, colour pick</li>
+          <li><code>windows()</code> → snapping (may be empty)</li>
+          <li><code>screencast(region)</code> → 04</li>
+          <li>Backends picked at startup by probing (table below)</li>
+        </ul>
+      </div>
+      <div class="card" style="--tint:#ff7a87">
+        <h4>recap-media</h4>
+        <p>Recording, probing and export via libav.</p>
+        <ul>
+          <li>Recorder: H.264/AAC MP4, pause, restart, discard, mic mute, live stats + 5-bar levels</li>
+          <li>Audio: PipeWire sink monitor + default source as <b>separate tracks</b></li>
+          <li>Probe: duration, filmstrip, waveform peaks</li>
+          <li>Export MP4 / WebM / GIF with progress + cancel</li>
+          <li>Size estimates shared by 05 and 06</li>
+        </ul>
+      </div>
+      <div class="card" style="--tint:#6cc4ff">
+        <h4>recap-ocr</h4>
+        <p>Tesseract wrapper.</p>
+        <ul>
+          <li><code>recognise(frame, region) → OcrResult</code></li>
+          <li>Lines with boxes (for per-line highlight), text, word count, language</li>
+          <li>Uses <code>TESSDATA_PREFIX</code></li>
+        </ul>
+      </div>
+      <div class="card" style="--tint:#a99dff; grid-column: 1 / -1">
+        <h4>recap-app</h4>
+        <p>The binary. Bridges are thin: convert units, forward to logic crates, emit signals.</p>
+        <ul>
+          <li><code>main.rs</code>: CLI (<code>daemon</code>, <code>capture</code>, <code>record</code>, <code>edit</code>, <code>trim</code>, <code>settings</code>, <code>history</code>), Qt, Tokio, D-Bus</li>
+          <li><code>shortcuts.rs</code>, <code>autostart.rs</code>: apply settings to the system (bind global shortcuts, write/remove the autostart entry)</li>
+          <li><code>AppController</code>: overlay state machine (§05), owns the <code>FrozenDesktop</code>, the Quick access list and the History sheet (shown/hidden). Knows nothing about open Editors, Trimmers or Settings.</li>
+          <li><code>WindowRegistry</code>: creates and drops <code>EditorSession</code> / <code>TrimmerSession</code> windows (any number) and the single <code>SettingsSession</code> (§05)</li>
+          <li><code>AppContext</code>: the shared, read-mostly services every part gets an <code>Arc</code> of: settings, history, paths, capture backend, media job pool, Quick access sink</li>
+          <li><code>AnnotationCanvas</code>: <code>QQuickPaintedItem</code> drawing the base image + annotations via <code>QtPainter</code>; used by 02 and 03</li>
+          <li><b>Overlays</b> (01, 02, 04, OCR, colour pick): one full-screen surface per output via <code>wlr-layer-shell</code> (LayerShellQt)</li>
+          <li><b>Quick access, pinned images</b>: small layer-shell surfaces without keyboard focus. <b>History</b>: a bottom-centre layer-shell sheet with keyboard focus while open. <b>Editor, Trimmer, Settings</b>: normal windows</li>
+          <li><code>CaptureCard</code>: one QML component for Quick access and History cards (thumbnail, badge, hover overlay, drag-out, GIF progress) so the two can never look different</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3>The <code>Capture</code> value</h3>
+    <p>What Quick access and History hold, and what screens hand to each other. Replaces the mockups' <code>sessionStorage</code> stash (<code>recap:last</code>, <code>recap:edit</code>).</p>
+<pre><span class="k">pub enum</span> <span class="t">Capture</span> {
+    Image { path: <span class="t">Option</span>&lt;<span class="t">PathBuf</span>&gt;, frame: <span class="t">Arc</span>&lt;<span class="t">Frame</span>&gt; },
+    Video { path: <span class="t">PathBuf</span>, size: <span class="t">PxSize</span>, duration: <span class="t">Duration</span>, audio: <span class="t">AudioTracks</span> },
+    Gif   { path: <span class="t">PathBuf</span>, size: <span class="t">PxSize</span>, duration: <span class="t">Duration</span>, fps: <span class="t">u32</span> },
+}</pre>
+
+    <h3>Capture backends</h3>
+<pre><span class="k">pub trait</span> <span class="t">CaptureBackend</span>: <span class="t">Send</span> + <span class="t">Sync</span> {
+    <span class="k">fn</span> outputs(&amp;self) -&gt; <span class="t">Result</span>&lt;<span class="t">Vec</span>&lt;<span class="t">Output</span>&gt;&gt;;
+    <span class="k">fn</span> freeze(&amp;self) -&gt; <span class="t">Result</span>&lt;<span class="t">FrozenDesktop</span>&gt;;               <span class="c">// 01, 02, OCR, colour pick</span>
+    <span class="k">fn</span> windows(&amp;self) -&gt; <span class="t">Result</span>&lt;<span class="t">Vec</span>&lt;<span class="t">WindowInfo</span>&gt;&gt;;            <span class="c">// snapping: title + rect</span>
+    <span class="k">fn</span> screencast(&amp;self, region: <span class="t">PxRect</span>) -&gt; <span class="t">Result</span>&lt;<span class="t">VideoStream</span>&gt;; <span class="c">// 04</span>
+}</pre>
+    <div class="tbl"><table>
+      <tr><th>Backend</th><th>Freeze</th><th>Windows</th><th>Screencast</th></tr>
+      <tr><td><b>wlroots</b> (Sway, Hyprland…)</td><td><code>wlr-screencopy</code> / <code>ext-image-copy-capture</code></td><td>Sway / Hyprland IPC</td><td><code>wlr-screencopy</code> frames</td></tr>
+      <tr><td><b>portal</b> (GNOME, KDE, fallback)</td><td>Portal Screenshot</td><td>KWin script / none</td><td>Portal ScreenCast + PipeWire</td></tr>
+    </table></div>
+    <p class="muted">When <code>windows()</code> is empty the UI skips snapping; a click selects the full screen, as FEATURES already specifies.</p>
+
+    <h3>Settings store</h3>
+    <p>Several screens change the same settings: the Settings window (07), <kbd>S</kbd>/<kbd>M</kbd> in the Capture menu, the format switch in Pick colour. One store in <code>recap-core</code> owns the values, so they can never disagree.</p>
+    <div class="proc">
+      <div class="col">
+        <div class="node">Settings window (07)</div>
+        <div class="node">Capture menu <kbd>S</kbd> <kbd>M</kbd></div>
+        <div class="node">Pick colour format</div>
+        <div class="node">Last-used tool (if “Remember”)</div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="col">
+        <div class="node hi"><b>SettingsStore</b><small>in AppContext · validate · notify</small></div>
+        <div class="node"><code>settings.toml</code><small>debounced, atomic write</small></div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="col">
+        <div class="node">Overlays: read on each trigger</div>
+        <div class="node">Quick access: corner, auto-dismiss</div>
+        <div class="node">GIF popover (05, 08): starting values</div>
+        <div class="node">History: limit (prunes at once)</div>
+        <div class="node">Global shortcuts, autostart: re-applied</div>
+        <div class="node">New sessions: defaults at creation</div>
+      </div>
+    </div>
+<pre><span class="k">pub struct</span> <span class="t">Settings</span> {            <span class="c">// one sub-struct per section of 07</span>
+    general: <span class="t">General</span>, shortcuts: <span class="t">Shortcuts</span>, capture: <span class="t">CaptureDefaults</span>,
+    annotation: <span class="t">AnnotationDefaults</span>, recording: <span class="t">RecordingDefaults</span>,
+    quick_access: <span class="t">QuickAccess</span>, files: <span class="t">Files</span>, text_colour: <span class="t">TextColour</span>, history: <span class="t">HistoryPrefs</span>,
+}
+
+<span class="k">impl</span> <span class="t">SettingsStore</span> {
+    <span class="k">fn</span> get(&amp;self) -&gt; <span class="t">Arc</span>&lt;<span class="t">Settings</span>&gt;;                                   <span class="c">// cheap snapshot</span>
+    <span class="k">fn</span> update(&amp;self, f: <span class="k">impl</span> <span class="t">FnOnce</span>(&amp;<span class="k">mut</span> <span class="t">Settings</span>)) -&gt; <span class="t">Result</span>&lt;(), <span class="t">Invalid</span>&gt;; <span class="c">// validate, then commit</span>
+    <span class="k">fn</span> subscribe(&amp;self) -&gt; watch::<span class="t">Receiver</span>&lt;<span class="t">Arc</span>&lt;<span class="t">Settings</span>&gt;&gt;;
+    <span class="k">fn</span> reset(&amp;self, section: <span class="t">Option</span>&lt;<span class="t">SettingsSection</span>&gt;);
+}</pre>
+    <ul>
+      <li><b>Validation lives in <code>recap-core</code></b>, not in QML: non-empty file-name patterns without <code>/</code>, at least one OCR language, no duplicate global shortcuts, JPG quality 50–100. The Settings window shows the same errors the store returns.</li>
+      <li><b>Disk:</b> <code>$XDG_CONFIG_HOME/recap/settings.toml</code> with a <code>version</code> field. Writes are debounced (~300 ms) and atomic (temp file + rename). A missing or broken file loads defaults and shows a toast; broken files are kept as <code>settings.toml.bak</code>.</li>
+      <li><b>When changes apply:</b> overlays and Quick access read the latest snapshot every time. Editor and Trimmer sessions copy their defaults once, at creation, so an open window never changes tool or colour under the user.</li>
+      <li><b>Side effects</b> are subscribers in <code>recap-app</code>: <code>shortcuts.rs</code> re-binds through the GlobalShortcuts portal (or compositor config on wlroots); <code>autostart.rs</code> writes or removes <code>~/.config/autostart/recap.desktop</code>.</li>
+      <li><b>Lists the UI needs</b> come from the crates that own them: microphones from <code>recap-media</code> (PipeWire sources), installed languages from <code>recap-ocr</code>.</li>
+    </ul>
+
+    <h3>History store</h3>
+    <p>History (08) remembers past captures after Quick access has dismissed them. Like settings, it is one store in <code>recap-core</code>, shared through <code>AppContext</code>, so the overlay and sessions only ever <em>add</em> to it.</p>
+    <div class="proc">
+      <div class="col">
+        <div class="node">CaptureTool Copy / Save</div>
+        <div class="node">Recording Stop</div>
+        <div class="node">Session <code>CaptureFinished</code><small>Editor / Trimmer export</small></div>
+        <div class="node">To GIF<small>from a Quick access or History card</small></div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="col">
+        <div class="node hi"><b>HistoryStore</b><small>add · prune · pin · remove</small></div>
+        <div class="node"><code>history.json</code> + thumbnails<small>$XDG_DATA_HOME/recap/history/</small></div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="col">
+        <div class="node">Quick access card</div>
+        <div class="node"><code>HistoryModel</code> → History sheet</div>
+      </div>
+    </div>
+<pre><span class="k">pub struct</span> <span class="t">HistoryEntry</span> {
+    id: <span class="t">EntryId</span>,
+    kind: <span class="t">CaptureKind</span>,             <span class="c">// Screenshot | Recording | Gif</span>
+    path: <span class="t">PathBuf</span>,                 <span class="c">// saved file, or our own copy for copied-only captures</span>
+    owned: <span class="t">bool</span>,                    <span class="c">// true = copy lives in history/, deleted with the entry</span>
+    size: <span class="t">PxSize</span>, bytes: <span class="t">u64</span>, duration: <span class="t">Option</span>&lt;<span class="t">Duration</span>&gt;,
+    created: <span class="t">SystemTime</span>, pinned: <span class="t">bool</span>,
+    thumb: <span class="t">PathBuf</span>,                <span class="c">// small WebP, so the panel never decodes full files</span>
+}</pre>
+    <ul>
+      <li><b>One owner of the order and the limit.</b> <code>add</code> appends and then prunes: oldest unpinned entries go first until the count fits <code>settings.history.limit</code>. A limit change from Settings prunes immediately.</li>
+      <li><b>Files are never deleted</b> unless Recap owns them (<code>owned = true</code>: copied-only captures it stored itself). Removing, pruning and Clear history delete only the entry and its thumbnail otherwise.</li>
+      <li><b>Missing files</b> are detected when the panel opens (a <code>stat</code> per visible entry); the entry is marked, not removed, so the user sees what happened.</li>
+      <li><b>Thumbnails</b> are made once when the entry is added (<code>recap-media</code> for video frames) on a worker thread; recordings get a short preview strip for hover playback.</li>
+      <li><b>Drag-out</b> is the same code as Quick access: a <code>QDrag</code> with <code>text/uri-list</code> pointing at <code>path</code>, so any app that accepts files can take it.</li>
+      <li><b>Sheet during drag-out:</b> when a <code>QDrag</code> starts, the History sheet animates off-screen and the dim is removed (the layer surface stays mapped so the drag source survives); when <code>QDrag::exec</code> returns, dropped or cancelled, it slides back.</li>
+      <li><b>To GIF from History</b> uses the same <code>GifPopover</code> and media job pool as Quick access. The finished GIF goes through the normal add path: a new entry at the top of History and a Quick access card.</li>
+      <li><b>Disk format:</b> <code>history.json</code> with a <code>version</code> field, written debounced and atomically like <code>settings.toml</code>. An unreadable index starts empty and is kept as <code>.bak</code>.</li>
+    </ul>
+  </section>
+
+  <!-- 05 -->
+  <section id="states">
+    <h2><span class="n">05</span>Overlay state machine and windows</h2>
+    <p class="sub">Two owners, kept apart: <code>AppController</code> runs the <b>overlay</b> (at most one at a time, a state machine). <code>WindowRegistry</code> owns the <b>Editor, Trimmer and Settings windows</b> (any number of Editors and Trimmers, one Settings, each with its own state). Neither holds references into the other, so captures never close, hide or reset an open Editor or Trimmer.</p>
+
+    <h3>Overlay states</h3>
+    <div class="flows">
+      <div class="flow"><b>Entry</b>
+        <span class="st">Idle</span><span class="ev"><i>shortcut / CLI</i> · freeze screens</span>
+        <span class="st purple">CaptureMenu</span><span class="ev"><i>Esc</i> · unfreeze</span><span class="st">Idle</span>
+        <span class="st purple">CaptureMenu</span><span class="ev"><i>Ctrl+,</i> · unfreeze, open Settings window</span><span class="st">Idle</span>
+        <span class="st purple">CaptureMenu</span><span class="ev"><i>H</i> · unfreeze, show History sheet</span><span class="st">Idle</span>
+      </div>
+      <div class="flow"><b>Screenshot</b>
+        <span class="st purple">CaptureMenu</span><span class="ev"><i>1</i></span>
+        <span class="st purple">CaptureTool</span><span class="ev"><i>Copy / Save</i> · add Quick access card</span><span class="st">Idle</span>
+      </div>
+      <div class="flow"><b>Screenshot side exits</b>
+        <span class="st purple">CaptureTool</span><span class="ev"><i>Ctrl+E</i> · open Editor window</span><span class="st">Idle</span>
+        <span class="st purple">CaptureTool</span><span class="ev"><i>Ctrl+P</i> · open pinned window</span><span class="st">Idle</span>
+        <span class="st purple">CaptureTool</span><span class="ev"><i>Esc</i> at region select</span><span class="st purple">CaptureMenu</span>
+      </div>
+      <div class="flow"><b>Recording</b>
+        <span class="st purple">CaptureMenu</span><span class="ev"><i>2</i></span>
+        <span class="st red">Recording</span><span class="ev"><i>Stop</i> · add Quick access card</span><span class="st">Idle</span>
+      </div>
+      <div class="flow"><b>In place</b>
+        <span class="st purple">CaptureMenu</span><span class="ev"><i>3</i></span><span class="st blue">OcrMode</span><span class="ev"><i>Esc</i></span><span class="st purple">CaptureMenu</span>
+        <span class="st purple">CaptureMenu</span><span class="ev"><i>4</i></span><span class="st amber">ColorPick</span><span class="ev"><i>Done / Esc</i></span><span class="st purple">CaptureMenu</span>
+      </div>
+    </div>
+
+    <h3>Windows</h3>
+    <div class="tbl"><table>
+      <tr><th>Window</th><th>Opened by</th><th>Count</th><th>Kind</th><th>In Recap's own captures?</th></tr>
+      <tr><td><span class="st amber">Editor</span> (03)</td><td><kbd>Ctrl+E</kbd> in 02, <b>Edit</b> on a Quick access or History card, <code>recap edit</code></td><td>Many</td><td>Normal window</td><td><b>Yes</b> — frozen, snappable, recordable</td></tr>
+      <tr><td><span class="st blue">Trimmer</span> (06)</td><td><b>Trim</b> on a Quick access or History card, <code>recap trim</code></td><td>Many</td><td>Normal window</td><td><b>Yes</b> — frozen, snappable, recordable</td></tr>
+      <tr><td>Settings (07)</td><td><code>recap settings</code>, launcher entry, <kbd>Ctrl+,</kbd> or gear in 01 / 03 / 06, <b>Change</b> in History</td><td><b>One</b> — opening again focuses it</td><td>Normal window</td><td><b>Yes</b> — like Editor and Trimmer</td></tr>
+      <tr><td>Pinned image</td><td><kbd>Ctrl+P</kbd> in 02</td><td>Many</td><td>Layer surface</td><td><b>Yes</b> — the user put it on screen</td></tr>
+      <tr><td><span class="st green">Quick access</span> (05)</td><td>A new <code>Capture</code> card</td><td>One stack</td><td>Layer surface</td><td><b>No</b> — hidden while freezing and recording</td></tr>
+      <tr><td><span class="st green">History</span> (08)</td><td>Shortcut, <kbd>H</kbd> in 01, <code>recap history</code></td><td>One sheet</td><td>Layer surface, bottom-centre; slides away during drag-out</td><td><b>No</b> — hidden while freezing and recording</td></tr>
+      <tr><td>Overlays (01, 02, 04)</td><td>The state machine above</td><td>One</td><td>Layer surface per output</td><td><b>No</b> — they are the capture UI</td></tr>
+    </table></div>
+    <p class="muted">Trimmer <b>Done</b> adds the exported file to Quick access and History and closes that Trimmer window; other windows are unaffected.</p>
+
+    <h3>Window sessions</h3>
+    <p>Each Editor or Trimmer window is a <b>session</b>: one QML window plus one session QObject that owns all of that window's state. Sessions are created on request and know nothing about the overlay.</p>
+    <div class="proc">
+      <div class="col">
+        <div class="node">CaptureTool <kbd>Ctrl+E</kbd></div>
+        <div class="node">Quick access / History <b>Edit</b> / <b>Trim</b></div>
+        <div class="node"><code>recap edit</code> / <code>trim</code> / <code>settings</code> (D-Bus)</div>
+        <div class="node"><kbd>Ctrl+,</kbd> anywhere</div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="col"><div class="node hi"><b>WindowRegistry</b><small>OpenRequest</small></div></div>
+      <div class="arrow">→</div>
+      <div class="col">
+        <div class="node">EditorSession #1</div>
+        <div class="node">EditorSession #2</div>
+        <div class="node">TrimmerSession #1 …</div>
+        <div class="node">SettingsSession (max 1)</div>
+      </div>
+    </div>
+<pre><span class="c">// Requests in: the only way anything opens a window.</span>
+<span class="k">pub enum</span> <span class="t">OpenRequest</span> {
+    Editor(<span class="t">Capture</span>),
+    Trimmer(<span class="t">Capture</span>),
+    Settings { section: <span class="t">Option</span>&lt;<span class="t">SettingsSection</span>&gt; },  <span class="c">// focuses the open one if any</span>
+}
+
+<span class="c">// Events out: the only things a session tells the rest of the app.</span>
+<span class="k">pub enum</span> <span class="t">SessionEvent</span> {
+    CaptureFinished(<span class="t">Capture</span>),    <span class="c">// export / save finished → Quick access + History</span>
+    Closed(<span class="t">WindowId</span>),
+}</pre>
+    <div class="tbl"><table>
+      <tr><th>Owned by each session</th><th>Shared through <code>AppContext</code></th></tr>
+      <tr><td>
+        <b>Editor:</b> base image, <code>Annotator</code> (shapes, undo/redo, selection), Beautify settings, export options, file name<br>
+        <b>Trimmer:</b> media file + decoder, playhead, trim range, loop/speed, export options, its running export job
+      </td><td>
+        Settings (read; writes go through one owner), save paths and naming, capture backend handle, media job pool, Quick access sink
+      </td></tr>
+    </table></div>
+    <h3>Rules</h3>
+    <ol>
+      <li><b>No global “current editor”.</b> Nothing outside a session holds its state. QML gets the session object as a property of its window, never as a singleton.</li>
+      <li><b>One-way links.</b> Overlay → registry via <code>OpenRequest</code>; session → app via <code>SessionEvent</code>. The overlay never reads a session and a session never reads the overlay.</li>
+      <li><b>Inputs are copied.</b> A session gets its own <code>Capture</code> (frames are <code>Arc</code>, so this is cheap). Closing the card in Quick access or taking a new capture does not affect it.</li>
+      <li><b>Same file twice → two windows.</b> No de-duplication; each has its own undo history. Settings is the one exception: a second request focuses the open window and scrolls to the section.</li>
+      <li><b>Jobs belong to the session.</b> Two Trimmers can export at once through the shared job pool. Closing a window cancels its own job only.</li>
+      <li><b>Shortcuts are per window.</b> <kbd>Ctrl+Z</kbd>, <kbd>Space</kbd>, <kbd>I</kbd>/<kbd>O</kbd> act on the focused window only.</li>
+      <li><b>Lifetime.</b> The daemon keeps running when the last window closes. Unsaved Editor changes ask before closing.</li>
+      <li><b>Testable alone.</b> A session can be built from a <code>Capture</code> and a test <code>AppContext</code>, with no overlay and no controller.</li>
+    </ol>
+
+    <h3>Capturing the Editor and Trimmer</h3>
+    <p>Taking a screenshot or recording of the Editor or Trimmer (for docs, bug reports or tutorials) is a supported use. The rules that make it work:</p>
+    <ol>
+      <li><b>Freeze order.</b> On a trigger, <code>AppController</code> hides Quick access and History, waits for the compositor to present one frame, calls <code>freeze()</code>, then shows the Capture menu. Editor, Trimmer and pinned windows are not touched, so they are in the frozen image as they were.</li>
+      <li><b>Focus.</b> The Capture menu takes keyboard focus from the overlay. The Editor or Trimmer loses focus but keeps its state: an unfinished text annotation stays as a draft, a playing Trimmer keeps playing (and can be recorded).</li>
+      <li><b>Snapping.</b> <code>windows()</code> returns Recap's own Editor and Trimmer windows like any other app window. Only layer surfaces (overlays, Quick access, History) are filtered out.</li>
+      <li><b>Recording.</b> Recording a region over a Trimmer or Editor shows their live content. The recording border and control bar stay outside the region, as FEATURES specifies; when the control bar has to go inside the region, it is excluded from the stream if the backend supports it, otherwise it is recorded (open decision §10).</li>
+      <li><b>Global shortcut while focused.</b> The capture shortcut works while an Editor or Trimmer has focus. Their own shortcuts (<kbd>Ctrl+S</kbd>, <kbd>Space</kbd>, etc.) never consume it.</li>
+      <li><b>Feedback loop.</b> Editing a screenshot of an Editor opens a second Editor window. Nothing is shared between windows except settings.</li>
+    </ol>
+  </section>
+
+  <!-- 06 -->
+  <section id="threads">
+    <h2><span class="n">06</span>Threading and async</h2>
+    <div class="tbl"><table>
+      <tr><th>Thread</th><th>Runs</th></tr>
+      <tr><td>Qt GUI thread</td><td>QML, bridges, <code>AnnotationCanvas</code> painting, <code>AppController</code>, <code>WindowRegistry</code> and all sessions</td></tr>
+      <tr><td>Tokio runtime (2 workers)</td><td>D-Bus server, portal calls (<code>ashpd</code>), compositor IPC</td></tr>
+      <tr><td>Dedicated threads</td><td>PipeWire loop, encoder, export/GIF jobs, OCR</td></tr>
+    </table></div>
+    <p>Results return to the GUI thread with cxx-qt's <code>CxxQtThread::queue</code>. No Qt object is touched off the GUI thread. Frames cross threads as <code>Arc&lt;Frame&gt;</code>, with no copies.</p>
+  </section>
+
+  <!-- 07 -->
+  <section id="coords">
+    <h2><span class="n">07</span>Coordinates and HiDPI</h2>
+    <ul>
+      <li><b>Model space = device pixels</b> everywhere in Rust: selection rects, shapes, crop, recording region, sizes shown to the user.</li>
+      <li><b>QML space = logical pixels.</b> Bridges multiply/divide by the output's scale factor. This is the only place conversion happens.</li>
+      <li>Each overlay surface knows its <code>Output</code>. Selections spanning outputs are not supported in v1 (see §10).</li>
+    </ul>
+  </section>
+
+  <!-- 08 -->
+  <section id="testing">
+    <h2><span class="n">08</span>Testing</h2>
+    <div class="tbl"><table>
+      <tr><th>Layer</th><th>How</th></tr>
+      <tr><td>Logic crates</td><td><code>cargo test</code>, no Qt, no display. Behaviours from the FEATURES tables become test cases; <code>recap-annotate</code> asserts on draw calls via a recording <code>Painter</code> mock. Settings: validation rules, TOML round-trip, loading old or broken files. History: pruning order (oldest unpinned first), limit changes, missing files.</td></tr>
+      <tr><td>Media</td><td>Integration tests encode a synthetic stream and probe the result (ffmpeg from <code>shell.nix</code>).</td></tr>
+      <tr><td>Rendering</td><td>Golden-image tests in <code>recap-app</code> with <code>QT_QPA_PLATFORM=offscreen</code>.</td></tr>
+      <tr><td>Screens</td><td>Manual check against the matching mockup in <a href="../01-design/index.html">01-design</a>.</td></tr>
+      <tr><td>Self-capture</td><td>Manual check per milestone: with an Editor and a Trimmer open, take a screenshot (both visible, both snappable, Quick access absent) and record a region over the playing Trimmer.</td></tr>
+    </table></div>
+  </section>
+
+  <!-- 09 -->
+  <section id="build">
+    <h2><span class="n">09</span>Build order</h2>
+    <p class="sub">Each milestone ends with something runnable.</p>
+    <ol class="steps">
+      <li><div><b>Skeleton</b><span>Workspace; <code>recap-app</code> opens a QML window with <code>Theme.qml</code>; <code>Settings</code> with in-memory defaults; CI runs <code>cargo test</code> + <code>clippy</code>.</span></div></li>
+      <li><div><b>Freeze + screenshot</b><span>Backend <code>freeze</code>, Capture menu (01 without OCR/colour), region select (02) with Copy/Save.</span></div></li>
+      <li><div><b>Annotation</b><span><code>recap-annotate</code> + <code>AnnotationCanvas</code>, toolbar in 02.</span></div></li>
+      <li><div><b>Quick access</b><span><code>CaptureCard</code> component + stack: Copy/Save/Dismiss/Pin, drag-out.</span></div></li>
+      <li><div><b>History</b><span><code>HistoryStore</code> + 08 sheet reusing <code>CaptureCard</code>: grouped cards, filter, pin, drag-out (sheet slides away), limit from settings.</span></div></li>
+      <li><div><b>Editor</b><span>03 as an <code>EditorSession</code> window with crop, Beautify, export. Done when two Editors work side by side.</span></div></li>
+      <li><div><b>OCR + colour pick</b><span>The two in-place modes of 01.</span></div></li>
+      <li><div><b>Recording</b><span>Screencast + audio + encoder; 04 overlay and control bar.</span></div></li>
+      <li><div><b>Trimmer + GIF</b><span><code>TrimmerSession</code> window: probe, timeline, export dialog; GIF popover on Quick access and History cards. Done when two Trimmers export at once.</span></div></li>
+      <li><div><b>Settings + daemon</b><span>07 Settings window, <code>settings.toml</code> persistence, global shortcuts, autostart, D-Bus API, pinned windows.</span></div></li>
+    </ol>
+  </section>
+
+  <!-- 10 -->
+  <section id="open">
+    <h2><span class="n">10</span>Open decisions</h2>
+    <ol class="q">
+      <li><b>Target compositors.</b> Which desktops must work in v1 (KDE, GNOME, Sway, Hyprland)? Decides which capture backends ship first.</li>
+      <li><b>Window snapping on Wayland.</b> No generic API for window rectangles. Proposal: Sway/Hyprland IPC and a KWin script; disabled elsewhere.</li>
+      <li><b>Layer shell on GNOME.</b> GNOME has no <code>wlr-layer-shell</code>. Fallback: full-screen undecorated windows, which may not cover the top bar.</li>
+      <li><b>LayerShellQt</b> is not in <code>shell.nix</code>; add <code>kdePackages.layer-shell-qt</code> if accepted.</li>
+      <li><b>ffmpeg in-process vs. CLI.</b> Proposal: <code>ffmpeg-next</code> for recording (live stats, pause); the <code>ffmpeg</code> CLI is acceptable for one-shot exports if bindings get painful.</li>
+      <li><b>X11 support</b> — out of scope for v1?</li>
+      <li><b>Selections across monitors</b> — out of scope for v1?</li>
+      <li><b>Control bar inside the recorded region.</b> Exclude it from the stream (needs backend support), or accept it in the video when there is no room outside?</li>
+      <li><b>Shortcut recorder vs. the portal.</b> On GNOME/KDE the GlobalShortcuts portal only takes a <em>preferred</em> key and the system dialog has the final say. Keep the recorder there (as in the mockup), or show the system-assigned key with a “Change in system settings” button?</li>
+      <li><b>External edits to <code>settings.toml</code>.</b> Watch the file and reload, or read it only at start-up?</li>
+      <li><b>Copied-only captures on disk.</b> History keeps a copy of screenshots that were only copied (default on). Is that the right default for privacy, or should it be opt-in?</li>
+    </ol>
+  </section>
+</main>
+</div>
+</body>
+</html>

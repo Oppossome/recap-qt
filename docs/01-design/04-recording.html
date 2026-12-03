@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recap · Recording</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+  .hint .chip {
+    display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px 0 7px; border-radius: 7px;
+    border: 1px solid var(--line-2); background: transparent; color: var(--muted); cursor: pointer; font-size: 12px; font-weight: 500;
+  }
+  .hint .chip .i { width: 15px; height: 15px; }
+  .hint .chip.on { background: rgba(61,220,151,.14); border-color: transparent; color: var(--text); }
+  .hint .chip.on .i { color: var(--green); }
+  .hint .rec-i { color: #ff7a87 !important; }
+
+  .recbar { position: fixed; z-index: 20; display: flex; align-items: center; gap: 4px; padding: 5px 6px 5px 12px; }
+  .ind { display: flex; align-items: center; gap: 9px; min-width: 92px; }
+  .ind .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--red); box-shadow: 0 0 0 4px rgba(255,77,94,.2); animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .ind .time { font: 600 14px var(--mono); letter-spacing: .02em; }
+  .recbar.paused .ind .dot { background: var(--amber); box-shadow: 0 0 0 4px rgba(255,176,46,.2); animation: none; }
+  .recbar.paused .ind .time { color: var(--amber); animation: pulse 1s steps(2) infinite; }
+  .meta { font: 11px var(--mono); color: var(--dim); padding: 0 6px; white-space: nowrap; }
+  .aud { width: auto; padding: 0 8px; gap: 6px; display: inline-flex; align-items: center; }
+  .aud .lvl { display: flex; align-items: flex-end; gap: 2px; height: 14px; }
+  .aud .lvl i { width: 3px; border-radius: 1px; background: var(--green); height: 2px; transition: height .06s; }
+  .aud.off { color: var(--dim); }
+  .aud.off .lvl i { background: var(--dim); height: 2px !important; }
+  .stop { height: 34px; padding: 0 14px 0 11px; border: 0; border-radius: 8px; background: var(--red); color: #fff; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+  .stop:hover { filter: brightness(1.08); }
+  .stop i { width: 11px; height: 11px; border-radius: 2px; background: #fff; }
+  .recbar .ibtn.danger:hover { background: rgba(255,77,94,.18); color: #ff8592; }
+  .paused-tag { position: fixed; z-index: 19; font: 700 11px var(--sans); letter-spacing: .08em; color: #1a1200; background: var(--amber); padding: 3px 8px; border-radius: 5px; }
+</style>
+</head>
+<body class="fullscreen">
+<canvas id="cv" class="screen"></canvas>
+<div class="hint glass" id="hint"></div>
+<div class="recbar glass" id="recbar" hidden>
+  <div class="ind"><span class="dot"></span><span class="time" id="time">00:00</span></div>
+  <span class="meta" id="meta"></span>
+  <div class="sep"></div>
+  <button class="ibtn aud" id="sysBtn"><span class="ic"></span><span class="lvl"><i></i><i></i><i></i><i></i><i></i></span></button>
+  <button class="ibtn aud" id="micBtn"><span class="ic"></span><span class="lvl"><i></i><i></i><i></i><i></i><i></i></span></button>
+  <div class="sep"></div>
+  <button class="ibtn" id="pauseBtn" data-tip="Pause   Space"></button>
+  <button class="stop" id="stopBtn" data-tip="Stop & save   Ctrl+Enter"><i></i>Stop</button>
+  <div class="sep"></div>
+  <button class="ibtn" id="restartBtn" data-tip="Restart recording"></button>
+  <button class="ibtn danger" id="discardBtn" data-tip="Discard   Esc"></button>
+</div>
+<div class="paused-tag" id="pausedTag" hidden>PAUSED</div>
+
+<script src="ui.js"></script>
+<script src="desktop.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const dpr = Math.max(1, window.devicePixelRatio || 1);
+const cv = $('#cv'), ctx = cv.getContext('2d');
+let W, H, wins = [];
+const audio = { sys: UI.param('sys') !== '0', mic: UI.param('mic') === '1' };
+let micMuted = false;
+let phase = 'select';     // select | countdown | rec | paused
+let sel = null, start = null, hoverWin = null, mouse = null;
+let countdownAt = 0, elapsed = 0, lastTick = 0;
+const t0 = performance.now();
+
+$('#pauseBtn').innerHTML = UI.icon('pause');
+$('#restartBtn').innerHTML = UI.icon('restart');
+$('#discardBtn').innerHTML = UI.icon('trash');
+
+function setup() {
+  W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+}
+
+function renderHint() {
+  const chip = (k, on, ic, label) => `<button class="chip ${on ? 'on' : ''}" data-k="${k}">${UI.icon(ic)}${label}</button>`;
+  $('#hint').innerHTML = `<span>${UI.icon('video', 'rec-i')}<b>Record</b></span><span>Drag an area or click a window</span><span><kbd>Space</kbd> full screen</span>
+    ${chip('sys', audio.sys, audio.sys ? 'speaker' : 'speakerOff', 'System')}${chip('mic', audio.mic, audio.mic ? 'mic' : 'micOff', 'Mic')}<span><kbd>Esc</kbd> cancel</span>`;
+}
+$('#hint').addEventListener('click', (e) => {
+  const b = e.target.closest('.chip'); if (!b) return;
+  audio[b.dataset.k] = !audio[b.dataset.k]; renderHint();
+});
+$('#hint').addEventListener('pointerdown', (e) => e.stopPropagation());
+
+function renderAudioBtns() {
+  const sys = $('#sysBtn'), mic = $('#micBtn');
+  sys.classList.toggle('off', !audio.sys);
+  sys.querySelector('.ic').innerHTML = UI.icon(audio.sys ? 'speaker' : 'speakerOff');
+  sys.dataset.tip = audio.sys ? 'System audio · recording' : 'System audio · off for this recording';
+  const micOn = audio.mic && !micMuted;
+  mic.classList.toggle('off', !micOn);
+  mic.querySelector('.ic').innerHTML = UI.icon(micOn ? 'mic' : 'micOff');
+  mic.dataset.tip = !audio.mic ? 'Microphone · off for this recording' : micMuted ? 'Microphone muted · click to unmute' : 'Microphone · click to mute';
+}
+$('#micBtn').addEventListener('click', () => { if (!audio.mic) return; micMuted = !micMuted; renderAudioBtns(); UI.toast(micMuted ? 'Microphone muted' : 'Microphone live', { icon: micMuted ? 'micOff' : 'mic' }); });
+
+/* ---------------- Selection ---------------- */
+const norm = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
+const inR = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+cv.addEventListener('pointerdown', (e) => {
+  if (phase === 'countdown') { beginRecording(); return; }
+  if (phase !== 'select' || e.button !== 0) return;
+  start = { x: e.clientX, y: e.clientY }; sel = null;
+});
+window.addEventListener('pointermove', (e) => {
+  mouse = { x: e.clientX, y: e.clientY };
+  if (phase !== 'select') return;
+  if (start) sel = norm(start, mouse);
+  else hoverWin = wins.find((w) => inR(mouse, w)) || null;
+});
+window.addEventListener('pointerup', () => {
+  if (phase !== 'select' || !start) return;
+  start = null;
+  if (!sel || sel.w < 40 || sel.h < 30) sel = hoverWin ? { ...hoverWin } : { x: 0, y: 0, w: W, h: H };
+  // encoders want even dimensions
+  sel = { x: Math.round(sel.x), y: Math.round(sel.y), w: Math.round(sel.w / 2) * 2, h: Math.round(sel.h / 2) * 2 };
+  startCountdown();
+});
+
+function startCountdown() {
+  phase = 'countdown';
+  countdownAt = performance.now();
+  $('#hint').hidden = true;
+}
+function beginRecording() {
+  phase = 'rec';
+  elapsed = 0; lastTick = performance.now();
+  micMuted = false;
+  renderAudioBtns();
+  $('#meta').textContent = `${sel.w}×${sel.h} · 30 fps`;
+  $('#recbar').hidden = false;
+  $('#recbar').classList.remove('paused');
+  positionBar();
+}
+function togglePause() {
+  if (phase === 'rec') { phase = 'paused'; UI.toast('Paused — press Space to resume', { icon: 'pause' }); }
+  else if (phase === 'paused') { phase = 'rec'; lastTick = performance.now(); }
+  else return;
+  $('#recbar').classList.toggle('paused', phase === 'paused');
+  $('#pauseBtn').innerHTML = UI.icon(phase === 'paused' ? 'play' : 'pause');
+  $('#pauseBtn').dataset.tip = phase === 'paused' ? 'Resume   Space' : 'Pause   Space';
+  positionBar();
+}
+function stop() {
+  if (phase !== 'rec' && phase !== 'paused') return;
+  const dur = Math.max(1, elapsed);
+  const r = { x: sel.x / W, y: sel.y / H, w: sel.w / W, h: sel.h / H };
+  UI.stash('recap:last', { kind: 'rec', duration: dur, region: r, name: `Recording ${UI.stamp()}.mp4`, w: Math.round(sel.w * dpr), h: Math.round(sel.h * dpr), audio: { ...audio } });
+  phase = 'done';
+  $('#recbar').hidden = true; $('#pausedTag').hidden = true;
+  UI.toast(`Saved ${UI.fmtTime(dur, false)} recording`, { icon: 'video' });
+  setTimeout(() => { location.href = '05-quick-access.html?new=rec'; }, 900);
+}
+function discard() {
+  phase = 'select'; sel = null;
+  $('#recbar').hidden = true; $('#pausedTag').hidden = true; $('#hint').hidden = false;
+  UI.toast('Recording discarded', { icon: 'trash' });
+}
+function restart() { elapsed = 0; lastTick = performance.now(); if (phase === 'paused') togglePause(); UI.toast('Restarted', { icon: 'restart' }); }
+
+$('#pauseBtn').addEventListener('click', togglePause);
+$('#stopBtn').addEventListener('click', stop);
+$('#discardBtn').addEventListener('click', discard);
+$('#restartBtn').addEventListener('click', restart);
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (phase === 'select') { location.href = '01-capture-menu.html'; return; }
+    if (phase === 'countdown') { phase = 'select'; sel = null; $('#hint').hidden = false; return; }
+    if (phase === 'rec' || phase === 'paused') discard();
+  }
+  if (e.key === ' ') {
+    e.preventDefault();
+    if (phase === 'select') { sel = { x: 0, y: 0, w: Math.floor(W / 2) * 2, h: Math.floor(H / 2) * 2 }; startCountdown(); }
+    else if (phase === 'countdown') beginRecording();
+    else togglePause();
+  }
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) stop();
+});
+
+function positionBar() {
+  const bar = $('#recbar'), bw = bar.offsetWidth, bh = bar.offsetHeight, m = 14;
+  let top = sel.y + sel.h + m;
+  if (top + bh > H - 8) top = sel.y - bh - m;
+  if (top < 8) top = sel.y + sel.h - bh - m;
+  bar.style.left = Math.max(8, Math.min(W - bw - 8, sel.x + sel.w / 2 - bw / 2)) + 'px';
+  bar.style.top = top + 'px';
+  const tag = $('#pausedTag');
+  tag.hidden = phase !== 'paused';
+  tag.style.left = sel.x + 'px';
+  tag.style.top = (sel.y > 30 ? sel.y - 26 : sel.y + 8) + 'px';
+}
+
+/* ---------------- Frame loop ---------------- */
+function tag(text, x, y) {
+  ctx.font = `600 11px ${Desktop.SANS}`;
+  const w = ctx.measureText(text).width + 14;
+  ctx.fillStyle = 'rgba(10,11,15,.88)';
+  ctx.beginPath(); ctx.roundRect(x, y, w, 21, 5); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.fillText(text, x + 7, y + 14.5);
+}
+function dimOutside(r, a) {
+  ctx.beginPath(); ctx.rect(0, 0, W, H);
+  if (r) ctx.rect(r.x, r.y, r.w, r.h);
+  ctx.fillStyle = `rgba(6,8,14,${a})`; ctx.fill('evenodd');
+}
+function border(r, color, dashed, now) {
+  const g = 4;
+  const x = r.x - g, y = r.y - g, w = r.w + g * 2, h = r.h + g * 2;
+  ctx.save();
+  ctx.strokeStyle = color; ctx.lineWidth = 2;
+  if (dashed) { ctx.setLineDash([8, 6]); ctx.lineDashOffset = -now / 40; }
+  ctx.strokeRect(x, y, w, h);
+  ctx.setLineDash([]);
+  const L = Math.min(22, w / 4, h / 4);
+  ctx.lineWidth = 5; ctx.lineCap = 'round';
+  [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]].forEach(([cx, cy, sx, sy]) => {
+    ctx.beginPath(); ctx.moveTo(cx, cy + L * sy); ctx.lineTo(cx, cy); ctx.lineTo(cx + L * sx, cy); ctx.stroke();
+  });
+  ctx.restore();
+}
+const lv = { sys: 0, mic: 0 };
+function meters(now) {
+  const s = now / 1000;
+  const sysTarget = audio.sys && phase === 'rec' ? 0.35 + 0.35 * Math.abs(Math.sin(s * 3.1)) * Math.abs(Math.sin(s * 7.3 + 1)) + Math.random() * 0.2 : 0;
+  const micTarget = audio.mic && !micMuted && phase === 'rec' ? (Math.sin(s * 0.9) > 0 ? 0.25 + Math.random() * 0.6 : Math.random() * 0.12) : 0;
+  lv.sys += (sysTarget - lv.sys) * 0.3; lv.mic += (micTarget - lv.mic) * 0.3;
+  for (const [id, v] of [['#sysBtn', lv.sys], ['#micBtn', lv.mic]]) {
+    $(id).querySelectorAll('.lvl i').forEach((b, i) => {
+      const on = v * 5 > i;
+      b.style.height = on ? 4 + i * 2.5 + 'px' : '2px';
+      b.style.background = i >= 4 && on ? 'var(--amber)' : '';
+    });
+  }
+}
+
+function frame(now) {
+  const t = ((now - t0) / 1000) % 16;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const info = Desktop.draw(ctx, W, H, { t, cursor: true, clock: '14:32' });
+  wins = info.windows.slice().reverse();
+
+  if (phase === 'select') {
+    const r = sel || hoverWin;
+    dimOutside(r, 0.45);
+    if (r) {
+      ctx.strokeStyle = '#ff7a87'; ctx.lineWidth = 2;
+      if (!sel) ctx.setLineDash([6, 5]);
+      ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.setLineDash([]);
+      tag(sel ? `${Math.round(r.w)} × ${Math.round(r.h)}` : `${r.title}  ·  ${Math.round(r.w)} × ${Math.round(r.h)}`, r.x, r.y > 30 ? r.y - 27 : r.y + 6);
+    }
+    if (mouse && !sel) {
+      ctx.strokeStyle = 'rgba(255,122,135,.45)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(0, mouse.y); ctx.lineTo(W, mouse.y); ctx.moveTo(mouse.x, 0); ctx.lineTo(mouse.x, H); ctx.stroke();
+    }
+  } else if (phase === 'countdown') {
+    const left = 3 - (now - countdownAt) / 1000;
+    if (left <= 0) beginRecording();
+    dimOutside(sel, 0.45);
+    border(sel, '#ff4d5e', true, now);
+    const n = Math.ceil(left), f = left - Math.floor(left);
+    const cx = sel.x + sel.w / 2, cy = sel.y + sel.h / 2, R = 54;
+    ctx.fillStyle = 'rgba(10,11,15,.7)'; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#ff4d5e'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(cx, cy, R - 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = `800 46px ${Desktop.SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(Math.max(1, n)), cx, cy + 2);
+    ctx.font = `500 12px ${Desktop.SANS}`; ctx.fillStyle = 'rgba(255,255,255,.8)';
+    ctx.fillText('Click or Space to start now', cx, cy + R + 22);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  } else if (phase === 'rec' || phase === 'paused') {
+    if (phase === 'rec') { elapsed += (now - lastTick) / 1000; lastTick = now; }
+    border(sel, phase === 'rec' ? '#ff4d5e' : '#ffb02e', phase === 'paused', now);
+    $('#time').textContent = UI.fmtTime(elapsed, false);
+    $('#meta').textContent = `${sel.w}×${sel.h} · 30 fps · ${(elapsed * 0.42).toFixed(1)} MB`;
+    meters(now);
+  }
+  requestAnimationFrame(frame);
+}
+
+addEventListener('resize', () => { setup(); if (sel && phase !== 'select') positionBar(); });
+setup();
+renderHint();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

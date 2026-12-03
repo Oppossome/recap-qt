@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recap · History</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+  /* Light dim, stronger near the bottom where the sheet comes from */
+  .scrim { position: fixed; inset: 0; z-index: 5; background: linear-gradient(to top, rgba(4,5,8,.42), rgba(4,5,8,.12) 65%); transition: opacity .25s; }
+  .scrim.off { opacity: 0; pointer-events: none; }
+
+  /* Bottom sheet: slides up from the bottom centre */
+  .hist {
+    position: fixed; left: 50%; bottom: 0; z-index: 10;
+    width: min(820px, calc(100vw - 32px)); height: min(520px, 62vh);
+    display: flex; flex-direction: column; overflow: hidden;
+    border-radius: 16px 16px 0 0;
+    transform: translate(-50%, 0);
+    transition: transform .34s cubic-bezier(.2,.9,.3,1.04);
+  }
+  .hist::before { content: ""; position: absolute; top: 6px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: rgba(255,255,255,.18); }
+  .hist.down { transform: translate(-50%, calc(100% + 24px)); transition: transform .24s cubic-bezier(.4,0,1,1); }
+  .hhead { display: flex; align-items: center; gap: 10px; padding: 18px 14px 10px 18px; border-bottom: 1px solid var(--line); }
+  .hhead .t { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 15px; }
+  .hhead .t .i { color: var(--green); width: 18px; height: 18px; }
+  .hhead .count { font: 12px var(--mono); color: var(--dim); }
+  .hbody { flex: 1; overflow-y: auto; padding: 4px 14px 18px; }
+  .day { margin-top: 14px; }
+  .day h3 { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); margin: 0 4px 8px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+  .hfoot { display: flex; align-items: center; gap: 10px; padding: 10px 14px 10px 18px; border-top: 1px solid var(--line); font-size: 12px; color: var(--dim); }
+  .hfoot .link { border: 0; background: none; color: var(--accent-2); cursor: pointer; padding: 0; font: inherit; }
+  .hfoot .link:hover { text-decoration: underline; }
+  .empty-h { padding: 60px 20px; text-align: center; color: var(--muted); display: grid; gap: 12px; justify-items: center; }
+
+  /* Card (same anatomy as Quick access) */
+  .card { animation: fadeIn .25s ease-out; }
+  .card.leaving { animation: fadeOut .2s ease-in forwards; }
+  @keyframes fadeIn { from { opacity: 0; transform: scale(.97); } }
+  @keyframes fadeOut { to { opacity: 0; transform: scale(.95); } }
+  .card.dragging { opacity: .45; }
+  /* Pinned mark (top-left); on hover the toolbar Pin button shows the state instead */
+  .pinmark { position: absolute; left: 8px; top: 8px; width: 22px; height: 22px; border-radius: 6px; display: none; place-items: center; background: var(--accent); color: #fff; }
+  .pinmark .i { width: 13px; height: 13px; }
+  .card.pinned .pinmark { display: grid; }
+  .card.pinned:hover .pinmark { display: none; }
+
+
+  /* File gone from disk */
+  .card.missing .thumb canvas { filter: grayscale(1) brightness(.4); }
+  .card.missing .hover, .card.missing .play { display: none; }
+  .card.missing .thumb { cursor: default; }
+  .miss { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--muted); font-size: 12px; text-align: center; padding: 8px; }
+  .card.missing .miss { display: flex; }
+  .miss .i { width: 18px; height: 18px; color: var(--amber); }
+
+  .reopen { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 10; display: none; }
+  /* Floats next to the card (the card grid scrolls and would clip it) */
+  #gifpop { position: fixed; z-index: 30; }
+  .reopen.show { display: inline-flex; }
+
+  .modal-scrim { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: grid; place-items: center; z-index: 800; }
+  .modal { width: 380px; padding: 20px; }
+  .modal h3 { margin: 0 0 6px; font-size: 15px; }
+  .modal p { margin: 0 0 18px; color: var(--muted); line-height: 1.5; }
+  .modal .acts { display: flex; justify-content: flex-end; gap: 8px; }
+</style>
+</head>
+<body class="fullscreen" data-settings="history">
+<canvas id="bg" class="screen"></canvas>
+<div class="scrim off" id="scrim"></div>
+
+<aside class="hist glass down" id="hist">
+  <header class="hhead">
+    <span class="t"><span data-icon="clock"></span>History</span>
+    <span class="count" id="count"></span>
+    <span class="spacer"></span>
+    <div class="seg" id="filter"><button class="on" data-f="all">All</button><button data-f="shot">Screenshots</button><button data-f="rec">Recordings</button><button data-f="gif">GIFs</button></div>
+    <button class="ibtn" id="closeBtn" data-icon="x" aria-label="Close (Esc)"></button>
+  </header>
+  <div class="hbody" id="body"></div>
+  <footer class="hfoot">
+    <span id="limitNote"></span>
+    <button class="link" id="changeLimit">Change</button>
+    <span class="spacer"></span>
+    <button class="btn danger" id="clearBtn" data-icon="trash">Clear history…</button>
+  </footer>
+</aside>
+<div class="gifpop glass" id="gifpop" hidden>
+  <h4><span data-icon="gif"></span>Convert to GIF</h4>
+  <div class="r">Frame rate <div class="seg" data-k="fps"><button data-v="10">10</button><button class="on" data-v="15">15</button><button data-v="24">24</button></div></div>
+  <div class="r">Width <div class="seg" data-k="width"><button data-v="480">480</button><button class="on" data-v="640">640</button><button data-v="full">Full</button></div></div>
+  <div class="r">Loop forever <label class="switch"><input type="checkbox" checked><i></i></label></div>
+  <div class="est"></div>
+  <div class="acts"><button class="btn" data-g="cancel">Cancel</button><button class="btn primary" data-g="go">Convert</button></div>
+</div>
+<button class="btn reopen glass" id="reopen" data-icon="clock">Open history <kbd>Super</kbd><kbd>Shift</kbd><kbd>H</kbd></button>
+
+<script src="ui.js"></script>
+<script src="desktop.js"></script>
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const dpr = Math.max(1, window.devicePixelRatio || 1);
+const bg = $('#bg'), bctx = bg.getContext('2d');
+function setupBg() {
+  bg.width = Math.round(innerWidth * dpr); bg.height = Math.round(innerHeight * dpr);
+  bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  Desktop.draw(bctx, innerWidth, innerHeight, { t: 14, clock: '14:35' });
+}
+addEventListener('resize', setupBg);
+setupBg();
+
+/* ---------------- Thumbnails (drawn from the fake desktop) ---------------- */
+const DW = 1600, DH = 1000;
+const src = document.createElement('canvas');
+src.width = DW; src.height = DH;
+const sctx = src.getContext('2d');
+const deskInfo = Desktop.draw(sctx, DW, DH, { t: 14 });
+const shotSrc = document.createElement('canvas');
+shotSrc.width = DW; shotSrc.height = DH;
+shotSrc.getContext('2d').drawImage(src, 0, 0);
+
+function drawShot(c, winIdx) {
+  const w = deskInfo.windows[winIdx % deskInfo.windows.length];
+  const x = c.getContext('2d');
+  const s = Math.max(c.width / w.w, c.height / w.h);
+  x.drawImage(shotSrc, w.x, w.y, c.width / s, c.height / s, 0, 0, c.width, c.height);
+}
+function drawFrame(c, t, r) {
+  Desktop.draw(sctx, DW, DH, { t: t % 16, cursor: true });
+  c.getContext('2d').drawImage(src, r.x * DW, r.y * DH, r.w * DW, r.h * DH, 0, 0, c.width, c.height);
+}
+
+/* ---------------- Data ---------------- */
+// Newest first. In the app this is the history index; files live where they were saved,
+// or in Recap's own history folder for captures that were only copied.
+const R1 = { x: .24, y: .4, w: .5, h: .56 }, R2 = { x: .05, y: .1, w: .6, h: .6 }, R3 = { x: .4, y: .2, w: .5, h: .5 };
+const DEMO = [
+  { kind: 'shot', name: 'Screenshot 2026-12-02 14-32-07.png', w: 1248, h: 1100, kb: 410, day: 'Today', time: '14:32', win: 2 },
+  { kind: 'gif', name: 'Recording 2026-12-02 14-30-12.gif', w: 640, h: 448, dur: 14.2, kb: 2100, day: 'Today', time: '14:31', region: R1, fps: 15 },
+  { kind: 'rec', name: 'Recording 2026-12-02 14-30-12.mp4', w: 1280, h: 896, dur: 14.2, kb: 5900, day: 'Today', time: '14:30', region: R1 },
+  { kind: 'shot', name: 'Screenshot 2026-12-02 14-28-51.png', w: 1248, h: 1100, kb: 388, day: 'Today', time: '14:28', win: 1, pinned: true },
+  { kind: 'shot', name: 'Screenshot 2026-12-02 11-04-40.png', w: 2560, h: 1440, kb: 1240, day: 'Today', time: '11:04', win: 0, copied: true },
+  { kind: 'shot', name: 'mockup-review-edited.png', w: 1920, h: 1280, kb: 980, day: 'Today', time: '09:47', win: 3 },
+  { kind: 'rec', name: 'Recording 2026-12-01 17-12-03.mp4', w: 1920, h: 1080, dur: 48.6, kb: 19800, day: 'Yesterday', time: '17:12', region: R2 },
+  { kind: 'shot', name: 'Screenshot 2026-12-01 16-55-19.png', w: 900, h: 640, kb: 210, day: 'Yesterday', time: '16:55', win: 1 },
+  { kind: 'shot', name: 'Screenshot 2026-12-01 10-21-02.png', w: 1400, h: 900, kb: 520, day: 'Yesterday', time: '10:21', win: 2, missing: true },
+  { kind: 'rec', name: 'Recording 2026-11-29 15-40-44 (trimmed).mp4', w: 1280, h: 720, dur: 9.8, kb: 3600, day: 'Earlier', time: 'Sat 15:40', region: R3 },
+  { kind: 'shot', name: 'Screenshot 2026-11-28 13-02-11.png', w: 1600, h: 1000, kb: 640, day: 'Earlier', time: 'Fri 13:02', win: 0 },
+  { kind: 'gif', name: 'Recording 2026-11-27 09-15-30.gif', w: 480, h: 300, dur: 6.4, kb: 900, day: 'Earlier', time: 'Thu 09:15', region: R2, fps: 10 },
+  { kind: 'shot', name: 'Screenshot 2026-11-26 18-44-09.png', w: 1100, h: 760, kb: 300, day: 'Earlier', time: 'Wed 18:44', win: 3 },
+  { kind: 'shot', name: 'Screenshot 2026-11-26 08-30-51.png', w: 1366, h: 768, kb: 450, day: 'Earlier', time: 'Wed 08:30', win: 1 },
+];
+let items = [], seq = 0, filter = 'all';
+const kb = (n) => (n > 1024 ? (n / 1024).toFixed(1) + ' MB' : Math.round(n) + ' KB');
+const durTxt = (d) => UI.fmtTime(d, false).replace(/^0/, '');
+const limit = () => +UI.setting('history.limit', '50');
+
+function reset() { seq = 0; items = DEMO.map((d) => ({ ...d, id: ++seq })); applyLimit(false); render(); }
+
+// Oldest unpinned captures go first; pinned ones are never removed.
+function applyLimit(announce = true) {
+  const max = limit();
+  let over = items.length - max, removed = 0;
+  for (let i = items.length - 1; i >= 0 && over > 0; i--) {
+    if (items[i].pinned) continue;
+    items.splice(i, 1); over--; removed++;
+  }
+  if (announce && removed) UI.toast(`Removed ${removed} oldest capture${removed > 1 ? 's' : ''} to keep the last ${max}`, { icon: 'trash' });
+}
+
+/* ---------------- Render ---------------- */
+function cardHtml(it) {
+  const badge = it.kind === 'shot' ? `${UI.icon('image')}PNG` : it.kind === 'rec' ? `${UI.icon('video')}MP4 · ${durTxt(it.dur)}` : `${UI.icon('gif')}GIF · ${durTxt(it.dur)}`;
+  // Same card as Quick access: Copy / Save in the middle, icon toolbar top-right, drag hint.
+  const edit = it.kind === 'shot'
+    ? `<button data-a="edit" title="Edit">${UI.icon('edit')}</button>`
+    : it.kind === 'rec'
+      ? `<button data-a="trim" title="Trim">${UI.icon('scissors')}</button><button data-a="gif" title="To GIF">${UI.icon('gif')}</button>`
+      : `<button data-a="trim" title="Trim">${UI.icon('scissors')}</button>`;
+  return `
+    <div class="thumb">
+      ${it.kind === 'rec' ? `<div class="play"><span>${UI.icon('play')}</span></div>` : ''}
+      <span class="badge ${it.kind}">${badge}</span>
+      <span class="pinmark">${UI.icon('pin')}</span>
+      <div class="hover">
+        <div class="mid"><button class="pillbtn" data-a="copy">${UI.icon('copy')}Copy</button><button class="pillbtn ghost" data-a="save">${UI.icon('save')}Save</button></div>
+        <div class="tools">${edit}<button data-a="folder" title="Show in folder">${UI.icon('folder')}</button><button data-a="pin" title="${it.pinned ? 'Unpin' : 'Pin: always keep'}">${UI.icon('pin')}</button><button class="danger" data-a="remove" title="Remove from history (keeps the file)">${UI.icon('trash')}</button></div>
+        <span class="drag-hint">${UI.icon('grip')}Drag to an app</span>
+      </div>
+      <div class="busy-ov"><span>Converting to GIF…</span><div class="bar"><i></i></div><small></small></div>
+      <div class="miss">${UI.icon('warn')}<span>File was moved or deleted</span><button class="btn" data-a="remove">Remove</button></div>
+    </div>
+    <div class="info"><b title="${it.name}">${it.name}</b><span>${it.w} × ${it.h} · ${kb(it.kb)} · ${it.time}${it.copied ? ' · copied only' : ''}</span></div>`;
+}
+
+function render() {
+  const body = $('#body');
+  body.innerHTML = '';
+  const shown = items.filter((i) => filter === 'all' || i.kind === filter);
+  if (!shown.length) {
+    body.innerHTML = `<div class="empty-h"><span>${items.length ? 'Nothing of this type in history.' : 'History is empty. New screenshots and recordings show up here.'}</span>${items.length ? '' : '<button class="btn primary" id="restore">Restore demo</button>'}</div>`;
+    $('#restore')?.addEventListener('click', reset);
+  }
+  for (const day of ['Today', 'Yesterday', 'Earlier']) {
+    const list = shown.filter((i) => i.day === day);
+    if (!list.length) continue;
+    const sec = document.createElement('section');
+    sec.className = 'day';
+    sec.innerHTML = `<h3>${day}</h3><div class="grid"></div>`;
+    const grid = $('.grid', sec);
+    for (const it of list) {
+      const el = document.createElement('div');
+      el.className = 'card cap glass' + (it.pinned ? ' pinned' : '') + (it.missing ? ' missing' : '');
+      el.dataset.id = it.id;
+      el.draggable = !it.missing;
+      el.innerHTML = cardHtml(it);
+      const c = document.createElement('canvas');
+      c.width = 400; c.height = 250;
+      $('.thumb', el).prepend(c);
+      it.canvas = c;
+      if (it.kind === 'shot') drawShot(c, it.win); else drawFrame(c, it.kind === 'gif' ? 3 : 6, it.region);
+      grid.appendChild(el);
+    }
+    body.appendChild(sec);
+  }
+  const pinned = items.filter((i) => i.pinned).length;
+  $('#count').textContent = `${items.length} / ${limit()}`;
+  $('#limitNote').textContent = `Keeps the last ${limit()} captures${pinned ? ` · ${pinned} pinned, always kept` : ''}.`;
+}
+
+/* ---------------- Hover playback (recordings on hover, GIFs always) ---------------- */
+let hovered = null, playStart = 0;
+document.addEventListener('pointerover', (e) => {
+  const card = e.target.closest('.card');
+  const it = card && !card.classList.contains('missing') && items.find((i) => i.id === +card.dataset.id);
+  const next = it && it.kind === 'rec' ? it : null;
+  if (next !== hovered) { hovered = next; playStart = performance.now(); }
+});
+function loop(now) {
+  if (hovered?.canvas?.isConnected) drawFrame(hovered.canvas, ((now - playStart) / 1000) % hovered.dur, hovered.region);
+  for (const it of items) {
+    if (it.kind !== 'gif' || !it.canvas?.isConnected) continue;
+    const f = Math.floor(now / (1000 / it.fps));
+    if (f !== it.lastF) { it.lastF = f; drawFrame(it.canvas, (f / it.fps) % it.dur, it.region); }
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+/* ---------------- Drag out ---------------- */
+// The real app offers the file itself (text/uri-list), so it drops into any app as an attachment.
+// While dragging, the sheet and the dim slide out of the way so every drop target is visible
+// and reachable, then the sheet comes back up when the drag ends (dropped or cancelled).
+document.addEventListener('dragstart', (e) => {
+  const card = e.target.closest?.('.card');
+  if (!card) return;
+  const it = items.find((i) => i.id === +card.dataset.id);
+  const dir = it.copied ? '~/.local/share/recap/history' : it.kind === 'shot' ? '~/Pictures/Recap' : '~/Videos/Recap';
+  e.dataTransfer.effectAllowed = 'copy';
+  e.dataTransfer.setData('text/uri-list', `file://${dir}/${encodeURIComponent(it.name)}`);
+  e.dataTransfer.setData('text/plain', it.name);
+  if (it.canvas) e.dataTransfer.setDragImage(it.canvas, 60, 40);
+  // Changing the dragged element's layout inside dragstart can cancel the drag; wait a tick.
+  setTimeout(() => {
+    card.classList.add('dragging');
+    $('#hist').classList.add('down');
+    $('#scrim').classList.add('off');
+  }, 0);
+});
+document.addEventListener('dragend', (e) => {
+  const card = e.target.closest?.('.card');
+  if (!card) return;
+  card.classList.remove('dragging');
+  if (e.dataTransfer.dropEffect !== 'none') UI.toast(`Dropped ${items.find((i) => i.id === +card.dataset.id)?.name ?? 'file'}`, { icon: 'copy' });
+  if (isOpen) { $('#scrim').classList.remove('off'); $('#hist').classList.remove('down'); }
+});
+
+/* ---------------- Actions ---------------- */
+function removeItem(id, card) {
+  card.classList.add('leaving');
+  card.addEventListener('animationend', () => { items = items.filter((i) => i.id !== id); render(); }, { once: true });
+}
+document.addEventListener('click', (e) => {
+  const card = e.target.closest('.card');
+  const a = e.target.closest('[data-a]')?.dataset.a;
+  if (!card || !a) return;
+  const it = items.find((i) => i.id === +card.dataset.id);
+  const dir = it.copied ? '~/.local/share/recap/history' : it.kind === 'shot' ? '~/Pictures/Recap' : '~/Videos/Recap';
+  switch (a) {
+    case 'remove': removeItem(it.id, card); UI.toast('Removed from history · the file is kept', { icon: 'trash' }); break;
+    case 'pin': it.pinned = !it.pinned; render(); UI.toast(it.pinned ? 'Pinned — always kept in history' : 'Unpinned', { icon: 'pin' }); if (!it.pinned) { applyLimit(); render(); } break;
+    case 'copy': UI.toast(`Copied ${it.kind === 'shot' ? 'image' : 'file'} to clipboard`); break;
+    case 'save': UI.toast(it.copied ? `Saved to ~/Pictures/Recap/${it.name}` : `Already saved in ${dir} · Save as… opens a file dialog`, { icon: 'save' }); break;
+    case 'folder': UI.toast(`Opens ${dir} in the file manager`, { icon: 'folder' }); break;
+    case 'edit': location.href = '03-image-editor.html'; break;
+    case 'gif': openGifPop(card, it); break;
+    case 'trim': {
+      const r = it.region;
+      location.href = `06-video-trimmer.html?d=${it.dur.toFixed(2)}&r=${[r.x, r.y, r.w, r.h].map((v) => v.toFixed(4)).join(',')}&name=${encodeURIComponent(it.name.replace(/\.gif$/, '.mp4'))}`;
+      break;
+    }
+  }
+});
+
+$('#filter').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  filter = b.dataset.f;
+  $$('#filter button').forEach((x) => x.classList.toggle('on', x === b));
+  render();
+});
+$('#changeLimit').addEventListener('click', () => UI.openSettings('history'));
+$('#clearBtn').addEventListener('click', () => {
+  const s = document.createElement('div');
+  s.className = 'modal-scrim';
+  s.innerHTML = `<div class="modal glass"><h3>Clear history?</h3><p>Removes all ${items.length} entries${items.some((i) => i.pinned) ? ', including pinned ones' : ''}. Saved files stay where they are; captures that were only copied are deleted.</p><div class="acts"><button class="btn" data-m="no">Cancel</button><button class="btn danger" data-m="yes">Clear history</button></div></div>`;
+  document.body.appendChild(s);
+  s.addEventListener('click', (ev) => {
+    const m = ev.target.dataset.m;
+    if (ev.target === s || m === 'no') s.remove();
+    if (m === 'yes') { items = []; render(); s.remove(); UI.toast('History cleared', { icon: 'trash' }); }
+  });
+  $('[data-m="no"]', s).focus();
+});
+
+
+/* ---------------- To GIF (same popover and progress as Quick access) ---------------- */
+const pop = $('#gifpop');
+let popFor = null;
+const popVal = (k) => { const v = $(`.seg[data-k=${k}] .on`, pop).dataset.v; return v === 'full' ? popFor.w : +v; };
+function updateGifEst() {
+  if (!popFor) return;
+  const fps = popVal('fps'), w = popVal('width');
+  $('.est', pop).textContent = `≈ ${kb(popFor.dur * fps * Math.pow(w / 480, 2) * 11)} · ${Math.round(popFor.dur * fps)} frames`;
+}
+function openGifPop(card, it) {
+  popFor = it;
+  pop.hidden = false;
+  updateGifEst();
+  // Beside the card: right if there is room, else left; kept on screen.
+  const r = card.getBoundingClientRect(), pw = pop.offsetWidth, ph = pop.offsetHeight;
+  let x = r.right + 10;
+  if (x + pw > innerWidth - 8) x = r.left - pw - 10;
+  pop.style.left = Math.max(8, x) + 'px';
+  pop.style.top = Math.min(innerHeight - ph - 8, Math.max(8, r.top)) + 'px';
+}
+function closeGifPop() { pop.hidden = true; popFor = null; }
+pop.addEventListener('click', (e) => {
+  const b = e.target.closest('.seg button');
+  if (b) { b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); updateGifEst(); return; }
+  const g = e.target.closest('[data-g]')?.dataset.g;
+  if (g === 'cancel') closeGifPop();
+  if (g === 'go') toGif(popFor, popVal('fps'), popVal('width'));
+});
+document.addEventListener('pointerdown', (e) => { if (!pop.hidden && !pop.contains(e.target) && !e.target.closest('[data-a="gif"]')) closeGifPop(); });
+$('#body').addEventListener('scroll', closeGifPop);
+
+async function toGif(it, fps, w) {
+  closeGifPop();
+  const total = Math.round(it.dur * fps), t0 = performance.now(), ms = 2200;
+  await new Promise((res) => {
+    (function step(now) {
+      // Look the card up each frame: the grid may re-render while converting.
+      const card = document.querySelector(`.card[data-id="${it.id}"]`);
+      const p = Math.min(1, (now - t0) / ms);
+      if (card) {
+        card.classList.add('busy');
+        $('.busy-ov .bar i', card).style.width = p * 100 + '%';
+        $('.busy-ov small', card).textContent = `Frame ${Math.round(p * total)} / ${total} · ${fps} fps · ${w}px`;
+      }
+      p < 1 ? requestAnimationFrame(step) : res();
+    })(t0);
+  });
+  const sizeKb = it.dur * fps * Math.pow(w / 480, 2) * 11;
+  // A finished GIF is a new capture: it goes to the top of history (and Quick access in the app).
+  items.unshift({ kind: 'gif', name: it.name.replace(/\.mp4$/, '.gif'), w, h: Math.round((w * it.h) / it.w), dur: it.dur, kb: sizeKb, day: 'Today', time: 'Now', region: it.region, fps, id: ++seq });
+  applyLimit();
+  render();
+  UI.toast(`GIF ready · ${kb(sizeKb)}`, { icon: 'gif' });
+}
+
+/* ---------------- Open / close (bottom sheet) ---------------- */
+let isOpen = false;
+function close() {
+  if (!isOpen) return;
+  isOpen = false;
+  $('#hist').classList.add('down');
+  $('#scrim').classList.add('off');
+  setTimeout(() => { if (!isOpen) $('#reopen').classList.add('show'); }, 240);
+}
+function open() {
+  isOpen = true;
+  $('#reopen').classList.remove('show');
+  // Two frames so the closed position is painted first and the slide-up animates.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    $('#scrim').classList.remove('off');
+    $('#hist').classList.remove('down');
+  }));
+}
+$('#closeBtn').addEventListener('click', close);
+$('#scrim').addEventListener('click', close);
+$('#reopen').addEventListener('click', open);
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !pop.hidden) closeGifPop();
+  else if (e.key === 'Escape' && !document.querySelector('.modal-scrim')) close();
+  if (e.metaKey && e.shiftKey && e.key.toLowerCase() === 'h') { e.preventDefault(); isOpen ? close() : open(); }
+});
+
+// The history size is a setting: changing it in Settings trims the list live.
+window.addEventListener('storage', (e) => { if (e.key === UI.SETTINGS_KEY) { applyLimit(); render(); } });
+
+reset();
+open();
+</script>
+</body>
+</html>

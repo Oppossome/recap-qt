@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recap · Video trimmer</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+  main { flex: 1; display: flex; min-height: 0; }
+  .work { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .preview { flex: 1; min-height: 0; display: grid; place-items: center; padding: 24px; background: #0a0b0f; position: relative; }
+  .pv-box { position: relative; border-radius: 8px; overflow: hidden; box-shadow: 0 20px 50px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.06); cursor: pointer; }
+  #pv { display: block; }
+  .pv-play { position: absolute; inset: 0; display: grid; place-items: center; transition: opacity .15s; }
+  .pv-play span { width: 64px; height: 64px; border-radius: 50%; background: rgba(0,0,0,.55); display: grid; place-items: center; backdrop-filter: blur(8px); }
+  .pv-play .i { width: 26px; height: 26px; fill: #fff; stroke: none; margin-left: 4px; }
+  .playing .pv-play { opacity: 0; }
+  .pv-tag { position: absolute; top: 10px; left: 10px; font: 600 11px var(--mono); padding: 3px 7px; border-radius: 5px; background: rgba(0,0,0,.6); }
+
+  .transport { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 16px; border-top: 1px solid var(--line); background: var(--panel-solid); }
+  .transport .playbtn { width: 40px; height: 40px; border-radius: 50%; background: #fff; color: #111; }
+  .transport .playbtn:hover { background: #e6e6e6; }
+  .transport .playbtn .i { fill: currentColor; stroke: none; }
+  .transport .playbtn.on .i { fill: currentColor; }
+  .clock { font: 600 14px var(--mono); margin-left: 10px; }
+  .clock span { color: var(--dim); font-weight: 400; }
+  .transport .ibtn.on { color: var(--accent-2); background: var(--accent-soft); }
+  .speed { margin-left: 4px; }
+
+  .timeline { flex: none; padding: 10px 0 16px; background: var(--panel-solid); border-top: 1px solid var(--line); }
+  .tl { display: grid; grid-template-columns: 78px 1fr; }
+  .labels { display: flex; flex-direction: column; gap: 6px; padding-top: 26px; }
+  .labels div { height: 34px; display: flex; align-items: center; gap: 6px; padding-left: 16px; font-size: 11px; font-weight: 600; color: var(--muted); }
+  .labels div.film { height: 58px; }
+  .labels .i { width: 14px; height: 14px; color: var(--dim); }
+  .lanes { position: relative; margin: 0 22px 0 14px; display: flex; flex-direction: column; gap: 6px; touch-action: none; cursor: text; }
+  .lanes canvas { display: block; width: 100%; }
+  #ruler { height: 20px; margin-bottom: 0; cursor: pointer; }
+  .lane { height: 34px; border-radius: 6px; overflow: hidden; background: rgba(255,255,255,.035); }
+  .lane.film { height: 58px; background: #000; }
+  .lane canvas { height: 100%; }
+  .shade { position: absolute; top: 26px; bottom: 0; background: rgba(8,9,13,.68); pointer-events: none; border-radius: 6px;
+           background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.04) 0 6px, transparent 6px 12px); }
+  .win { position: absolute; top: 24px; bottom: -2px; border: 2px solid var(--amber); border-left-width: 0; border-right-width: 0; border-radius: 4px; cursor: grab; }
+  .win .h { position: absolute; top: -2px; bottom: -2px; width: 14px; background: var(--amber); display: grid; place-items: center; cursor: ew-resize; }
+  .win .h.l { left: -14px; border-radius: 6px 0 0 6px; }
+  .win .h.r { right: -14px; border-radius: 0 6px 6px 0; }
+  .win .h i { width: 3px; height: 22px; border-radius: 2px; background: rgba(0,0,0,.45); }
+  .win .h:hover, .win .h.drag { filter: brightness(1.1); }
+  .win .len { position: absolute; top: -24px; z-index: 2; left: 50%; transform: translateX(-50%); font: 600 10px var(--mono); color: #1a1200; background: var(--amber); padding: 1px 6px; border-radius: 4px; white-space: nowrap; pointer-events: none; }
+  .ph { position: absolute; top: 0; bottom: -4px; width: 0; pointer-events: none; }
+  .ph::before { content: ""; position: absolute; top: 14px; bottom: 0; left: -1px; width: 2px; background: #fff; box-shadow: 0 0 6px rgba(0,0,0,.6); }
+  .ph i { position: absolute; top: 0; left: -7px; width: 14px; height: 16px; background: #fff; clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%); pointer-events: auto; cursor: ew-resize; }
+
+  .trimrow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tfield { display: flex; flex-direction: column; gap: 5px; }
+  .tfield span { font-size: 11px; color: var(--muted); }
+  .tfield input { height: 32px; border-radius: 8px; border: 1px solid var(--line-2); background: rgba(255,255,255,.04); color: var(--text); font: 13px var(--mono); padding: 0 10px; width: 100%; user-select: text; }
+  .tfield input:focus { outline: none; border-color: var(--accent); }
+  .setrow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .setrow .btn { justify-content: center; }
+  .lenline { display: flex; justify-content: space-between; margin-top: 12px; color: var(--muted); }
+  .lenline b { font: 600 13px var(--mono); color: var(--text); }
+  .side .seg.full { display: flex; } .side .seg.full button { flex: 1; }
+  .checks { display: flex; flex-direction: column; gap: 8px; }
+  .check { display: flex; align-items: center; gap: 10px; color: var(--text); }
+  .check .i { width: 16px; height: 16px; color: var(--muted); }
+  .check .spacer { flex: 1; }
+  .checks.disabled { opacity: .4; pointer-events: none; }
+  .note { font-size: 11px; color: var(--dim); margin-top: 8px; }
+  .est { display: flex; justify-content: space-between; align-items: baseline; margin-top: 4px; }
+  .est b { font: 600 15px var(--mono); }
+  .side .btn.primary.wide { width: 100%; justify-content: center; margin-top: 14px; height: 38px; }
+
+  .modal-bg { position: fixed; inset: 0; z-index: 500; display: grid; place-items: center; background: rgba(0,0,0,.55); backdrop-filter: blur(4px); }
+  .modal { width: 400px; padding: 22px; }
+  .modal h3 { margin: 0 0 4px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+  .modal p { margin: 0 0 16px; color: var(--muted); }
+  .modal .pbar { height: 6px; border-radius: 6px; background: rgba(255,255,255,.1); overflow: hidden; }
+  .modal .pbar i { display: block; height: 100%; width: 0; background: var(--accent); }
+  .modal .pmeta { display: flex; justify-content: space-between; margin-top: 8px; font: 12px var(--mono); color: var(--muted); }
+  .modal .acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
+  .modal .done-i { color: var(--green); }
+</style>
+</head>
+<body class="app" data-settings="files">
+<header class="topbar tips-below">
+  <div class="brand"><span class="logo"></span>Recap <span class="muted">Trim</span></div>
+  <div class="file"><b id="fname"></b><span class="muted" id="fmeta"></span></div>
+  <span class="spacer"></span>
+  <button class="ibtn" id="settingsBtn" data-icon="gear" data-tip="Settings   Ctrl+,"></button>
+  <button class="btn" id="cancelBtn">Cancel</button>
+  <button class="btn primary" id="exportTop" data-icon="save">Export</button>
+</header>
+<main>
+  <div class="work">
+    <section class="preview">
+      <div class="pv-box" id="pvBox"><canvas id="pv"></canvas><div class="pv-play"><span></span></div><span class="pv-tag" id="pvTag"></span></div>
+    </section>
+    <section class="transport tips-below">
+      <button class="ibtn" id="toStart" data-tip="Go to trim start   Home"></button>
+      <button class="ibtn playbtn" id="playBtn" data-tip="Play / pause   Space"></button>
+      <button class="ibtn" id="toEnd" data-tip="Go to trim end   End"></button>
+      <div class="clock" id="clock"></div>
+      <span class="spacer"></span>
+      <button class="ibtn on" id="loopBtn" data-tip="Loop trimmed range   L"></button>
+      <div class="seg speed" id="speed"><button data-v="0.5">0.5×</button><button class="on" data-v="1">1×</button><button data-v="2">2×</button></div>
+    </section>
+    <section class="timeline">
+      <div class="tl">
+        <div class="labels">
+          <div class="film" data-icon="video">Video</div>
+          <div data-icon="speaker">System</div>
+          <div data-icon="mic">Mic</div>
+        </div>
+        <div class="lanes" id="lanes">
+          <canvas id="ruler"></canvas>
+          <div class="lane film"><canvas id="film"></canvas></div>
+          <div class="lane"><canvas id="wSys"></canvas></div>
+          <div class="lane"><canvas id="wMic"></canvas></div>
+          <div class="shade" id="shadeL"></div>
+          <div class="shade" id="shadeR"></div>
+          <div class="win" id="win"><div class="h l" id="hL"><i></i></div><div class="h r" id="hR"><i></i></div><span class="len" id="winLen"></span></div>
+          <div class="ph" id="ph"><i></i></div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <aside class="side">
+    <div class="section">
+      <div class="label">Trim</div>
+      <div class="trimrow">
+        <label class="tfield"><span>Start</span><input id="inStart" spellcheck="false"></label>
+        <label class="tfield"><span>End</span><input id="inEnd" spellcheck="false"></label>
+      </div>
+      <div class="setrow">
+        <button class="btn" id="setStart" data-icon="bracketL">Start here <kbd>I</kbd></button>
+        <button class="btn" id="setEnd" data-icon="bracketR">End here <kbd>O</kbd></button>
+      </div>
+      <div class="lenline"><span>Length</span><span><b id="lenB"></b> <span class="muted" id="cutB"></span></span></div>
+    </div>
+    <div class="section">
+      <div class="label">Export as</div>
+      <div class="seg full" id="fmt"><button class="on" data-v="mp4">MP4</button><button data-v="gif">GIF</button><button data-v="webm">WebM</button></div>
+      <div id="vidOpts" style="margin-top:12px">
+        <div class="row"><label>Quality</label><div class="seg" id="quality"><button class="on" data-v="1">Original</button><button data-v="0.6">High</button><button data-v="0.3">Small</button></div></div>
+      </div>
+      <div id="gifOpts" hidden style="margin-top:12px">
+        <div class="row"><label>Frame rate</label><div class="seg" id="gfps"><button data-v="10">10</button><button class="on" data-v="15">15</button><button data-v="24">24</button></div></div>
+        <div class="row"><label>Width</label><div class="seg" id="gwidth"><button data-v="480">480</button><button class="on" data-v="640">640</button><button data-v="960">960</button></div></div>
+      </div>
+    </div>
+    <div class="section">
+      <div class="label">Audio</div>
+      <div class="checks" id="audioChecks">
+        <label class="check"><span data-icon="speaker"></span>System audio<span class="spacer"></span><span class="switch"><input type="checkbox" id="aSys" checked><i></i></span></label>
+        <label class="check"><span data-icon="mic"></span>Microphone<span class="spacer"></span><span class="switch"><input type="checkbox" id="aMic" checked><i></i></span></label>
+      </div>
+      <div class="note" id="audioNote">Unchecked tracks are removed from the export.</div>
+    </div>
+    <div class="section">
+      <div class="est"><span class="muted">Estimated size</span><b id="estB"></b></div>
+      <button class="btn primary wide" id="exportBtn" data-icon="save">Export MP4</button>
+    </div>
+  </aside>
+</main>
+
+<script src="ui.js"></script>
+<script src="desktop.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const dpr = Math.max(1, window.devicePixelRatio || 1);
+
+/* ---------------- Source video (procedural) ---------------- */
+const D = Math.max(1, parseFloat(UI.param('d')) || 14.2);
+const R = (() => {
+  const v = (UI.param('r') || '').split(',').map(Number);
+  return v.length === 4 && v.every((n) => n >= 0) ? { x: v[0], y: v[1], w: v[2], h: v[3] } : { x: 0.24, y: 0.4, w: 0.5, h: 0.56 };
+})();
+const NAME = UI.param('name') || `Recording ${UI.stamp()}.mp4`;
+const FPS = 30;
+const DW = 1280, DH = 800;
+const src = document.createElement('canvas'); src.width = DW; src.height = DH;
+const sctx = src.getContext('2d');
+const VW = Math.round(R.w * 1920 / 2) * 2, VH = Math.round(R.h * 1200 / 2) * 2;
+function frameAt(t, target) {
+  Desktop.draw(sctx, DW, DH, { t: t % 16, cursor: true });
+  target.getContext('2d').drawImage(src, R.x * DW, R.y * DH, R.w * DW, R.h * DH, 0, 0, target.width, target.height);
+}
+
+$('#fname').textContent = NAME;
+$('#fmeta').textContent = `${VW} × ${VH} · ${FPS} fps · ${UI.fmtTime(D)}`;
+$('#toStart').innerHTML = UI.icon('skipBack');
+$('#toEnd').innerHTML = UI.icon('skipFwd');
+$('#loopBtn').innerHTML = UI.icon('repeat');
+$('.pv-play span').innerHTML = UI.icon('play');
+
+/* ---------------- State ---------------- */
+const MIN = 0.3;
+let start = Math.min(1.2, D * 0.1), end = Math.max(start + MIN, D - Math.min(1.6, D * 0.1)), cur = start;
+let playing = false, loop = true, speed = 1, lastNow = 0;
+const exp = { fmt: 'mp4', quality: 1, fps: 15, width: 640 };
+
+/* ---------------- Layout & drawing ---------------- */
+const pv = $('#pv'), lanes = $('#lanes');
+function sizeCanvas(c) {
+  const r = c.getBoundingClientRect();
+  c.width = Math.max(1, Math.round(r.width * dpr)); c.height = Math.max(1, Math.round(r.height * dpr));
+  return c;
+}
+function layoutPreview() {
+  const box = $('.preview').getBoundingClientRect();
+  const ar = (R.w * DW) / (R.h * DH);
+  let w = box.width - 48, h = w / ar;
+  if (h > box.height - 48) { h = box.height - 48; w = h * ar; }
+  pv.style.width = w + 'px'; pv.style.height = h + 'px';
+  pv.width = Math.round(w * dpr); pv.height = Math.round(h * dpr);
+}
+function drawRuler() {
+  const c = sizeCanvas($('#ruler')), x = c.getContext('2d');
+  const W = c.width, pps = W / D / dpr;
+  const major = pps > 70 ? 1 : pps > 30 ? 2 : 5;
+  const minor = major / (pps * major > 120 ? 4 : 2);
+  x.clearRect(0, 0, W, c.height);
+  x.fillStyle = 'rgba(255,255,255,.28)';
+  for (let t = 0; t <= D + 1e-6; t += minor) {
+    const px = Math.round((t / D) * (W - 1));
+    const isMajor = Math.abs(t / major - Math.round(t / major)) < 1e-6;
+    const h = isMajor ? 8 : 4;
+    x.fillRect(px, c.height - h * dpr, Math.max(1, dpr), h * dpr);
+    if (isMajor) {
+      x.font = `${10 * dpr}px ${Desktop.MONO}`;
+      x.fillStyle = 'rgba(255,255,255,.5)';
+      x.textAlign = t === 0 ? 'left' : px > W - 30 * dpr ? 'right' : 'center';
+      x.fillText(`${Math.round(t)}s`, px, 10 * dpr);
+      x.fillStyle = 'rgba(255,255,255,.28)';
+    }
+  }
+}
+function drawFilm() {
+  const c = sizeCanvas($('#film')), x = c.getContext('2d');
+  const ar = (R.w * DW) / (R.h * DH);
+  const fw = c.height * ar, n = Math.ceil(c.width / fw);
+  const tmp = document.createElement('canvas');
+  tmp.width = Math.round(fw); tmp.height = c.height;
+  for (let i = 0; i < n; i++) {
+    frameAt(((i + 0.5) / n) * D, tmp);
+    x.drawImage(tmp, Math.round(i * fw), 0);
+    x.fillStyle = 'rgba(0,0,0,.5)'; x.fillRect(Math.round(i * fw), 0, 1, c.height);
+  }
+}
+function rng(seed) { return () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646; }
+function drawWave(id, color, kind) {
+  const c = sizeCanvas($(id)), x = c.getContext('2d');
+  const rand = rng(kind === 'sys' ? 7 : 42);
+  const bw = 2 * dpr, gap = 1 * dpr, n = Math.floor(c.width / (bw + gap)), mid = c.height / 2;
+  x.fillStyle = color;
+  for (let i = 0; i < n; i++) {
+    const t = (i / n) * D;
+    let a;
+    if (kind === 'sys') a = 0.25 + 0.45 * Math.abs(Math.sin(t * 2.3)) * (0.6 + 0.4 * Math.sin(t * 0.7)) + rand() * 0.2;
+    else a = (Math.sin(t * 1.4) > -0.2 && t > 1.5 ? 0.3 + rand() * 0.6 : rand() * 0.06);
+    const h = Math.max(1 * dpr, a * (c.height - 6 * dpr));
+    x.fillRect(i * (bw + gap), mid - h / 2, bw, h);
+  }
+}
+function drawTracks() { drawRuler(); drawFilm(); drawWave('#wSys', '#5ab8ff', 'sys'); drawWave('#wMic', '#3ddc97', 'mic'); }
+
+function tToX(t) { return (t / D) * lanes.clientWidth; }
+function xToT(clientX) {
+  const r = lanes.getBoundingClientRect();
+  return Math.max(0, Math.min(D, ((clientX - r.left) / r.width) * D));
+}
+function syncUI() {
+  const W = lanes.clientWidth;
+  const l = tToX(start), r = tToX(end);
+  Object.assign($('#win').style, { left: l + 'px', width: r - l + 'px' });
+  Object.assign($('#shadeL').style, { left: '0px', width: l + 'px' });
+  Object.assign($('#shadeR').style, { left: r + 'px', width: W - r + 'px' });
+  $('#ph').style.left = tToX(cur) + 'px';
+  $('#winLen').textContent = UI.fmtTime(end - start);
+  $('#clock').innerHTML = `${UI.fmtTime(cur)} <span>/ ${UI.fmtTime(D)}</span>`;
+  $('#pvTag').textContent = UI.fmtTime(cur - start);
+  if (document.activeElement !== $('#inStart')) $('#inStart').value = UI.fmtTime(start);
+  if (document.activeElement !== $('#inEnd')) $('#inEnd').value = UI.fmtTime(end);
+  $('#lenB').textContent = UI.fmtTime(end - start);
+  $('#cutB').textContent = `(−${(D - (end - start)).toFixed(1)}s)`;
+  $('#playBtn').innerHTML = UI.icon(playing ? 'pause' : 'play');
+  $('#pvBox').classList.toggle('playing', playing);
+  $('#loopBtn').classList.toggle('on', loop);
+  updateEstimate();
+}
+let lastDrawnT = -1;
+function renderPreview() {
+  if (Math.abs(lastDrawnT - cur) < 1 / 120) return;
+  lastDrawnT = cur;
+  frameAt(cur, pv);
+}
+
+/* ---------------- Playback ---------------- */
+function setPlaying(p) {
+  playing = p;
+  if (p && (cur < start || cur >= end - 1 / FPS)) cur = start;
+  lastNow = performance.now();
+  syncUI();
+}
+function tick(now) {
+  if (playing) {
+    cur += ((now - lastNow) / 1000) * speed;
+    if (cur >= end) {
+      if (loop) cur = start + (cur - end);
+      else { cur = end; playing = false; }
+    }
+    syncUI();
+  }
+  lastNow = now;
+  renderPreview();
+  requestAnimationFrame(tick);
+}
+
+/* ---------------- Timeline interaction ---------------- */
+let drag = null;
+lanes.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  const t = xToT(e.clientX);
+  if (e.target.closest('#hL')) drag = { type: 'l' };
+  else if (e.target.closest('#hR')) drag = { type: 'r' };
+  else if (e.target.closest('.ph i')) drag = { type: 'seek' };
+  else if (e.target.closest('#win') && !e.target.closest('#ruler')) drag = { type: 'move', off: t - start, len: end - start };
+  else { drag = { type: 'seek' }; cur = t; }
+  if (drag.type !== 'seek' && drag.type !== 'move') $(drag.type === 'l' ? '#hL' : '#hR').classList.add('drag');
+  if (drag.type === 'move') $('#win').style.cursor = 'grabbing';
+  lanes.setPointerCapture(e.pointerId);
+  playing = false;
+  syncUI();
+});
+lanes.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const t = xToT(e.clientX);
+  if (drag.type === 'l') { start = Math.max(0, Math.min(t, end - MIN)); cur = start; }
+  else if (drag.type === 'r') { end = Math.min(D, Math.max(t, start + MIN)); cur = end; }
+  else if (drag.type === 'move') { start = Math.max(0, Math.min(D - drag.len, t - drag.off)); end = start + drag.len; cur = Math.max(start, Math.min(end, cur)); }
+  else cur = t;
+  syncUI();
+});
+lanes.addEventListener('pointerup', () => {
+  drag = null;
+  document.querySelectorAll('.h.drag').forEach((h) => h.classList.remove('drag'));
+  $('#win').style.cursor = '';
+  syncUI();
+});
+// Double-click inside the window: play the range
+$('#win').addEventListener('dblclick', () => setPlaying(true));
+
+/* ---------------- Controls ---------------- */
+$('#playBtn').addEventListener('click', () => setPlaying(!playing));
+$('#pvBox').addEventListener('click', () => setPlaying(!playing));
+$('#toStart').addEventListener('click', () => { cur = start; syncUI(); });
+$('#toEnd').addEventListener('click', () => { cur = end; playing = false; syncUI(); });
+$('#loopBtn').addEventListener('click', () => { loop = !loop; syncUI(); });
+function setStartHere() { start = Math.min(cur, end - MIN); syncUI(); UI.toast(`Start set to ${UI.fmtTime(start)}`, { icon: 'bracketL' }); }
+function setEndHere() { end = Math.max(cur, start + MIN); syncUI(); UI.toast(`End set to ${UI.fmtTime(end)}`, { icon: 'bracketR' }); }
+$('#setStart').addEventListener('click', setStartHere);
+$('#setEnd').addEventListener('click', setEndHere);
+function parseTime(s) {
+  const m = /^\s*(?:(\d+):)?(\d+(?:\.\d*)?)\s*$/.exec(s);
+  return m ? (+(m[1] || 0)) * 60 + parseFloat(m[2]) : NaN;
+}
+$('#inStart').addEventListener('change', (e) => { const v = parseTime(e.target.value); if (!isNaN(v)) { start = Math.max(0, Math.min(v, end - MIN)); cur = start; } e.target.blur(); syncUI(); });
+$('#inEnd').addEventListener('change', (e) => { const v = parseTime(e.target.value); if (!isNaN(v)) { end = Math.min(D, Math.max(v, start + MIN)); cur = end; } e.target.blur(); syncUI(); });
+
+function seg(id, fn) {
+  $(id).addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    $(id).querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    fn(b.dataset.v);
+    syncUI();
+  });
+}
+seg('#speed', (v) => { speed = +v; });
+seg('#fmt', (v) => {
+  exp.fmt = v;
+  $('#gifOpts').hidden = v !== 'gif';
+  $('#vidOpts').hidden = v === 'gif';
+  $('#audioChecks').classList.toggle('disabled', v === 'gif');
+  $('#audioNote').textContent = v === 'gif' ? 'GIFs have no audio.' : 'Unchecked tracks are removed from the export.';
+  $('#exportBtn').lastChild.textContent = `Export ${v.toUpperCase()}`;
+});
+seg('#quality', (v) => { exp.quality = +v; });
+seg('#gfps', (v) => { exp.fps = +v; });
+seg('#gwidth', (v) => { exp.width = +v; });
+['#aSys', '#aMic'].forEach((id) => $(id).addEventListener('change', syncUI));
+
+function estimateMB() {
+  const len = end - start;
+  if (exp.fmt === 'gif') return len * exp.fps * Math.pow(exp.width / 480, 2) * 0.011;
+  const audio = ($('#aSys').checked ? 0.016 : 0) + ($('#aMic').checked ? 0.012 : 0);
+  return len * ((exp.fmt === 'webm' ? 0.3 : 0.42) * exp.quality + audio);
+}
+function updateEstimate() {
+  const mb = estimateMB();
+  $('#estB').textContent = mb < 1 ? Math.round(mb * 1024) + ' KB' : mb.toFixed(1) + ' MB';
+}
+
+/* ---------------- Export (simulated) ---------------- */
+function exportNow() {
+  setPlaying(false);
+  const frames = Math.round((end - start) * (exp.fmt === 'gif' ? exp.fps : FPS));
+  const out = NAME.replace(/\.\w+$/, '') + ` (trimmed).${exp.fmt}`;
+  const bg = document.createElement('div');
+  bg.className = 'modal-bg';
+  bg.innerHTML = `<div class="modal glass">
+    <h3>${UI.icon('save')}Exporting ${exp.fmt.toUpperCase()}</h3>
+    <p>${UI.fmtTime(start)} → ${UI.fmtTime(end)} · ${UI.fmtTime(end - start)}</p>
+    <div class="pbar"><i></i></div>
+    <div class="pmeta"><span class="fr"></span><span class="pc"></span></div>
+    <div class="acts"><button class="btn" data-a="cancel">Cancel</button></div></div>`;
+  document.body.appendChild(bg);
+  const t0 = performance.now(), ms = 1600 + frames * 4;
+  let raf;
+  const step = (now) => {
+    const p = Math.min(1, (now - t0) / ms);
+    bg.querySelector('.pbar i').style.width = p * 100 + '%';
+    bg.querySelector('.fr').textContent = `Frame ${Math.round(p * frames)} / ${frames}`;
+    bg.querySelector('.pc').textContent = Math.round(p * 100) + '%';
+    if (p < 1) { raf = requestAnimationFrame(step); return; }
+    const mb = estimateMB();
+    bg.querySelector('.modal').innerHTML = `
+      <h3>${UI.icon('check', 'done-i')}Export finished</h3>
+      <p>${out}<br>${mb < 1 ? Math.round(mb * 1024) + ' KB' : mb.toFixed(1) + ' MB'} · saved to ~/Videos/Recap</p>
+      <div class="acts"><button class="btn" data-a="folder">${UI.icon('folder')}Show in folder</button><button class="btn" data-a="copy">${UI.icon('copy')}Copy file</button><button class="btn primary" data-a="done">Done</button></div>`;
+  };
+  raf = requestAnimationFrame(step);
+  bg.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-a]')?.dataset.a;
+    if (a === 'cancel') { cancelAnimationFrame(raf); bg.remove(); UI.toast('Export cancelled', { icon: 'x' }); }
+    if (a === 'done') { bg.remove(); location.href = '05-quick-access.html'; }
+    if (a === 'folder') UI.toast('Opened ~/Videos/Recap', { icon: 'folder' });
+    if (a === 'copy') UI.toast('File copied to clipboard');
+  });
+}
+$('#exportBtn').addEventListener('click', exportNow);
+$('#exportTop').addEventListener('click', exportNow);
+$('#cancelBtn').addEventListener('click', () => { location.href = '05-quick-access.html'; });
+$('#settingsBtn').addEventListener('click', () => UI.openSettings('files'));
+
+/* ---------------- Keys ---------------- */
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT') return;
+  const k = e.key;
+  const stepT = (dt) => { playing = false; cur = Math.max(0, Math.min(D, cur + dt)); syncUI(); };
+  if (k === ' ') { e.preventDefault(); setPlaying(!playing); }
+  else if (k.toLowerCase() === 'i') setStartHere();
+  else if (k.toLowerCase() === 'o') setEndHere();
+  else if (k.toLowerCase() === 'l') { loop = !loop; syncUI(); }
+  else if (k === 'ArrowLeft') { e.preventDefault(); stepT(e.shiftKey ? -1 : -1 / FPS); }
+  else if (k === 'ArrowRight') { e.preventDefault(); stepT(e.shiftKey ? 1 : 1 / FPS); }
+  else if (k === 'Home') { cur = start; syncUI(); }
+  else if (k === 'End') { cur = end; playing = false; syncUI(); }
+});
+
+function relayout() { layoutPreview(); drawTracks(); lastDrawnT = -1; syncUI(); }
+addEventListener('resize', relayout);
+document.addEventListener('DOMContentLoaded', () => { relayout(); requestAnimationFrame(tick); });
+</script>
+</body>
+</html>

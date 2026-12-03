@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recap · Settings</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+  main { flex: 1; display: flex; min-height: 0; }
+
+  /* Top bar extras */
+  .searchbox { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; background: rgba(255,255,255,.06); width: 260px; color: var(--dim); }
+  .searchbox input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font: inherit; outline: none; }
+  .searchbox .i { width: 16px; height: 16px; }
+  .saved { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); transition: color .2s; }
+  .saved .i { width: 14px; height: 14px; }
+  .saved.flash { color: var(--green); }
+
+  /* Section nav */
+  .snav { width: 220px; flex: none; padding: 14px 10px; background: var(--panel-solid); border-right: 1px solid var(--line); overflow-y: auto; }
+  .snav a { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 8px; color: var(--muted); text-decoration: none; font-weight: 500; }
+  .snav a .i { width: 17px; height: 17px; color: var(--tint, var(--dim)); }
+  .snav a:hover { background: rgba(255,255,255,.05); color: var(--text); }
+  .snav a.on { background: var(--accent-soft); color: var(--text); }
+  .snav a.none { opacity: .35; }
+
+  /* Content */
+  .content { flex: 1; overflow-y: auto; scroll-behavior: smooth; }
+  .inner { max-width: 720px; margin: 0 auto; padding: 28px 28px 120px; }
+  .sec { margin-bottom: 34px; scroll-margin-top: 20px; }
+  .sec-head { display: flex; align-items: center; gap: 10px; margin: 0 2px 10px; }
+  .sec-head .ic { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: var(--tint-bg); color: var(--tint); }
+  .sec-head .ic .i { width: 17px; height: 17px; }
+  .sec-head h2 { font-size: 16px; margin: 0; }
+  .sec-head .reset { margin-left: auto; border: 0; background: none; color: var(--dim); cursor: pointer; font-size: 12px; padding: 4px 6px; border-radius: 6px; }
+  .sec-head .reset:hover { color: var(--text); background: rgba(255,255,255,.06); }
+  .group { background: var(--panel-solid); border: 1px solid var(--line); border-radius: 12px; }
+  .row { display: flex; align-items: center; gap: 16px; min-height: 56px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: 0; }
+  .row .lbl { flex: 1; min-width: 0; }
+  .row .lbl b { display: block; font-weight: 500; }
+  .row .lbl small { display: block; color: var(--dim); font-size: 12px; margin-top: 2px; }
+  .row .ctl { display: flex; align-items: center; gap: 8px; flex: none; }
+  .row.hide, .sec.hide { display: none; }
+  .note { display: flex; gap: 8px; align-items: flex-start; color: var(--dim); font-size: 12px; margin: 10px 4px 0; }
+  .note .i { width: 15px; height: 15px; flex: none; margin-top: 1px; }
+
+  select, .txt { height: 30px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); font: inherit; padding: 0 8px; }
+  .txt { width: 230px; font-family: var(--mono); font-size: 12px; }
+  .txt.bad { border-color: var(--red); }
+  .path { font: 12px var(--mono); color: var(--muted); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .preview { font: 11.5px var(--mono); color: var(--dim); margin-top: 4px; }
+  .preview.bad { color: #ff8592; }
+  .range-out { width: 34px; text-align: right; font: 12px var(--mono); color: var(--muted); }
+
+  /* Shortcut recorder */
+  .keyrec { min-width: 150px; height: 30px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); font: 12px var(--mono); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+  .keyrec:hover { border-color: rgba(255,255,255,.25); }
+  .keyrec.rec { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-2); }
+  .keyrec.unset { color: var(--dim); }
+  .keyrec.clash { border-color: var(--amber); }
+  .keyrec kbd { color: var(--text); }
+  .clash-msg { color: var(--amber); font-size: 12px; display: none; align-items: center; gap: 5px; }
+  .clash-msg .i { width: 14px; height: 14px; }
+  .row.has-clash .clash-msg { display: inline-flex; }
+
+  /* Colour swatches & chips */
+  .swatches { display: flex; gap: 6px; }
+  .swatches button { width: 22px; height: 22px; border-radius: 50%; border: 0; cursor: pointer; background: var(--c); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); }
+  .swatches button.on { box-shadow: 0 0 0 2px var(--panel-solid), 0 0 0 4px var(--accent-2); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 330px; }
+  .chips button { height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid var(--line-2); background: transparent; color: var(--muted); cursor: pointer; font-size: 12px; }
+  .chips button.on { background: rgba(63,167,255,.15); border-color: rgba(63,167,255,.5); color: var(--text); }
+
+  /* Modal */
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: grid; place-items: center; z-index: 800; }
+  .modal { width: 380px; padding: 20px; }
+  .modal h3 { margin: 0 0 6px; font-size: 15px; }
+  .modal p { margin: 0 0 18px; color: var(--muted); line-height: 1.5; }
+  .modal .acts { display: flex; justify-content: flex-end; gap: 8px; }
+</style>
+</head>
+<body class="app">
+<header class="topbar tips-below">
+  <div class="brand"><span class="logo"></span>Recap <span class="muted">Settings</span></div>
+  <span class="saved" id="saved" data-icon="check">Changes save automatically</span>
+  <span class="spacer"></span>
+  <label class="searchbox"><span data-icon="search"></span><input id="search" placeholder="Search settings  (Ctrl+F)"></label>
+</header>
+<main>
+  <nav class="snav" id="snav"></nav>
+  <div class="content" id="content"><div class="inner">
+
+    <section class="sec" id="general" data-title="General" data-sec-icon="gear" style="--tint:#a99dff;--tint-bg:rgba(124,108,255,.18)">
+      <div class="group">
+        <div class="row"><div class="lbl"><b>Launch Recap at login</b><small>Starts the background service so the capture shortcut works right away.</small></div>
+          <div class="ctl"><label class="switch"><input type="checkbox" data-k="general.autostart"><i></i></label></div></div>
+        <div class="row"><div class="lbl"><b>Toast notifications</b><small>Short confirmations such as “Copied 1280 × 720”.</small></div>
+          <div class="ctl"><label class="switch"><input type="checkbox" data-k="general.toasts"><i></i></label></div></div>
+      </div>
+    </section>
+
+    <section class="sec" id="shortcuts" data-title="Shortcuts" data-sec-icon="keyboard" style="--tint:#a99dff;--tint-bg:rgba(124,108,255,.18)">
+      <div class="group">
+        <div class="row"><div class="lbl"><b>Open capture menu</b><small>Freezes the screens and shows the menu.</small></div>
+          <div class="ctl"><span class="clash-msg" data-icon="warn"><span></span></span><button class="keyrec" data-key="keys.menu"></button></div></div>
+        <div class="row"><div class="lbl"><b>Screenshot</b><small>Skips the menu and goes straight to region select.</small></div>
+          <div class="ctl"><span class="clash-msg" data-icon="warn"><span></span></span><button class="keyrec" data-key="keys.shot"></button></div></div>
+        <div class="row"><div class="lbl"><b>Record</b><small>Goes straight to recording area select.</small></div>
+          <div class="ctl"><span class="clash-msg" data-icon="warn"><span></span></span><button class="keyrec" data-key="keys.record"></button></div></div>
+        <div class="row"><div class="lbl"><b>Grab text</b></div>
+          <div class="ctl"><span class="clash-msg" data-icon="warn"><span></span></span><button class="keyrec" data-key="keys.ocr"></button></div></div>
+        <div class="row"><div class="lbl"><b>Pick colour</b></div>
+          <div class="ctl"><span class="clash-msg" data-icon="warn"><span></span></span><button class="keyrec" data-key="keys.color"></button></div></div>
+        <div class="row"><div class="lbl"><b>Open history</b></div>
+          <div class="ctl"><span class="clash-msg" data-icon="warn"><span></span></span><button class="keyrec" data-key="keys.history"></button></div></div>
+      </div>
+      <p class="note"><span data-icon="info"></span>Click a shortcut, then press the new keys. <kbd>Backspace</kbd> clears it, <kbd>Esc</kbd> cancels. On GNOME and KDE the system asks you to confirm the change in its own dialog.</p>
+    </section>
+
+    <section class="sec" id="capture" data-title="Capture" data-sec-icon="screenshot" style="--tint:#a99dff;--tint-bg:rgba(124,108,255,.18)">
+      <div class="group">
+        <div class="row"><div class="lbl"><b>Window snapping</b><small>Highlight and select the window under the cursor.</small></div>
+          <div class="ctl"><label class="switch"><input type="checkbox" data-k="capture.snap"><i></i></label></div></div>
+        <div class="row"><div class="lbl"><b>Crosshair guides</b></div>
+          <div class="ctl"><label class="switch"><input type="checkbox" data-k="capture.guides"><i></i></label></div></div>
+        <div class="row"><div class="lbl"><b>Enter key does</b><small>The primary action in Capture &amp; annotate.</small></div>
+          <div class="ctl"><div class="seg" data-k="capture.enter"><button data-v="copy">Copy</button><button data-v="save">Save</button><button data-v="both">Copy &amp; save</button></div></div></div>
+      </div>
+    </section>
+
+    <section class="sec" id="annotation" data-title="Annotation" data-sec-icon="pen" style="--tint:#ff8592;--tint-bg:rgba(255,77,94,.14)">
+      <div class="group">
+        <div class="row"><div class="lbl"><b>Starting tool</b></div>
+          <div class="ctl"><select data-k="annot.tool">
+            <option value="select">Select</option><option value="pen">Pen</option><option value="line">Line</option><option value="arrow">Arrow</option><option value="rect">Rectangle</option><option value="ellipse">Ellipse</option><option value="highlighter">Highlighter</option><option value="text">Text</option><option value="step">Step counter</option><option value="pixelate">Pixelate</option>
+          </select></div></div>
+        <div class="row"><div class="lbl"><b>Starting colour</b></div>
+          <div class="ctl"><div class="swatches" data-k="annot.color"></div></div></div>
+        <div class="row"><div class="lbl"><b>Starting stroke</b></div>
+          <div class="ctl"><div class="seg" data-k="annot.size"><button data-v="2">Thin</button><button data-v="4">Medium</button><button data-v="8">Thick</button></div></div></div>
+        <div class="row"><div class="lbl"><b>Remember last used</b><small>Start with the tool, colour and stroke you used last instead of the values above.</small></div>
+          <div class="ctl"><label class="switch"><input type="checkbox" data-k="annot.remember"><i></i></label></div></div>
+      </div>
+    </section>
+
+    <section class="sec" id="recording" data-title="Recording" data-sec-icon="video" style="--tint:#ff7a87;--tint-bg:rgba(255,77,94,.16)">
+      <div class="group">
+        <div class="row"><div class="lbl"><b>Record system audio</b><small>Same toggle as <kbd>S</kbd> in the capture menu.</small></div>
+          <div class="ctl"><label class="switch"><input type="checkbox" data-k="rec.sys"><i></i></label></div></div>
+        <div class="row"><div class="lbl"><b>Record microphone</b><small>Same toggle as <kbd>M</kbd> in the capture menu.</small></div>
+          <div class="ctl"><label class="switch"><input type="checkbox" data-k="rec.mic"><i></i></label></div></div>
+        <div class="row"><div class="lbl"><b>Microphone</b></div>
+          <div class="ctl"><select data-k="rec.micDevice">
+            <option value="default">System default</option><option value="builtin">Built-in Audio Analog Stereo</option><option value="usb">USB Microphone</option>
+          </select></div></div>
+        <div class="row"><div class="lbl"><b>Frame rate</b></div>
+          <div class="ctl"><div class="seg" data-k="rec.fps"><button data-v="30">30 fps</button><button data-v="60">60 fps</button></div></div></div>
+        <div class="row"><div class="lbl"><b>Countdown before recording</b><small>3 seconds; click or <kbd>Space</kbd> skips it.</small></div>
+          <div class="ctl"><label class="switch"><input type="checkbox" data-k="rec.countdown"><i></i></label></div></div>
+      </div>
+    </section>
+
+    <section class="sec" id="quick" data-title="Quick access" data-sec-icon="copy" style="--tint:#3ddc97;--tint-bg:rgba(61,220,151,.14)">
+      <div class="group">
+        <div class="row"><div class="lbl"><b>Show after capture</b><small>Off: captures are still copied or saved, without a card.</small></div>
+          <div class="ctl"><label class="switch"><input type="checkbox" data-k="qa.show"><i></i></label></div></div>
+        <div class="row"><div class="lbl"><b>Auto-dismiss cards</b></div>
+          <div class="ctl"><div class="seg" data-k="qa.dismiss"><button data-v="0">Never</button><button data-v="5">5s</button><button data-v="10">10s</button><button data-v="30">30s</button></div></div></div>
+        <div class="row"><div class="lbl"><b>Corner</b></div>
+          <div class="ctl"><div class="seg" data-k="qa.corner"><button data-v="bl">Bottom left</button><button data-v="br">Bottom right</button></div></div></div>
+        <div class="row"><div class="lbl"><b>Play recordings on hover</b></div>
+          <div class="ctl"><label class="switch"><input type="checkbox" data-k="qa.hoverPlay"><i></i></label></div></div>
+        <div class="row"><div class="lbl"><b>GIF defaults</b><small>Starting values in the Convert to GIF popover.</small></div>
+          <div class="ctl">
+            <div class="seg" data-k="gif.fps"><button data-v="10">10</button><button data-v="15">15</button><button data-v="24">24</button></div>
+            <div class="seg" data-k="gif.width"><button data-v="480">480</button><button data-v="640">640</button><button data-v="full">Full</button></div>
+          </div></div>
+        <div class="row"><div class="lbl"><b>Loop GIFs forever</b></div>
+          <div class="ctl"><label class="switch"><input type="checkbox" data-k="gif.loop"><i></i></label></div></div>
+      </div>
+    </section>
+
+    <section class="sec" id="files" data-title="Files" data-sec-icon="folder" style="--tint:#ffc65c;--tint-bg:rgba(255,176,46,.16)">
+      <div class="group">
+        <div class="row"><div class="lbl"><b>Screenshots folder</b></div>
+          <div class="ctl"><span class="path" data-path="files.images"></span><button class="btn" data-choose="files.images">Choose…</button></div></div>
+        <div class="row"><div class="lbl"><b>Recordings &amp; GIFs folder</b></div>
+          <div class="ctl"><span class="path" data-path="files.videos"></span><button class="btn" data-choose="files.videos">Choose…</button></div></div>
+        <div class="row"><div class="lbl"><b>Screenshot file name</b><div class="preview" data-preview="files.shotName" data-ext="png"></div></div>
+          <div class="ctl"><input class="txt" data-k="files.shotName" spellcheck="false"></div></div>
+        <div class="row"><div class="lbl"><b>Recording file name</b><div class="preview" data-preview="files.recName" data-ext="mp4"></div></div>
+          <div class="ctl"><input class="txt" data-k="files.recName" spellcheck="false"></div></div>
+        <div class="row"><div class="lbl"><b>Editor saves as</b></div>
+          <div class="ctl"><div class="seg" data-k="files.format"><button data-v="png">PNG</button><button data-v="jpg">JPG</button></div></div></div>
+        <div class="row"><div class="lbl"><b>JPG quality</b></div>
+          <div class="ctl"><input type="range" min="50" max="100" data-k="files.jpgQ"><output class="range-out" data-out="files.jpgQ"></output></div></div>
+      </div>
+      <p class="note"><span data-icon="info"></span>Name placeholders: <code>{date}</code> 2026-12-02 · <code>{time}</code> 14-32-07 · <code>{n}</code> counter. The extension is added for you.</p>
+    </section>
+
+    <section class="sec" id="text" data-title="Text &amp; colour" data-sec-icon="ocr" style="--tint:#6cc4ff;--tint-bg:rgba(63,167,255,.16)">
+      <div class="group">
+        <div class="row"><div class="lbl"><b>Grab text languages</b><small>From installed Tesseract data. More languages are slower.</small></div>
+          <div class="ctl"><div class="chips" data-k="ocr.langs"></div></div></div>
+        <div class="row"><div class="lbl"><b>Colour format</b><small>Also changed by the switch in Pick colour.</small></div>
+          <div class="ctl"><div class="seg" data-k="color.format"><button data-v="hex">HEX</button><button data-v="rgb">RGB</button><button data-v="hsl">HSL</button></div></div></div>
+      </div>
+    </section>
+
+    <section class="sec" id="history" data-title="History" data-sec-icon="clock" style="--tint:#3ddc97;--tint-bg:rgba(61,220,151,.14)">
+      <div class="group">
+        <div class="row"><div class="lbl"><b>Remember the last</b><small>Older captures leave history first. Pinned captures are always kept. Files on disk are never deleted.</small></div>
+          <div class="ctl"><div class="seg" data-k="history.limit"><button data-v="10">10</button><button data-v="25">25</button><button data-v="50">50</button><button data-v="100">100</button><button data-v="250">250</button></div></div></div>
+        <div class="row"><div class="lbl"><b>Keep captures that were only copied</b><small>Stores a copy in <span class="path">~/.local/share/recap/history</span> so they can be found later. Off: only saved files appear in history.</small></div>
+          <div class="ctl"><label class="switch"><input type="checkbox" data-k="history.keepCopied"><i></i></label></div></div>
+        <div class="row"><div class="lbl"><b>Open history</b><small>Recent captures, with copy, save, edit and drag-out.</small></div>
+          <div class="ctl"><button class="btn" id="openHistory" data-icon="external">Open</button></div></div>
+      </div>
+    </section>
+
+    <section class="sec" id="about" data-title="About" data-sec-icon="info" style="--tint:#959cab;--tint-bg:rgba(255,255,255,.07)">
+      <div class="group">
+        <div class="row"><div class="lbl"><b>Recap 0.1.0</b><small>Screenshot, screen recording and annotation tool for Linux.</small></div></div>
+        <div class="row"><div class="lbl"><b>Settings file</b><small class="path">~/.config/recap/settings.toml</small></div>
+          <div class="ctl"><button class="btn" id="openFile" data-icon="external">Open</button></div></div>
+        <div class="row"><div class="lbl"><b>Reset all settings</b><small>Shortcuts, folders and defaults go back to how Recap shipped.</small></div>
+          <div class="ctl"><button class="btn danger" id="resetAll" data-icon="restart">Reset all…</button></div></div>
+      </div>
+    </section>
+
+  </div></div>
+</main>
+
+<script src="ui.js"></script>
+<script>
+const DEFAULTS = {
+  'general.autostart': true, 'general.toasts': true,
+  'keys.menu': 'Print', 'keys.shot': 'Shift+Print', 'keys.record': 'Super+Shift+R', 'keys.ocr': 'Super+Shift+T', 'keys.color': 'Super+Shift+C', 'keys.history': 'Super+Shift+H',
+  'capture.snap': true, 'capture.guides': true, 'capture.enter': 'copy',
+  'annot.tool': 'arrow', 'annot.color': '#ff4d5e', 'annot.size': '4', 'annot.remember': false,
+  'rec.sys': true, 'rec.mic': false, 'rec.micDevice': 'default', 'rec.fps': '30', 'rec.countdown': true,
+  'qa.show': true, 'qa.dismiss': '10', 'qa.corner': 'bl', 'qa.hoverPlay': true,
+  'gif.fps': '15', 'gif.width': '640', 'gif.loop': true,
+  'files.images': '~/Pictures/Recap', 'files.videos': '~/Videos/Recap',
+  'files.shotName': 'Screenshot {date} {time}', 'files.recName': 'Recording {date} {time}',
+  'files.format': 'png', 'files.jpgQ': 92,
+  'ocr.langs': ['eng'], 'color.format': 'hex',
+  'history.limit': '50', 'history.keepCopied': true,
+};
+const KEY_LABELS = { 'keys.menu': 'Open capture menu', 'keys.shot': 'Screenshot', 'keys.record': 'Record', 'keys.ocr': 'Grab text', 'keys.color': 'Pick colour', 'keys.history': 'Open history' };
+const COLORS = ['#ff4d5e', '#ff9f1a', '#ffd23f', '#3ddc97', '#3fa7ff', '#a66bff', '#ff6fae', '#ffffff', '#111318'];
+const LANGS = [['eng', 'English'], ['deu', 'German'], ['fra', 'French'], ['spa', 'Spanish'], ['ita', 'Italian'], ['por', 'Portuguese'], ['jpn', 'Japanese'], ['chi_sim', 'Chinese (Simpl.)']];
+
+// Mockup persistence: localStorage (UI.SETTINGS_KEY) stands in for settings.toml. Other
+// mockups (capture menu audio, colour format) read and write the same keys.
+const load = () => Object.assign(structuredClone(DEFAULTS), JSON.parse(localStorage.getItem(UI.SETTINGS_KEY) || '{}'));
+let S = load();
+// Live sync: another window (e.g. the capture menu) changed a shared value.
+window.addEventListener('storage', (e) => { if (e.key === UI.SETTINGS_KEY) { S = load(); render(); } });
+UI.onSettingsKey = () => {};  // Ctrl+, in Settings itself does nothing
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const savedEl = $('#saved');
+let savedTimer;
+
+function set(k, v) {
+  S[k] = v;
+  localStorage.setItem(UI.SETTINGS_KEY, JSON.stringify(S));
+  savedEl.lastChild.textContent = 'Saved';
+  savedEl.classList.add('flash');
+  clearTimeout(savedTimer);
+  savedTimer = setTimeout(() => { savedEl.classList.remove('flash'); savedEl.lastChild.textContent = 'Changes save automatically'; }, 1400);
+}
+
+/* ---------- render ---------- */
+function renderName(k) {
+  const prev = $(`[data-preview="${k}"]`);
+  const v = S[k].trim();
+  const bad = !v || /[\/\0]/.test(v);
+  $(`input[data-k="${k}"]`).classList.toggle('bad', bad);
+  prev.classList.toggle('bad', bad);
+  prev.textContent = bad ? (v ? 'Names cannot contain “/”' : 'Name cannot be empty')
+    : v.replaceAll('{date}', '2026-12-02').replaceAll('{time}', '14-32-07').replaceAll('{n}', '1') + '.' + prev.dataset.ext;
+  return !bad;
+}
+
+function prettyKeys(combo) {
+  return combo ? combo.split('+').map((p) => `<kbd>${p}</kbd>`).join('+') : 'Not set';
+}
+
+function render() {
+  $$('input[type=checkbox][data-k]').forEach((el) => { el.checked = !!S[el.dataset.k]; });
+  $$('.seg[data-k]').forEach((el) => $$('button', el).forEach((b) => b.classList.toggle('on', b.dataset.v === String(S[el.dataset.k]))));
+  $$('select[data-k]').forEach((el) => { el.value = S[el.dataset.k]; });
+  $$('input.txt[data-k]').forEach((el) => { el.value = S[el.dataset.k]; renderName(el.dataset.k); });
+  $$('input[type=range][data-k]').forEach((el) => { el.value = S[el.dataset.k]; $(`[data-out="${el.dataset.k}"]`).textContent = S[el.dataset.k]; });
+  $$('[data-path]').forEach((el) => { el.textContent = S[el.dataset.path]; el.title = S[el.dataset.path]; });
+  $$('.keyrec').forEach((el) => {
+    const v = S[el.dataset.key];
+    el.innerHTML = prettyKeys(v);
+    el.classList.toggle('unset', !v);
+    el.classList.remove('rec', 'clash');
+    el.closest('.row').classList.remove('has-clash');
+  });
+  const sw = $('.swatches[data-k]');
+  sw.innerHTML = COLORS.map((c) => `<button style="--c:${c}" data-v="${c}" class="${c === S['annot.color'] ? 'on' : ''}" aria-label="${c}"></button>`).join('');
+  const ch = $('.chips[data-k]');
+  ch.innerHTML = LANGS.map(([v, l]) => `<button data-v="${v}" class="${S['ocr.langs'].includes(v) ? 'on' : ''}">${l}</button>`).join('');
+}
+
+/* ---------- bindings ---------- */
+document.addEventListener('change', (e) => {
+  const el = e.target, k = el.dataset.k;
+  if (!k) return;
+  if (el.type === 'checkbox') set(k, el.checked);
+  else if (el.tagName === 'SELECT') set(k, el.value);
+});
+document.addEventListener('input', (e) => {
+  const el = e.target, k = el.dataset.k;
+  if (!k) return;
+  if (el.type === 'range') { set(k, +el.value); $(`[data-out="${k}"]`).textContent = el.value; }
+  else if (el.classList.contains('txt')) { S[k] = el.value; if (renderName(k)) set(k, el.value); }
+});
+// Invalid names are not kept: leaving the field restores the last saved value.
+document.addEventListener('focusout', (e) => {
+  const el = e.target;
+  if (el.classList?.contains('txt')) { const saved = JSON.parse(localStorage.getItem(UI.SETTINGS_KEY) || '{}'); S[el.dataset.k] = saved[el.dataset.k] ?? DEFAULTS[el.dataset.k]; el.value = S[el.dataset.k]; renderName(el.dataset.k); }
+});
+document.addEventListener('click', (e) => {
+  const segBtn = e.target.closest('.seg[data-k] button');
+  if (segBtn) { const k = segBtn.parentElement.dataset.k; set(k, segBtn.dataset.v); render(); return; }
+  const swBtn = e.target.closest('.swatches button');
+  if (swBtn) { set('annot.color', swBtn.dataset.v); render(); return; }
+  const chip = e.target.closest('.chips button');
+  if (chip) {
+    const cur = S['ocr.langs'], v = chip.dataset.v;
+    if (cur.includes(v)) {
+      if (cur.length === 1) { UI.toast('Keep at least one language', { icon: 'warn' }); return; }
+      set('ocr.langs', cur.filter((x) => x !== v));
+    } else set('ocr.langs', [...cur, v]);
+    render(); return;
+  }
+  const choose = e.target.closest('[data-choose]');
+  if (choose) { UI.toast('The system folder picker opens here', { icon: 'folder' }); return; }
+});
+
+/* ---------- shortcut recorder ---------- */
+let recording = null;
+function stopRec() { if (recording) { recording.classList.remove('rec'); recording = null; render(); } }
+document.addEventListener('click', (e) => {
+  const kr = e.target.closest('.keyrec');
+  if (!kr) { if (recording && !e.target.closest('.keyrec')) stopRec(); return; }
+  stopRec();
+  recording = kr;
+  kr.classList.add('rec');
+  kr.textContent = 'Press keys…';
+});
+window.addEventListener('keydown', (e) => {
+  if (!recording) return;
+  e.preventDefault(); e.stopPropagation();
+  const k = recording.dataset.key;
+  if (e.key === 'Escape') { stopRec(); return; }
+  if (e.key === 'Backspace' || e.key === 'Delete') { set(k, ''); stopRec(); UI.toast(`${KEY_LABELS[k]}: shortcut cleared`, { icon: 'keyboard' }); return; }
+  if (['Shift', 'Control', 'Alt', 'Meta', 'OS', 'Super'].includes(e.key)) {
+    const mods = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Super'].filter(Boolean);
+    recording.innerHTML = mods.length ? prettyKeys(mods.join('+')) + '+…' : 'Press keys…';
+    return;
+  }
+  const mods = [e.metaKey && 'Super', e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter(Boolean);
+  let key = e.key === ' ' ? 'Space' : e.key === 'PrintScreen' ? 'Print' : e.key.length === 1 ? e.key.toUpperCase() : e.key;
+  if (!mods.length && !/^(Print|F\d{1,2}|Pause|ScrollLock|Insert)$/.test(key)) {
+    recording.innerHTML = 'Add Ctrl, Alt, Shift or Super';
+    return;
+  }
+  const combo = [...mods, key].join('+');
+  const other = Object.keys(KEY_LABELS).find((o) => o !== k && S[o] === combo);
+  if (other) {
+    const row = recording.closest('.row'), el = recording;
+    stopRec();
+    el.classList.add('clash');
+    el.innerHTML = prettyKeys(combo);
+    row.classList.add('has-clash');
+    $('.clash-msg span', row).textContent = `Used by ${KEY_LABELS[other]}`;
+    setTimeout(render, 2200);
+    return;
+  }
+  set(k, combo);
+  stopRec();
+  UI.toast(`${KEY_LABELS[k]} → ${combo}`, { icon: 'keyboard' });
+}, true);
+
+/* ---------- section nav, reset, search ---------- */
+const sections = $$('.sec');
+$('#snav').innerHTML = sections.map((s) => `<a href="#${s.id}" data-sec="${s.id}" style="${s.getAttribute('style')}">${UI.icon(s.dataset.secIcon)}${s.dataset.title}</a>`).join('');
+sections.forEach((s) => {
+  s.insertAdjacentHTML('afterbegin', `<div class="sec-head"><div class="ic">${UI.icon(s.dataset.secIcon)}</div><h2>${s.dataset.title}</h2>${s.id === 'about' ? '' : '<button class="reset">Reset section</button>'}</div>`);
+});
+$$('.sec .reset').forEach((b) => b.addEventListener('click', () => {
+  const sec = b.closest('.sec');
+  const keys = new Set($$('[data-k],[data-key],[data-path]', sec).map((el) => el.dataset.k || el.dataset.key || el.dataset.path));
+  keys.forEach((k) => set(k, structuredClone(DEFAULTS[k])));
+  render();
+  UI.toast(`${sec.dataset.title} reset to defaults`, { icon: 'restart' });
+}));
+
+const content = $('#content');
+function spy() {
+  const top = content.getBoundingClientRect().top + 40;
+  let cur = sections.find((s) => !s.classList.contains('hide'));
+  sections.forEach((s) => { if (!s.classList.contains('hide') && s.getBoundingClientRect().top <= top) cur = s; });
+  if (content.scrollTop + content.clientHeight >= content.scrollHeight - 4) cur = [...sections].reverse().find((s) => !s.classList.contains('hide')) || cur;
+  $$('.snav a').forEach((a) => a.classList.toggle('on', cur && a.dataset.sec === cur.id));
+}
+content.addEventListener('scroll', spy);
+
+const search = $('#search');
+search.addEventListener('input', () => {
+  const q = search.value.trim().toLowerCase();
+  sections.forEach((s) => {
+    let any = false;
+    $$('.row', s).forEach((r) => {
+      const hit = !q || r.textContent.toLowerCase().includes(q) || s.dataset.title.toLowerCase().includes(q);
+      r.classList.toggle('hide', !hit);
+      any ||= hit;
+    });
+    s.classList.toggle('hide', !any);
+    $(`.snav a[data-sec="${s.id}"]`).classList.toggle('none', !any);
+  });
+  spy();
+});
+window.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); search.focus(); search.select(); }
+  else if (e.key === 'Escape' && document.activeElement === search) { search.value = ''; search.dispatchEvent(new Event('input')); search.blur(); }
+});
+
+/* ---------- about ---------- */
+$('#openFile').addEventListener('click', () => UI.toast('Opens settings.toml in the default text editor', { icon: 'external' }));
+$('#openHistory').addEventListener('click', () => window.open('08-history.html', 'recap-history'));
+$('#resetAll').addEventListener('click', () => {
+  const scrim = document.createElement('div');
+  scrim.className = 'scrim';
+  scrim.innerHTML = `<div class="modal glass"><h3>Reset all settings?</h3><p>Shortcuts, folders and every default go back to how Recap shipped. Your captures are not touched.</p><div class="acts"><button class="btn" data-a="no">Cancel</button><button class="btn danger" data-a="yes">Reset all</button></div></div>`;
+  document.body.appendChild(scrim);
+  const close = () => scrim.remove();
+  scrim.addEventListener('click', (e) => {
+    if (e.target === scrim || e.target.dataset.a === 'no') close();
+    if (e.target.dataset.a === 'yes') {
+      S = structuredClone(DEFAULTS);
+      localStorage.removeItem(UI.SETTINGS_KEY);
+      render(); close();
+      UI.toast('All settings reset', { icon: 'restart' });
+    }
+  });
+  scrim.querySelector('[data-a="no"]').focus();
+});
+
+// Deep link: 07-settings.html?section=recording
+document.addEventListener('DOMContentLoaded', () => {
+  render();
+  const sec = UI.param('section');
+  if (sec && document.getElementById(sec)) { content.style.scrollBehavior = 'auto'; document.getElementById(sec).scrollIntoView(); content.style.scrollBehavior = ''; }
+  spy();
+});
+</script>
+</body>
+</html>
