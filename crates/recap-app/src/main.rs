@@ -2,6 +2,9 @@
 
 mod bridge;
 mod context;
+mod controller;
+
+use bridge::native;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 
@@ -9,7 +12,7 @@ const USAGE: &str = "\
 Usage: recap [COMMAND]
 
 Commands:
-  (none)      open the Recap window
+  (none)      freeze the screens and open the capture menu
   help        show this help
   version     show the version";
 
@@ -17,7 +20,7 @@ fn main() {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         None => {}
-        // Dev only: render the first window to a PNG and quit (read by Main.qml).
+        // Dev only: render the first overlay to a PNG and quit (read by Main.qml).
         Some("--grab") if args.next().is_some() => {}
         Some("help" | "-h" | "--help") => {
             println!("{USAGE}");
@@ -33,7 +36,10 @@ fn main() {
         }
     }
 
-    context::install(context::AppContext::new());
+    let ctx = context::install(context::AppContext::new());
+    if std::env::var_os("RECAP_DEBUG").is_some() {
+        eprintln!("recap: capture backend: {}", ctx.capture.name());
+    }
 
     let mut app = QGuiApplication::new();
     if let Some(mut app) = app.as_mut() {
@@ -42,6 +48,7 @@ fn main() {
             .set_application_version(&QString::from(env!("CARGO_PKG_VERSION")));
         QGuiApplication::set_desktop_file_name(&QString::from("recap"));
     }
+    native::init_application();
 
     let mut engine = QQmlApplicationEngine::new();
     if let Some(mut engine) = engine.as_mut() {

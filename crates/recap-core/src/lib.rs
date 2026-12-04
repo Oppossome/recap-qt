@@ -7,9 +7,10 @@ pub mod frame;
 pub mod fsutil;
 pub mod geometry;
 pub mod naming;
+pub mod selection;
 pub mod settings;
 
 pub use capture::{AudioTracks, Capture, CaptureKind};
-pub use frame::{Frame, FrozenDesktop, FrozenScreen, Output};
+pub use frame::{Frame, FrozenDesktop, FrozenScreen, Output, PngError};
 pub use geometry::{PxPoint, PxRect, PxSize, Scale};
 pub use settings::{Settings, SettingsSection, SettingsStore};

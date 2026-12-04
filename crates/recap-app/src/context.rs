@@ -3,18 +3,31 @@
 
 use std::sync::{Arc, OnceLock};
 
+use recap_capture::CaptureBackend;
 use recap_core::SettingsStore;
 
 pub struct AppContext {
     pub settings: SettingsStore,
+    pub capture: Arc<dyn CaptureBackend>,
+    /// Portal calls and other async work (architecture §06: two workers).
+    pub runtime: tokio::runtime::Runtime,
 }
 
 impl AppContext {
-    /// Milestone 1: settings live in memory with defaults; persistence comes with the
-    /// Settings milestone.
+    /// Settings still live in memory with defaults; persistence comes with the Settings
+    /// milestone.
     pub fn new() -> Self {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("recap-rt")
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let capture = recap_capture::probe(runtime.handle().clone());
         Self {
             settings: SettingsStore::in_memory(),
+            capture,
+            runtime,
         }
     }
 }

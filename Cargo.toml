@@ -16,6 +16,9 @@ thiserror = "2"
 tokio = { version = "1", features = ["sync"] }
 tempfile = "3"
 jiff = "1"
+png = "0.18"
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "screenshot"] }
+recap-capture = { path = "crates/recap-capture" }
 cxx = "1"
 cxx-qt = "0.10"
 cxx-qt-lib = { version = "0.10", features = ["qt_full"] }
@@ -26,3 +29,15 @@ qt-build-utils = "0.10"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# PNG encoding/decoding is far too slow unoptimised; screenshots are several MB of pixels.
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.adler2]
+opt-level = 3

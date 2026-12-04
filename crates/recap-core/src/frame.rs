@@ -109,6 +109,71 @@ impl Frame {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum PngError {
+    #[error("could not decode PNG: {0}")]
+    Decode(#[from] png::DecodingError),
+    #[error("could not encode PNG: {0}")]
+    Encode(#[from] png::EncodingError),
+    #[error("unsupported PNG layout: {0}")]
+    Unsupported(String),
+}
+
+impl Frame {
+    /// Encode as an 8-bit RGBA PNG. Screenshots are opaque, so a fast compression level is
+    /// used: saving must not hold up the next capture.
+    pub fn to_png(&self) -> Result<Vec<u8>, PngError> {
+        let mut out = Vec::new();
+        let mut enc = png::Encoder::new(&mut out, self.size.width, self.size.height);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.set_compression(png::Compression::Fast);
+        let mut w = enc.write_header()?;
+        w.write_image_data(&self.data)?;
+        w.finish()?;
+        Ok(out)
+    }
+
+    /// Decode any 8- or 16-bit PNG (grey, grey+alpha, RGB, RGBA, palette) into RGBA8.
+    pub fn from_png(bytes: &[u8]) -> Result<Frame, PngError> {
+        let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
+        dec.set_transformations(png::Transformations::normalize_to_color8());
+        let mut reader = dec.read_info()?;
+        let buf_len = reader
+            .output_buffer_size()
+            .ok_or_else(|| PngError::Unsupported("image too large".into()))?;
+        let mut buf = vec![0; buf_len];
+        let info = reader.next_frame(&mut buf)?;
+        buf.truncate(info.buffer_size());
+        if info.bit_depth != png::BitDepth::Eight {
+            return Err(PngError::Unsupported(format!("{:?} bits", info.bit_depth)));
+        }
+        let n = info.width as usize * info.height as usize;
+        let rgba: Vec<u8> = match info.color_type {
+            png::ColorType::Rgba => buf,
+            png::ColorType::Rgb => buf
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .flat_map(|p| [p[0], p[1], p[2], 255])
+                .collect(),
+            png::ColorType::GrayscaleAlpha => buf
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .flat_map(|p| [p[0], p[0], p[0], p[1]])
+                .collect(),
+            png::ColorType::Grayscale => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+            png::ColorType::Indexed => {
+                return Err(PngError::Unsupported("palette was not expanded".into()));
+            }
+        };
+        debug_assert_eq!(rgba.len(), n * 4);
+        Frame::new(PxSize::new(info.width, info.height), rgba)
+            .map_err(|e| PngError::Unsupported(e.to_string()))
+    }
+}
+
 /// One monitor.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Output {
@@ -180,6 +245,26 @@ mod tests {
         assert_eq!(c.pixel(PxPoint::new(0, 0)), Some([8, 7, 0, 255]));
         assert_eq!(c.pixel(PxPoint::new(1, 2)), Some([9, 9, 0, 255]));
         assert!(f.crop(PxRect::new(20, 20, 5, 5)).is_none());
+    }
+
+    #[test]
+    fn png_round_trip() {
+        let f = gradient(7, 5);
+        let png = f.to_png().unwrap();
+        assert_eq!(&png[1..4], b"PNG");
+        assert_eq!(Frame::from_png(&png).unwrap(), f);
+    }
+
+    #[test]
+    fn png_rgb_gets_opaque_alpha() {
+        let mut out = Vec::new();
+        let mut enc = png::Encoder::new(&mut out, 2, 1);
+        enc.set_color(png::ColorType::Rgb);
+        let mut w = enc.write_header().unwrap();
+        w.write_image_data(&[1, 2, 3, 4, 5, 6]).unwrap();
+        w.finish().unwrap();
+        let f = Frame::from_png(&out).unwrap();
+        assert_eq!(f.data(), &[1, 2, 3, 255, 4, 5, 6, 255]);
     }
 
     #[test]

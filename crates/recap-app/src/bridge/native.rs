@@ -1,0 +1,68 @@
+//! Qt calls that cxx-qt-lib does not wrap (cpp/native.cpp). GUI thread only.
+//!
+//! Not a QObject bridge, but it lives here because cxx-qt-build needs every bridge file in
+//! one directory.
+
+#[cxx_qt::bridge]
+pub mod ffi {
+    unsafe extern "C++" {
+        include!("recap/cpp/native.h");
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qrect.h");
+        type QRect = cxx_qt_lib::QRect;
+
+        #[namespace = "recap"]
+        fn init_application();
+        #[namespace = "recap"]
+        fn quit_application(code: i32);
+
+        #[namespace = "recap"]
+        fn screen_count() -> i32;
+        #[namespace = "recap"]
+        fn primary_screen() -> i32;
+        #[namespace = "recap"]
+        fn screen_name(index: i32) -> QString;
+        #[namespace = "recap"]
+        fn screen_geometry(index: i32) -> QRect;
+        #[namespace = "recap"]
+        fn screen_scale(index: i32) -> f64;
+
+        #[namespace = "recap"]
+        fn set_clipboard_image(rgba: &[u8], width: i32, height: i32) -> bool;
+        #[namespace = "recap"]
+        fn quit_when_clipboard_lost();
+    }
+}
+
+pub use ffi::{init_application, quit_application, quit_when_clipboard_lost};
+
+use recap_capture::ScreenLayout;
+use recap_core::{Frame, PxRect, Scale};
+
+/// Qt's screens, in `Qt.application.screens` order.
+pub fn screens() -> Vec<ScreenLayout> {
+    (0..ffi::screen_count())
+        .map(|i| {
+            let g = ffi::screen_geometry(i);
+            ScreenLayout {
+                name: ffi::screen_name(i).to_string(),
+                logical: PxRect::new(
+                    g.x(),
+                    g.y(),
+                    g.width().max(0) as u32,
+                    g.height().max(0) as u32,
+                ),
+                scale: Scale(ffi::screen_scale(i)),
+            }
+        })
+        .collect()
+}
+
+pub fn primary_screen() -> usize {
+    ffi::primary_screen().max(0) as usize
+}
+
+pub fn set_clipboard_image(frame: &Frame) -> bool {
+    ffi::set_clipboard_image(frame.data(), frame.width() as i32, frame.height() as i32)
+}

@@ -9,11 +9,22 @@ const QML_FILES: &[&str] = &[
     "qml/components/IconButton.qml",
     "qml/components/Kbd.qml",
     "qml/components/Toast.qml",
+    "qml/components/HintBar.qml",
+    "qml/components/SizeLabel.qml",
     "qml/capture/CaptureMenu.qml",
+    "qml/capture/OverlayWindow.qml",
+    "qml/screenshot/CaptureTool.qml",
+    "qml/screenshot/CaptureToolbar.qml",
 ];
 const QML_SINGLETONS: &[&str] = &["qml/theme/Theme.qml"];
 
-const BRIDGES: &[&str] = &["src/bridge/settings.rs"];
+// All bridges must sit in one directory (cxx-qt-build, QTBUG-93443).
+const BRIDGES: &[&str] = &[
+    "src/bridge/frozen_screen.rs",
+    "src/bridge/overlay.rs",
+    "src/bridge/settings.rs",
+    "src/bridge/native.rs",
+];
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
@@ -34,6 +45,7 @@ fn main() {
             &manifest.join("../../assets/icons"),
             &out_dir,
         )))
+        .cpp_file("cpp/native.cpp")
         .files(BRIDGES)
         .build();
 }

@@ -1,60 +1,44 @@
 import QtQuick
-import QtQuick.Controls.Basic
+import QtQml
 import Recap
 
-// Milestone 1 host window. The Capture menu is shown in a normal window until the
-// frozen-screen overlay exists (milestone 2).
-ApplicationWindow {
-    id: win
-    width: 760
-    height: 420
-    visible: true
-    title: "Recap"
-    color: Theme.bg
+// Root object: one full-screen overlay window per screen (architecture §05). Overlay.start()
+// freezes the screens; the windows show once the frames are in.
+QtObject {
+    id: root
 
-    font.family: Theme.sans
-    font.pixelSize: Theme.fontSize
-
-    // Everything is inside `page` so the dev grab below can render it.
-    Rectangle {
-        id: page
-        anchors.fill: parent
-        color: Theme.bg
-
-        CaptureMenu {
-            id: menu
-            anchors.centerIn: parent
-            height: implicitHeight
-            onStartMode: (mode) => toast.show(menu.modes[menu.selected].name + " is not built yet", "info", Theme.amber)
-            onCancelled: toast.show("Cancelled — screens unfrozen", "x", Theme.muted)
-            onHistoryRequested: toast.show("History is not built yet", "info", Theme.amber)
-            onSettingsRequested: toast.show("Settings window is not built yet", "info", Theme.amber)
-        }
-
-        Text {
-            anchors.left: parent.left
-            anchors.bottom: parent.bottom
-            anchors.margins: 12
-            text: "Recap " + AppSettings.version
-            color: Theme.dim
-            font.pixelSize: 11
-        }
-
-        Toast { id: toast }
+    property Instantiator overlays: Instantiator {
+        model: Qt.application.screens
+        delegate: OverlayWindow {}
     }
 
-    Connections {
-        target: AppSettings
-        function onRejected(message) { toast.show(message, "warn", Theme.red) }
+    Component.onCompleted: Overlay.start()
+
+    // Dev only: `recap --grab out.png [screenshot]` renders the first screen's overlay to a
+    // PNG and quits. With `screenshot`, it first opens the capture tool and selects a region.
+    readonly property int grabArg: Qt.application.arguments.indexOf("--grab")
+    readonly property string grabMode: Qt.application.arguments[grabArg + 2] || "menu"
+
+    property Connections grabber: Connections {
+        target: Overlay
+        enabled: root.grabArg > 0
+        function onStateChanged() {
+            if (Overlay.state === "menu" && root.grabMode === "screenshot") {
+                Overlay.chooseMode("screenshot")
+                const w = root.overlays.objectAt(0)
+                Overlay.pointerPressed(0, w.width * 0.25, w.height * 0.3)
+                Overlay.pointerMoved(0, w.width * 0.6, w.height * 0.62)
+                Overlay.pointerReleased(0, w.width * 0.6, w.height * 0.62)
+            }
+            if (Overlay.state === "menu" || Overlay.state === "screenshot")
+                root.grabTimer.start()
+        }
     }
 
-    // Dev only: `recap --grab out.png` renders the window to a PNG and quits.
-    Timer {
-        readonly property int argIndex: Qt.application.arguments.indexOf("--grab")
-        running: argIndex > 0
+    property Timer grabTimer: Timer {
         interval: 600
-        onTriggered: page.grabToImage((r) => {
-            r.saveToFile(Qt.application.arguments[argIndex + 1])
+        onTriggered: root.overlays.objectAt(0).page.grabToImage((r) => {
+            r.saveToFile(Qt.application.arguments[root.grabArg + 1])
             Qt.quit()
         })
     }

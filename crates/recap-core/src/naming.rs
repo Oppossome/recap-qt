@@ -65,6 +65,21 @@ pub fn unique_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
         .expect("unbounded range")
 }
 
+/// A free path in `dir` for a new file named by `pattern`.
+///
+/// `{n}` counts up from 1 until the name is free; patterns without `{n}` get ` (2)`, ` (3)`…
+/// on a clash instead.
+pub fn next_path(dir: &Path, pattern: &str, at: DateTime, ext: &str) -> PathBuf {
+    if pattern.contains("{n}") {
+        (1..)
+            .map(|n| dir.join(format!("{}.{ext}", expand_pattern(pattern, at, n))))
+            .find(|p| !p.exists())
+            .expect("unbounded range")
+    } else {
+        unique_path(dir, &expand_pattern(pattern, at, 1), ext)
+    }
+}
+
 /// Expand a leading `~` to the home directory.
 pub fn expand_tilde(path: &str) -> PathBuf {
     match (path.strip_prefix('~'), home_dir()) {
@@ -169,5 +184,21 @@ mod tests {
         std::fs::write(&p1, b"").unwrap();
         let p2 = unique_path(dir.path(), "a", "png");
         assert_eq!(p2.file_name().unwrap(), "a (2).png");
+    }
+
+    #[test]
+    fn next_path_counts_n() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = date(2026, 12, 2).at(14, 32, 7, 0);
+        let p1 = next_path(dir.path(), "shot-{n}", at, "png");
+        assert_eq!(p1.file_name().unwrap(), "shot-1.png");
+        std::fs::write(&p1, b"").unwrap();
+        let p2 = next_path(dir.path(), "shot-{n}", at, "png");
+        assert_eq!(p2.file_name().unwrap(), "shot-2.png");
+        let p3 = next_path(dir.path(), DEFAULT_SCREENSHOT_PATTERN, at, "png");
+        assert_eq!(
+            p3.file_name().unwrap(),
+            "Screenshot 2026-12-02 14-32-07.png"
+        );
     }
 }

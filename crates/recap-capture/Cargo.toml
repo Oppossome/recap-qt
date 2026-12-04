@@ -1,0 +1,13 @@
+[package]
+name = "recap-capture"
+description = "Screen capture backends for Recap: frozen screens, window list, screencast"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+recap-core.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+ashpd.workspace = true
