@@ -920,11 +920,14 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 name = "recap"
 version = "0.1.0"
 dependencies = [
+ "ashpd",
  "cxx",
  "cxx-qt",
  "cxx-qt-build",
  "cxx-qt-lib",
+ "futures-util",
  "jiff",
+ "libc",
  "qt-build-utils",
  "recap-annotate",
  "recap-beautify",
@@ -932,8 +935,10 @@ dependencies = [
  "recap-core",
  "recap-media",
  "recap-ocr",
+ "serde_json",
  "tempfile",
  "tokio",
+ "zbus",
 ]
 
 [[package]]

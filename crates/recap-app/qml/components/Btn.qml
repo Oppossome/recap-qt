@@ -7,6 +7,8 @@ AbstractButton {
     id: btn
     property string iconName
     property bool primary: false
+    // Destructive (`.btn.danger`): red text on a red wash.
+    property bool danger: false
     // Shown as a key hint after the text, e.g. "Esc".
     property string key
 
@@ -19,6 +21,7 @@ AbstractButton {
     background: Rectangle {
         radius: Theme.radiusSmall
         color: btn.primary ? (btn.hovered ? Qt.lighter(Theme.accent, 1.1) : Theme.accent)
+            : btn.danger ? Qt.rgba(1, 77 / 255, 94 / 255, btn.hovered ? 0.24 : 0.15)
             : btn.hovered ? Theme.hover2 : Theme.hover
     }
     contentItem: Item {
@@ -30,12 +33,12 @@ AbstractButton {
                 visible: btn.iconName !== ""
                 name: btn.iconName
                 size: 16
-                color: btn.primary ? "white" : Theme.text
+                color: btn.primary ? "white" : btn.danger ? "#ff8592" : Theme.text
                 anchors.verticalCenter: parent.verticalCenter
             }
             Text {
                 text: btn.text
-                color: btn.primary ? "white" : Theme.text
+                color: btn.primary ? "white" : btn.danger ? "#ff8592" : Theme.text
                 font.weight: Font.Medium
                 anchors.verticalCenter: parent.verticalCenter
             }

@@ -18,9 +18,10 @@ tokio = { version = "1", features = ["sync"] }
 tempfile = "3"
 jiff = "1"
 png = "0.18"
-ashpd = { version = "0.14", default-features = false, features = ["tokio", "screenshot", "screencast"] }
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "screenshot", "screencast", "global_shortcuts"] }
 pipewire = "0.9"
 libc = "0.2"
+zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
 recap-capture = { path = "crates/recap-capture" }
 recap-annotate = { path = "crates/recap-annotate" }
 recap-beautify = { path = "crates/recap-beautify" }

@@ -499,7 +499,7 @@ impl AppController {
     }
 
     /// The chosen region in local device pixels, once it is chosen.
-    fn chosen(&self) -> Option<(usize, PxRect)> {
+    pub fn chosen(&self) -> Option<(usize, PxRect)> {
         let i = self.active_screen()?;
         let s = &self.selects[i];
         (s.phase() == Phase::Edit).then_some((i, s.selection()?))

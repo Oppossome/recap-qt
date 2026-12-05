@@ -90,7 +90,8 @@ pub struct AudioCapture {
 impl AudioCapture {
     /// Start capturing. Without PipeWire (CI) the rings stay empty: the recording gets
     /// silent tracks rather than failing.
-    pub fn start(system: bool, mic: bool) -> Self {
+    /// `mic_device`: a PipeWire node name (Settings › Recording › Microphone), or the default.
+    pub fn start(system: bool, mic: bool, mic_device: Option<String>) -> Self {
         let system = system.then(Ring::new);
         let mic = mic.then(Ring::new);
         let mut capture = Self {
@@ -108,7 +109,7 @@ impl AudioCapture {
         let thread = std::thread::Builder::new()
             .name("recap-audio".into())
             .spawn(move || {
-                if let Err(e) = run(system, mic, rx) {
+                if let Err(e) = run(system, mic, mic_device, rx) {
                     eprintln!("recap: audio capture unavailable ({e}); recording silence");
                 }
             });
@@ -156,6 +157,7 @@ fn format_param() -> Vec<u8> {
 fn run(
     system: Option<Arc<Ring>>,
     mic: Option<Arc<Ring>>,
+    mic_device: Option<String>,
     stop: pw::channel::Receiver<()>,
 ) -> Result<(), pw::Error> {
     pw::init();
@@ -179,6 +181,9 @@ fn run(
         };
         if monitor {
             props.insert(*pw::keys::STREAM_CAPTURE_SINK, "true");
+        } else if let Some(device) = &mic_device {
+            // PW_KEY_TARGET_OBJECT (not exported by the pipewire crate at this version).
+            props.insert("target.object", device.as_str());
         }
         let stream = pw::stream::StreamRc::new(core.clone(), "recap-audio", props)?;
         let listener = stream

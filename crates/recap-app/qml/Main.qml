@@ -2,10 +2,48 @@ import QtQuick
 import QtQml
 import Recap
 
-// Root object: one full-screen overlay window per screen (architecture §05) and the Quick
-// access stack. Overlay.start() freezes the screens; the windows show once the frames are in.
+// Root object: one full-screen overlay window per screen (architecture §05), the Quick
+// access stack, History, and the Editor, Trimmer, Settings and pinned windows.
+// Overlay.start() freezes the screens; the windows show once the frames are in.
+//
+// In the daemon, commands from the CLI (D-Bus) and global shortcuts arrive as
+// Daemon.command. Dev runs (`recap --grab …`) script themselves below.
 QtObject {
     id: root
+
+    // One Settings window (FEATURES › 07 › Opening).
+    property Component settingsWindow: Component { SettingsWindow {} }
+    property var settings: null
+    // Pinned images: any number.
+    property Component pinnedWindow: Component { PinnedWindow {} }
+    property var pins: []
+
+    property Connections daemon: Connections {
+        target: Daemon
+        function onCommand(name, arg) { root.run(name, arg) }
+    }
+
+    function run(name, arg) {
+        if (name === "capture") {
+            // A shortcut while the overlay is up does nothing.
+            if (Overlay.state === "idle") Overlay.start(arg)
+        } else if (name === "history") {
+            if (Overlay.state === "idle") History.show()
+        } else if (name === "edit") {
+            Windows.openFile(arg)
+        } else if (name === "trim") {
+            Windows.openVideo(arg)
+        } else if (name === "settings") {
+            root.openSettings(arg)
+        } else if (name === "quit") {
+            Qt.quit()
+        }
+    }
+
+    function openSettings(section) {
+        if (!root.settings) root.settings = root.settingsWindow.createObject(null)
+        root.settings.openAt(section || "")
+    }
 
     property Instantiator overlays: Instantiator {
         model: Qt.application.screens
@@ -39,6 +77,11 @@ QtObject {
         }
         // An Editor export went to Quick access.
         function onCapturesChanged() { QuickAccess.sync() }
+        function onShowSettings(section) { root.openSettings(section) }
+        function onOpenPinned(id) {
+            const w = root.pinnedWindow.createObject(null, { pinId: id })
+            root.pins = root.pins.filter(p => p).concat([w])
+        }
     }
 
     // Captures reach Quick access through the controller; pick them up when the overlay
@@ -48,14 +91,34 @@ QtObject {
         function onStateChanged() { QuickAccess.sync() }
     }
 
-    // `recap history` opens History; anything else freezes the screens for a capture.
+    // The daemon waits for commands; dev grabs start their scene.
     Component.onCompleted: {
-        const command = Qt.application.arguments[1]
-        if (command === "history") History.show()
-        else if (command === "edit") { if (!Windows.openFile(Qt.application.arguments[2])) Qt.exit(1) }
-        else if (command === "trim") { if (!Windows.openVideo(Qt.application.arguments[2])) Qt.exit(1) }
-        else if (["trim", "trim2", "gif"].indexOf(root.grabMode) >= 0 && root.grabArg > 0) root.mediaGrab.start()
-        else Overlay.start()
+        if (root.grabArg < 0) return
+        if (["trim", "trim2", "gif"].indexOf(root.grabMode) >= 0) root.mediaGrab.start()
+        else if (root.grabMode === "settings" || root.grabMode === "settings-search") root.settingsGrab.start()
+        else Overlay.start("")
+    }
+
+    // `settings [SECTION]`: open Settings at a section and render it. `settings-search
+    // QUERY`: type a search first.
+    property Timer settingsGrab: Timer {
+        property int ticks: 0
+        interval: 200
+        repeat: true
+        onTriggered: {
+            ticks++
+            const arg = Qt.application.arguments[root.grabArg + 3] || ""
+            if (ticks === 1) {
+                root.openSettings(root.grabMode === "settings" ? arg : "")
+                if (root.grabMode === "settings-search") root.settings.search(arg)
+            } else if (ticks === 6) {
+                stop()
+                root.settings.page.grabToImage((r) => {
+                    r.saveToFile(Qt.application.arguments[root.grabArg + 1])
+                    Qt.quit()
+                })
+            }
+        }
     }
 
     // Dev only: `recap --grab out.png MODE` renders a screen and quits. MODE is one of
@@ -107,7 +170,7 @@ QtObject {
             Overlay.chooseMode("screenshot")
             root.grabDrag("arrow", 0.25, 0.3, 0.6, 0.62)
         }
-        if (["annotate", "quick", "history", "editor"].indexOf(root.grabMode) >= 0) {
+        if (["annotate", "quick", "history", "editor", "pin"].indexOf(root.grabMode) >= 0) {
             root.grabDrag("arrow", 0.3, 0.35, 0.42, 0.45)
             Overlay.setColour("#3fa7ff")
             root.grabDrag("rect", 0.44, 0.34, 0.56, 0.44)
@@ -125,6 +188,8 @@ QtObject {
             Overlay.copy()
         if (root.grabMode === "editor")
             Overlay.openEditor()
+        if (root.grabMode === "pin")
+            Overlay.pin()
         if (root.grabMode === "history")
             History.show()
         root.grabTimer.start()
@@ -252,6 +317,7 @@ QtObject {
             const page = root.grabMode === "quick" ? root.quickAccess.page
                 : root.grabMode === "history" ? root.history.page
                 : root.grabMode === "editor" ? root.lastEditor.page
+                : root.grabMode === "pin" ? root.pins[0].page
                 : root.overlays.objectAt(0).page
             page.grabToImage((r) => {
                 r.saveToFile(Qt.application.arguments[root.grabArg + 1])

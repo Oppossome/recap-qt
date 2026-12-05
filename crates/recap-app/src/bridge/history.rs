@@ -565,12 +565,10 @@ impl qobject::History {
             .toast(qs("History cleared"), qs("trash"), qs("ok"));
     }
 
+    /// The sheet closes (it covers the screen) and Settings opens at History.
     fn change_limit(self: Pin<&mut Self>) {
-        self.toast(
-            qs("The Settings window is not built yet"),
-            qs("info"),
-            qs("info"),
-        );
+        self.hide();
+        crate::bridge::windows::open_settings("history");
     }
 }
 

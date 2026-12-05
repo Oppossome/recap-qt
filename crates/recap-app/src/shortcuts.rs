@@ -1,0 +1,420 @@
+//! Global shortcuts (Settings › Shortcuts), re-applied whenever they change (architecture
+//! §04 › Settings store).
+//!
+//! Where the GlobalShortcuts portal exists (KDE, GNOME, Hyprland) the shortcuts are bound
+//! through it: the desktop has the final say and may ask the user to confirm. Otherwise, on
+//! Sway and Hyprland, they are bound in the compositor at runtime to run `recap <command>`.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use futures_util::StreamExt;
+use recap_core::settings::{Settings, ShortcutAction, Shortcuts};
+
+use crate::autostart::APP_ID;
+use crate::context;
+use crate::daemon::{self, Command};
+
+/// Stable portal ids (`recap-capture-menu`…).
+fn portal_id(action: ShortcutAction) -> &'static str {
+    match action {
+        ShortcutAction::CaptureMenu => "capture-menu",
+        ShortcutAction::Screenshot => "screenshot",
+        ShortcutAction::Record => "record",
+        ShortcutAction::GrabText => "grab-text",
+        ShortcutAction::PickColour => "pick-colour",
+        ShortcutAction::History => "history",
+    }
+}
+
+fn split(combo: &str) -> (Vec<&str>, &str) {
+    let mut parts: Vec<&str> = combo.split('+').collect();
+    let key = parts.pop().unwrap_or_default();
+    (parts, key)
+}
+
+/// An xkb keysym name for a Recap key name.
+fn keysym(key: &str) -> String {
+    match key {
+        "ScrollLock" => "Scroll_Lock".into(),
+        "Space" => "space".into(),
+        k if k.chars().count() == 1 => k.to_lowercase(),
+        k => k.into(),
+    }
+}
+
+/// `Super+Shift+R` → `LOGO+SHIFT+r` (XDG "shortcuts" spec, used by the portal).
+pub fn portal_trigger(combo: &str) -> String {
+    let (mods, key) = split(combo);
+    let mut out: Vec<String> = mods
+        .iter()
+        .map(|m| {
+            match *m {
+                "Super" => "LOGO",
+                "Ctrl" => "CTRL",
+                "Alt" => "ALT",
+                _ => "SHIFT",
+            }
+            .to_owned()
+        })
+        .collect();
+    out.push(keysym(key));
+    out.join("+")
+}
+
+/// `Super+Shift+R` → `Mod4+Shift+r` (Sway `bindsym`).
+pub fn sway_combo(combo: &str) -> String {
+    let (mods, key) = split(combo);
+    let mut out: Vec<String> = mods
+        .iter()
+        .map(|m| {
+            match *m {
+                "Super" => "Mod4",
+                "Ctrl" => "Ctrl",
+                "Alt" => "Mod1",
+                _ => "Shift",
+            }
+            .to_owned()
+        })
+        .collect();
+    out.push(keysym(key));
+    out.join("+")
+}
+
+/// `Super+Shift+R` → `SUPER SHIFT, r` (Hyprland `bind`).
+pub fn hyprland_combo(combo: &str) -> String {
+    let (mods, key) = split(combo);
+    let mods: Vec<String> = mods.iter().map(|m| m.to_uppercase()).collect();
+    format!("{}, {}", mods.join(" "), keysym(key))
+}
+
+/// The command a compositor binding runs, quoted for `sh -c`.
+fn shell_command(exe: &Path, cmd: &Command) -> String {
+    let quote = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+    let mut parts = vec![quote(&exe.to_string_lossy())];
+    parts.extend(cmd.cli_args().iter().map(|a| quote(a)));
+    parts.join(" ")
+}
+
+fn bound(s: &Shortcuts) -> Vec<(ShortcutAction, String)> {
+    ShortcutAction::ALL
+        .into_iter()
+        .filter_map(|a| Some((a, s.get(a)?.to_owned())))
+        .collect()
+}
+
+/// While Settings records a shortcut, Recap's own bindings are released so the keys reach
+/// the recorder (otherwise "Used by …" could never be seen: those keys are all bound).
+static PAUSE: std::sync::OnceLock<tokio::sync::watch::Sender<bool>> = std::sync::OnceLock::new();
+
+fn pause_tx() -> &'static tokio::sync::watch::Sender<bool> {
+    PAUSE.get_or_init(|| tokio::sync::watch::channel(false).0)
+}
+
+/// Release (`true`) or restore (`false`) the global shortcuts. Any thread.
+pub fn set_paused(paused: bool) {
+    pause_tx().send_if_modified(|p| std::mem::replace(p, paused) != paused);
+}
+
+type Pause = tokio::sync::watch::Receiver<bool>;
+
+/// Daemon start: bind now and re-bind whenever Settings › Shortcuts changes.
+pub fn follow() {
+    let ctx = context::get();
+    let rx = ctx.settings.subscribe();
+    let pause = pause_tx().subscribe();
+    ctx.runtime.spawn(async move {
+        match portal(rx.clone(), pause.clone()).await {
+            Ok(()) => {}
+            Err(e) => {
+                if std::env::var_os("RECAP_DEBUG").is_some() {
+                    eprintln!("recap: GlobalShortcuts portal unavailable ({e})");
+                }
+                compositor(rx, pause).await;
+            }
+        }
+    });
+}
+
+/// The keys the desktop actually bound (GlobalShortcuts portal). The desktop has the final
+/// say: KDE ignores preferred triggers after the first bind, and the user changes them in
+/// its own dialog. `None` when Recap binds its own keys (Sway, Hyprland) or none are bound.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SystemShortcuts {
+    /// Each action with its trigger as the desktop describes it (`Meta+Shift+H`; empty: none).
+    pub triggers: Vec<(ShortcutAction, String)>,
+    /// The desktop can show its shortcut dialog for Recap (portal version 2).
+    pub configurable: bool,
+}
+
+type SystemTx = tokio::sync::watch::Sender<Option<SystemShortcuts>>;
+static SYSTEM: std::sync::OnceLock<SystemTx> = std::sync::OnceLock::new();
+static CONFIGURE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+fn system_tx() -> &'static SystemTx {
+    SYSTEM.get_or_init(|| tokio::sync::watch::channel(None).0)
+}
+
+/// Follow what the desktop bound (Settings shows it instead of Recap's preferred keys).
+pub fn system() -> tokio::sync::watch::Receiver<Option<SystemShortcuts>> {
+    system_tx().subscribe()
+}
+
+/// Open the desktop's own dialog for Recap's shortcuts. Any thread.
+pub fn configure() {
+    CONFIGURE.notify_one();
+}
+
+/// Merge reported shortcuts (all of them, or the changed ones) into what is shown.
+fn publish(shortcuts: &[ashpd::desktop::global_shortcuts::Shortcut], configurable: bool) {
+    system_tx().send_modify(|cur| {
+        let mut next = cur.take().unwrap_or_default();
+        next.configurable = configurable;
+        for s in shortcuts {
+            let Some(action) = ShortcutAction::ALL
+                .into_iter()
+                .find(|a| portal_id(*a) == s.id())
+            else {
+                continue;
+            };
+            let trigger = s.trigger_description().trim().to_owned();
+            match next.triggers.iter_mut().find(|(a, _)| *a == action) {
+                Some(slot) => slot.1 = trigger,
+                None => next.triggers.push((action, trigger)),
+            }
+        }
+        *cur = Some(next);
+    });
+}
+
+type Rx = tokio::sync::watch::Receiver<Arc<Settings>>;
+
+/// Bind through the portal. Returns an error only if the portal cannot be used at all.
+async fn portal(mut rx: Rx, mut pause: Pause) -> Result<(), ashpd::Error> {
+    use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
+
+    if let Ok(id) = ashpd::AppID::try_from(APP_ID)
+        && let Err(e) = ashpd::register_host_app(id).await
+        && std::env::var_os("RECAP_DEBUG").is_some()
+    {
+        eprintln!("recap: could not register with the portals: {e}");
+    }
+    let portal = GlobalShortcuts::new().await?;
+    let mut activated = portal.receive_activated().await?;
+    // The user changed a key in the desktop's settings or dialog.
+    let mut changed = portal.receive_shortcuts_changed().await?;
+    let configurable = portal.version() >= 2;
+    loop {
+        // Paused: no session, so the keys go to the focused window.
+        while *pause.borrow_and_update() {
+            if pause.changed().await.is_err() {
+                return Ok(());
+            }
+        }
+        let shortcuts = rx.borrow_and_update().shortcuts.clone();
+        let session = portal.create_session(Default::default()).await?;
+        // Every action is offered, set or not, so the desktop's own settings can bind it.
+        let list: Vec<NewShortcut> = ShortcutAction::ALL
+            .into_iter()
+            .map(|a| {
+                let trigger = shortcuts.get(a).map(portal_trigger);
+                NewShortcut::new(portal_id(a), a.label()).preferred_trigger(trigger.as_deref())
+            })
+            .collect();
+        match portal
+            .bind_shortcuts(&session, &list, None, Default::default())
+            .await
+            .and_then(|r| r.response())
+        {
+            Ok(bound) => {
+                for s in bound.shortcuts() {
+                    if std::env::var_os("RECAP_DEBUG").is_some() {
+                        eprintln!("recap: shortcut {} → {}", s.id(), s.trigger_description());
+                    }
+                }
+                publish(bound.shortcuts(), configurable);
+            }
+            // E.g. the user dismissed the desktop's dialog: shortcuts stay as they were.
+            Err(e) => eprintln!("recap: global shortcuts were not bound: {e}"),
+        }
+        loop {
+            tokio::select! {
+                a = activated.next() => {
+                    let Some(a) = a else { return Ok(()) };
+                    if let Some(action) = ShortcutAction::ALL
+                        .into_iter()
+                        .find(|x| portal_id(*x) == a.shortcut_id())
+                    {
+                        daemon::dispatch(Command::for_shortcut(action));
+                    }
+                }
+                c = changed.next() => {
+                    let Some(c) = c else { return Ok(()) };
+                    publish(c.shortcuts(), configurable);
+                }
+                () = CONFIGURE.notified() => {
+                    if let Err(e) = portal
+                        .configure_shortcuts(&session, None, Default::default())
+                        .await
+                    {
+                        eprintln!("recap: could not open the desktop's shortcut settings: {e}");
+                    }
+                }
+                r = rx.changed() => {
+                    if r.is_err() {
+                        return Ok(());
+                    }
+                    if rx.borrow().shortcuts != shortcuts {
+                        break;
+                    }
+                }
+                r = pause.changed() => {
+                    if r.is_err() {
+                        return Ok(());
+                    }
+                    if *pause.borrow() {
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = session.close().await;
+    }
+}
+
+enum Compositor {
+    Sway,
+    Hyprland,
+}
+
+fn detect() -> Option<Compositor> {
+    if std::env::var_os("SWAYSOCK").is_some() {
+        Some(Compositor::Sway)
+    } else if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+        Some(Compositor::Hyprland)
+    } else {
+        None
+    }
+}
+
+/// Bind in the compositor (Sway, Hyprland): each shortcut runs `recap <command>`.
+async fn compositor(mut rx: Rx, mut pause: Pause) {
+    let Some(kind) = detect() else {
+        eprintln!("recap: no way to bind global shortcuts on this desktop");
+        return;
+    };
+    let exe: PathBuf = match std::env::current_exe() {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    let mut current: Vec<(ShortcutAction, String)> = Vec::new();
+    loop {
+        let shortcuts = rx.borrow_and_update().shortcuts.clone();
+        let wanted = if *pause.borrow_and_update() {
+            Vec::new()
+        } else {
+            bound(&shortcuts)
+        };
+        if wanted != current {
+            for (_, combo) in &current {
+                run(&kind, &unbind_args(&kind, combo)).await;
+            }
+            for (action, combo) in &wanted {
+                let cmd = shell_command(&exe, &Command::for_shortcut(*action));
+                run(&kind, &bind_args(&kind, combo, &cmd)).await;
+            }
+            current = wanted;
+        }
+        let closed = tokio::select! {
+            r = rx.changed() => r.is_err(),
+            r = pause.changed() => r.is_err(),
+        };
+        if closed {
+            break;
+        }
+    }
+}
+
+fn bind_args(kind: &Compositor, combo: &str, cmd: &str) -> Vec<String> {
+    match kind {
+        // `--`: the rest is a sway command, not swaymsg options.
+        Compositor::Sway => vec![
+            "--".into(),
+            "bindsym".into(),
+            "--no-repeat".into(),
+            sway_combo(combo),
+            "exec".into(),
+            cmd.into(),
+        ],
+        Compositor::Hyprland => vec![
+            "keyword".into(),
+            "bind".into(),
+            format!("{}, exec, {cmd}", hyprland_combo(combo)),
+        ],
+    }
+}
+
+fn unbind_args(kind: &Compositor, combo: &str) -> Vec<String> {
+    match kind {
+        Compositor::Sway => vec!["--".into(), "unbindsym".into(), sway_combo(combo)],
+        Compositor::Hyprland => vec!["keyword".into(), "unbind".into(), hyprland_combo(combo)],
+    }
+}
+
+async fn run(kind: &Compositor, args: &[String]) {
+    let program = match kind {
+        Compositor::Sway => "swaymsg",
+        Compositor::Hyprland => "hyprctl",
+    };
+    match tokio::process::Command::new(program)
+        .args(args)
+        .output()
+        .await
+    {
+        Ok(out) if out.status.success() => {}
+        Ok(out) => eprintln!(
+            "recap: {program} {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(if out.stdout.is_empty() {
+                &out.stderr
+            } else {
+                &out.stdout
+            })
+            .trim()
+        ),
+        Err(e) => eprintln!("recap: could not run {program}: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn triggers() {
+        assert_eq!(portal_trigger("Super+Shift+R"), "LOGO+SHIFT+r");
+        assert_eq!(portal_trigger("Print"), "Print");
+        assert_eq!(
+            portal_trigger("Ctrl+Alt+ScrollLock"),
+            "CTRL+ALT+Scroll_Lock"
+        );
+        assert_eq!(sway_combo("Super+Shift+R"), "Mod4+Shift+r");
+        assert_eq!(sway_combo("Alt+F5"), "Mod1+F5");
+        assert_eq!(hyprland_combo("Super+Shift+R"), "SUPER SHIFT, r");
+        assert_eq!(hyprland_combo("Print"), ", Print");
+    }
+
+    #[test]
+    fn bindings_run_the_cli() {
+        let cmd = shell_command(
+            Path::new("/home/a b/recap"),
+            &Command::for_shortcut(ShortcutAction::GrabText),
+        );
+        assert_eq!(cmd, "'/home/a b/recap' 'text'");
+        let unset = Shortcuts {
+            record: None,
+            ..Shortcuts::default()
+        };
+        assert_eq!(bound(&unset).len(), 5);
+    }
+}

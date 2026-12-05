@@ -102,7 +102,8 @@ ApplicationWindow {
             onCancelled: Overlay.escape()
             // Leave the capture first (screens unfreeze), then show History.
             onHistoryRequested: { History.show(); Overlay.leave() }
-            onSettingsRequested: win.notBuilt("The Settings window")
+            // Leave the capture first (screens unfreeze), then open Settings › Capture.
+            onSettingsRequested: { Overlay.leave(); Windows.openSettings("capture") }
         }
 
         OcrMode {
@@ -156,6 +157,12 @@ ApplicationWindow {
         function onToast(text, icon, tone) {
             if (win.isFocusScreen)
                 toast.show(text, icon, tone === "error" ? Theme.red : tone === "info" ? Theme.amber : Theme.green)
+        }
+        // A problem found at start-up (a broken settings file) shows once, on the menu.
+        function onStateChanged() {
+            if (Overlay.state !== "menu" || Overlay.menuScreen !== win.index) return
+            const warning = Daemon.takeStartupWarning()
+            if (warning !== "") toast.show(warning, "warn", Theme.amber)
         }
     }
 

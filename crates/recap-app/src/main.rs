@@ -1,64 +1,65 @@
 //! Recap: screenshot, screen recording and annotation tool for Linux.
+//!
+//! `recap daemon` is the resident process; every other command asks it over D-Bus
+//! (starting it when needed). See [`daemon`].
 
+mod autostart;
 mod bridge;
 mod context;
 mod controller;
+mod daemon;
 mod history_jobs;
 mod media_jobs;
+mod pins;
 mod qt_painter;
 mod recording;
+mod shortcuts;
 mod trim;
 
 use bridge::native;
+use daemon::{Invocation, USAGE};
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 
-const USAGE: &str = "\
-Usage: recap [COMMAND]
-
-Commands:
-  (none)      freeze the screens and open the capture menu
-  history     show the history of past captures
-  edit FILE   open an image in the editor
-  trim FILE   open a video in the trimmer
-  help        show this help
-  version     show the version";
-
 fn main() {
-    let mut args = std::env::args().skip(1);
-    match args.next().as_deref() {
-        None | Some("history") => {}
-        // Read by Main.qml (Windows.openFile).
-        Some("edit") if args.next().is_some() => {}
-        Some("edit") => {
-            eprintln!("recap: edit needs a file\n\n{USAGE}");
-            std::process::exit(2);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let cwd = std::env::current_dir().unwrap_or_else(|_| "/".into());
+    let resident = match daemon::parse(&args, &cwd) {
+        Ok(Invocation::Send(cmd)) => {
+            if let Err(e) = daemon::send(&cmd) {
+                eprintln!("recap: {e}");
+                std::process::exit(1);
+            }
+            return;
         }
-        // Read by Main.qml (Windows.openVideo).
-        Some("trim") if args.next().is_some() => {}
-        Some("trim") => {
-            eprintln!("recap: trim needs a file\n\n{USAGE}");
-            std::process::exit(2);
-        }
-        // Dev only: render the first overlay to a PNG and quit (read by Main.qml).
-        Some("--grab") if args.next().is_some() => {}
-        Some("help" | "-h" | "--help") => {
+        Ok(Invocation::Help) => {
             println!("{USAGE}");
             return;
         }
-        Some("version" | "-V" | "--version") => {
+        Ok(Invocation::Version) => {
             println!("recap {}", env!("CARGO_PKG_VERSION"));
             return;
         }
-        Some(other) => {
-            eprintln!("recap: unknown command '{other}'\n\n{USAGE}");
+        Ok(Invocation::Daemon) => true,
+        // Read by Main.qml.
+        Ok(Invocation::Grab) => false,
+        Err(e) => {
+            eprintln!("recap: {e}\n\n{USAGE}");
             std::process::exit(2);
         }
-    }
+    };
 
     let ctx = context::install(context::AppContext::new());
     if std::env::var_os("RECAP_DEBUG").is_some() {
         eprintln!("recap: capture backend: {}", ctx.capture.name());
+    }
+    if resident {
+        // Take the bus name first: a second daemon stops here, before any window.
+        if let Err(e) = daemon::serve(&ctx.runtime) {
+            eprintln!("recap: {e}");
+            std::process::exit(1);
+        }
+        bridge::daemon::set_resident();
     }
 
     let mut app = QGuiApplication::new();
@@ -66,9 +67,10 @@ fn main() {
         app.as_mut().set_application_name(&QString::from("Recap"));
         app.as_mut()
             .set_application_version(&QString::from(env!("CARGO_PKG_VERSION")));
-        QGuiApplication::set_desktop_file_name(&QString::from("recap"));
+        QGuiApplication::set_desktop_file_name(&QString::from(autostart::APP_ID));
     }
     native::init_application();
+    native::set_resident(resident);
     // Text annotations are measured with the font they are drawn in.
     controller::with(|c| c.set_text_measure(qt_painter::qt_measure));
 
@@ -85,7 +87,12 @@ fn main() {
             .release();
         engine.load(&QUrl::from("qrc:/qt/qml/Recap/qml/Main.qml"));
     }
+    if resident {
+        autostart::follow();
+        shortcuts::follow();
+    }
 
     let code = app.as_mut().map(|app| app.exec()).unwrap_or(1);
+    ctx.shutdown();
     std::process::exit(code);
 }

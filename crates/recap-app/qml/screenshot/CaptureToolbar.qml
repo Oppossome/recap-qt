@@ -47,7 +47,7 @@ Rectangle {
         IconButton {
             iconName: "pin"
             tip: "Pin to screen   Ctrl+P"
-            onClicked: root.notBuilt("Pin to screen")
+            onClicked: Overlay.pin()
         }
         IconButton {
             iconName: "save"

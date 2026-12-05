@@ -36,6 +36,13 @@ const QML_FILES: &[&str] = &[
     "qml/trimmer/Timeline.qml",
     "qml/trimmer/TrimPanel.qml",
     "qml/trimmer/ExportDialog.qml",
+    "qml/components/Logo.qml",
+    "qml/components/Select.qml",
+    "qml/settings/SettingsWindow.qml",
+    "qml/settings/SettingsSection.qml",
+    "qml/settings/SettingsRow.qml",
+    "qml/settings/KeyRecorder.qml",
+    "qml/pins/PinnedWindow.qml",
 ];
 const QML_SINGLETONS: &[&str] = &["qml/theme/Theme.qml"];
 
@@ -43,6 +50,7 @@ const QML_SINGLETONS: &[&str] = &["qml/theme/Theme.qml"];
 const BRIDGES: &[&str] = &[
     "src/bridge/annotation_canvas.rs",
     "src/bridge/capture_thumb.rs",
+    "src/bridge/daemon.rs",
     "src/bridge/editor_session.rs",
     "src/bridge/gifs.rs",
     "src/bridge/trimmer.rs",

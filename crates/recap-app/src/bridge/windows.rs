@@ -50,6 +50,25 @@ pub mod qobject {
         fn trimmer_opened(self: Pin<&mut Windows>);
         #[qinvokable]
         fn trimmer_closed(self: Pin<&mut Windows>);
+        /// Open Settings (one window), at `section` (`recording`, `quick-access`…) or where it was.
+        #[qinvokable]
+        fn open_settings(self: Pin<&mut Windows>, section: QString);
+        #[qinvokable]
+        fn settings_opened(self: Pin<&mut Windows>);
+        #[qinvokable]
+        fn settings_closed(self: Pin<&mut Windows>);
+        /// Where pinned image `id` opens: JSON `{screen, x, y, width, height}` (logical px).
+        #[qinvokable]
+        fn pin_info(self: &Windows, id: i32) -> QString;
+        /// Pinned image `id` was closed.
+        #[qinvokable]
+        fn pin_closed(self: Pin<&mut Windows>, id: i32);
+        /// Make the window `object_name` a pinned layer surface at (`x`, `y`) on its screen.
+        #[qinvokable]
+        fn place_pin(self: &Windows, object_name: &QString, x: i32, y: i32) -> bool;
+        /// Move a pinned window (dragging it).
+        #[qinvokable]
+        fn move_pin(self: &Windows, object_name: &QString, x: i32, y: i32);
 
         /// QML: create an Editor window for request `request`.
         #[qsignal]
@@ -57,6 +76,12 @@ pub mod qobject {
         /// QML: create a Trimmer window for request `request`.
         #[qsignal]
         fn open_trimmer(self: Pin<&mut Windows>, request: i32);
+        /// QML: show the Settings window (create it or raise it) at `section`.
+        #[qsignal]
+        fn show_settings(self: Pin<&mut Windows>, section: QString);
+        /// QML: create a pinned image window for pin `id`.
+        #[qsignal]
+        fn open_pinned(self: Pin<&mut Windows>, id: i32);
         /// A session finished a capture (export): Quick access and History have it now.
         #[qsignal]
         fn captures_changed(self: Pin<&mut Windows>);
@@ -94,6 +119,7 @@ pub struct TrimmerInput {
 pub struct WindowsRust {
     editors: i32,
     trimmers: i32,
+    settings: i32,
 }
 
 struct Registry {
@@ -156,6 +182,25 @@ pub fn take(id: i32) -> Option<OpenRequest> {
         native::job_finished();
     }
     taken
+}
+
+/// Open Settings at `section` (empty: where it was). Any thread.
+pub fn open_settings(section: &str) {
+    let section = section.to_owned();
+    if let Some(thread) = registry().thread.clone() {
+        let _ = thread.queue(move |w| w.show_settings(QString::from(&section)));
+    }
+}
+
+/// Show `pin` in a pinned image window. GUI thread.
+pub fn open_pin(pin: crate::pins::Pin) {
+    let id = crate::pins::add(pin);
+    if let Some(thread) = registry().thread.clone() {
+        let _ = thread.queue(move |mut w| {
+            w.as_mut().open_pinned(id);
+            w.windows_changed();
+        });
+    }
 }
 
 /// A session finished a capture (Quick access and History were updated): tell QML.
@@ -251,9 +296,46 @@ impl qobject::Windows {
         self.windows_changed();
     }
 
-    /// Open windows keep the process alive (no daemon yet); the last one closing may end it.
+    fn open_settings(self: Pin<&mut Self>, section: QString) {
+        self.show_settings(section);
+    }
+
+    fn settings_opened(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().settings = 1;
+        self.windows_changed();
+    }
+
+    fn settings_closed(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().settings = 0;
+        self.windows_changed();
+    }
+
+    fn pin_info(&self, id: i32) -> QString {
+        let Some(p) = crate::pins::get(id) else {
+            return QString::default();
+        };
+        QString::from(&format!(
+            r#"{{"screen":{},"x":{},"y":{},"width":{},"height":{}}}"#,
+            p.screen, p.x, p.y, p.width, p.height
+        ))
+    }
+
+    fn place_pin(&self, object_name: &QString, x: i32, y: i32) -> bool {
+        native::setup_layer_pinned(object_name, x, y)
+    }
+
+    fn move_pin(&self, object_name: &QString, x: i32, y: i32) {
+        native::move_layer_window(object_name, x, y);
+    }
+
+    fn pin_closed(self: Pin<&mut Self>, id: i32) {
+        crate::pins::remove(id);
+        self.windows_changed();
+    }
+
+    /// Open windows keep a non-resident process alive; the last one closing may end it.
     fn windows_changed(self: Pin<&mut Self>) {
-        let n = self.editors + self.trimmers;
+        let n = self.editors + self.trimmers + self.settings + crate::pins::count() as i32;
         native::set_editors_open(n);
         if n == 0 {
             native::quit_when_idle();

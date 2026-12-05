@@ -1,0 +1,80 @@
+import QtQuick
+import Recap
+
+// One setting (`.row` in 07-settings.html): label and description on the left, the
+// control on the right. Hidden when it does not match the search.
+Item {
+    id: row
+    property string label
+    property string desc
+    // Extra words the search matches (e.g. option names).
+    property string keywords
+    // A line under the label in mono, e.g. a file-name preview; `bad` colours it red.
+    property string preview
+    property bool bad: false
+    property bool last: false
+    default property alias control: ctl.data
+
+    readonly property string query: Window.window ? Window.window.query : ""
+    readonly property string sectionTitle: parent && parent.sectionTitle ? parent.sectionTitle : ""
+    readonly property bool matches: query === ""
+        || (label + " " + desc + " " + keywords + " " + sectionTitle).toLowerCase().indexOf(query) >= 0
+
+    visible: matches
+    width: parent ? parent.width : 0
+    height: visible ? Math.max(56, body.implicitHeight + 20, ctl.childrenRect.height + 20) : 0
+
+    Column {
+        id: body
+        anchors.left: parent.left
+        anchors.leftMargin: 16
+        anchors.right: ctl.left
+        anchors.rightMargin: 16
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 2
+        Text {
+            width: parent.width
+            text: row.label
+            color: Theme.text
+            font.pixelSize: Theme.fontSize
+            font.weight: Font.Medium
+            wrapMode: Text.Wrap
+        }
+        Text {
+            visible: row.desc !== ""
+            width: parent.width
+            text: row.desc
+            textFormat: Text.StyledText
+            color: Theme.dim
+            font.pixelSize: Theme.fontSmall
+            wrapMode: Text.Wrap
+        }
+        Text {
+            visible: row.preview !== ""
+            width: parent.width
+            topPadding: 2
+            text: row.preview
+            color: row.bad ? "#ff8592" : Theme.dim
+            font.family: Theme.mono
+            font.pixelSize: 11
+            elide: Text.ElideMiddle
+        }
+    }
+
+    Item {
+        id: ctl
+        anchors.right: parent.right
+        anchors.rightMargin: 16
+        anchors.verticalCenter: parent.verticalCenter
+        width: childrenRect.width
+        height: childrenRect.height
+    }
+
+    Rectangle {
+        visible: !row.last
+        anchors.bottom: parent.bottom
+        width: parent.width
+        height: 1
+        color: Theme.line
+    }
+}

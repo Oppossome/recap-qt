@@ -798,12 +798,9 @@ impl qobject::EditorSession {
         }
     }
 
+    /// The gear button and Ctrl+, open Settings at the section for this window.
     fn open_settings(self: Pin<&mut Self>) {
-        self.toast(
-            qs("The Settings window is not built yet"),
-            qs("info"),
-            qs("info"),
-        );
+        crate::bridge::windows::open_settings("annotation");
     }
 
     // ----- state → properties and scene ------------------------------------------------

@@ -73,3 +73,30 @@ jobs:
             timeout 90 ./target/debug/recap --grab /tmp/recap-gif.png gif /tmp/recap-home/Videos/Recap/clip.mp4'
           test -s /tmp/recap-gif.png
           test -s /tmp/recap-home/Videos/Recap/clip.gif
+          # Settings window (a deep link and a search) and a pinned image.
+          nix-shell --run 'HOME=/tmp/recap-home XDG_CONFIG_HOME=/tmp/recap-home/config \
+            QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            timeout 30 ./target/debug/recap --grab /tmp/recap-settings.png settings recording'
+          test -s /tmp/recap-settings.png
+          nix-shell --run 'HOME=/tmp/recap-home XDG_CONFIG_HOME=/tmp/recap-home/config \
+            QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            timeout 30 ./target/debug/recap --grab /tmp/recap-search.png settings-search gif'
+          test -s /tmp/recap-search.png
+          nix-shell --run 'HOME=/tmp/recap-home XDG_DATA_HOME=/tmp/recap-home/data \
+            QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            timeout 30 ./target/debug/recap --grab /tmp/recap-pin.png pin'
+          test -s /tmp/recap-pin.png
+      - name: Daemon
+        run: |
+          # A private session bus that starts no services: the CLI starts the daemon, a
+          # second daemon is refused, quit ends it. Nothing changed, so no settings.toml.
+          printf '%s\n' '<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>' \
+            '<auth>EXTERNAL</auth><policy context="default"><allow send_destination="*"/>' \
+            '<allow own="*"/></policy></busconfig>' > /tmp/recap-bus.conf
+          nix-shell --run 'HOME=/tmp/recap-d XDG_CONFIG_HOME=/tmp/recap-d/config XDG_DATA_HOME=/tmp/recap-d/data \
+            RECAP_BACKEND=test QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            dbus-run-session --config-file=/tmp/recap-bus.conf -- sh -ec \
+            "./target/debug/recap settings about; sleep 3; ! ./target/debug/recap daemon; \
+             ./target/debug/recap quit; sleep 2"'
+          test ! -e /tmp/recap-d/config/recap/settings.toml
+          grep -q "daemon" /tmp/recap-d/config/autostart/recap.desktop

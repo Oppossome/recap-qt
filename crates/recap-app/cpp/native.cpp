@@ -145,9 +145,10 @@ bool set_clipboard_image(rust::Slice<const uint8_t> rgba, int32_t width, int32_t
 }
 
 namespace {
-// Until Recap runs as a daemon, the process ends once nothing needs it: the overlay is done,
+// Unless Recap runs as the daemon, the process ends once nothing needs it: the overlay is done,
 // no Quick access card is shown and the clipboard holds no image of ours.
 struct Lifetime {
+    bool resident = false;
     bool quit_requested = false;
     bool cards_shown = false;
     bool history_shown = false;
@@ -171,7 +172,7 @@ void quit_if_idle()
         qApp,
         [] {
             const auto& l = lifetime();
-            if (l.quit_requested && !l.cards_shown && !l.history_shown && l.editors == 0
+            if (!l.resident && l.quit_requested && !l.cards_shown && !l.history_shown && l.editors == 0
                 && !l.clipboard_held
                 && l.jobs == 0) {
                 QCoreApplication::exit(0);
@@ -185,6 +186,11 @@ void quit_when_idle()
 {
     lifetime().quit_requested = true;
     quit_if_idle();
+}
+
+void set_resident(bool resident)
+{
+    lifetime().resident = resident;
 }
 
 void set_history_shown(bool shown)
@@ -597,6 +603,58 @@ void set_layer_keyboard_mode(const QString& object_name, int32_t mode)
     Q_UNUSED(object_name);
     Q_UNUSED(mode);
 #endif
+}
+
+} // namespace recap
+
+namespace recap {
+
+bool setup_layer_pinned(const QString& object_name, int32_t x, int32_t y)
+{
+    QWindow* window = window_named(object_name);
+    if (!window) {
+        return false;
+    }
+#ifdef RECAP_LAYER_SHELL
+    if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
+        using LayerShellQt::Window;
+        if (auto* layer = Window::get(window)) {
+            // Above normal windows, below the capture overlay.
+            layer->setLayer(Window::LayerTop);
+            layer->setAnchors(Window::Anchors(Window::AnchorTop) | Window::AnchorLeft);
+            layer->setMargins(QMargins(x, y, 0, 0));
+            layer->setKeyboardInteractivity(Window::KeyboardInteractivityNone);
+            layer->setExclusiveZone(0);
+            layer->setScope(QStringLiteral("recap-pin"));
+            if (window->screen()) {
+                layer->setScreen(window->screen());
+            }
+            return true;
+        }
+    }
+#endif
+    const QPoint origin = window->screen() ? window->screen()->geometry().topLeft() : QPoint();
+    window->setPosition(origin + QPoint(x, y));
+    return false;
+}
+
+void move_layer_window(const QString& object_name, int32_t x, int32_t y)
+{
+    QWindow* window = window_named(object_name);
+    if (!window) {
+        return;
+    }
+#ifdef RECAP_LAYER_SHELL
+    if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
+        if (auto* layer = LayerShellQt::Window::get(window)) {
+            layer->setMargins(QMargins(x, y, 0, 0));
+            window->requestUpdate();
+            return;
+        }
+    }
+#endif
+    const QPoint origin = window->screen() ? window->screen()->geometry().topLeft() : QPoint();
+    window->setPosition(origin + QPoint(x, y));
 }
 
 } // namespace recap

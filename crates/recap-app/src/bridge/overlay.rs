@@ -132,9 +132,13 @@ pub mod qobject {
         #[qproperty(bool, rec_countdown, READ, NOTIFY)]
         type Overlay = super::OverlayRust;
 
-        /// Freeze the screens and open the Capture menu.
+        /// Freeze the screens and open the Capture menu, or go straight to `mode`
+        /// (`screenshot`, `record`, `ocr`, `colour`; empty for the menu).
         #[qinvokable]
-        fn start(self: Pin<&mut Overlay>);
+        fn start(self: Pin<&mut Overlay>, mode: QString);
+        /// Pin the selection to the screen (Ctrl+P) and close the overlay.
+        #[qinvokable]
+        fn pin(self: Pin<&mut Overlay>);
         /// A mode card was chosen: `screenshot`, `record`, `ocr`, `colour`.
         #[qinvokable]
         fn choose_mode(self: Pin<&mut Overlay>, mode: QString);
@@ -431,7 +435,7 @@ fn screen_index(screen: i32) -> Option<usize> {
 }
 
 impl qobject::Overlay {
-    fn start(mut self: Pin<&mut Self>) {
+    fn start(mut self: Pin<&mut Self>, mode: QString) {
         if !controller::with(|c| c.begin_freeze()) {
             return;
         }
@@ -453,7 +457,9 @@ impl qobject::Overlay {
             } else {
                 Vec::new()
             };
-            let queued = thread.queue(move |overlay| overlay.frozen(result, windows, menu_screen));
+            let queued = thread.queue(move |overlay| {
+                overlay.frozen(result, windows, menu_screen, mode);
+            });
             if queued.is_err() {
                 eprintln!("recap: overlay went away before the screens were frozen");
             }
@@ -465,11 +471,17 @@ impl qobject::Overlay {
         result: Result<FrozenDesktop, CaptureError>,
         windows: Vec<WindowInfo>,
         menu_screen: usize,
+        mode: QString,
     ) {
         match result {
             Ok(desktop) => {
                 controller::with(|c| c.frozen(desktop, &windows, menu_screen));
-                self.as_mut().sync();
+                if mode.is_empty() {
+                    self.as_mut().sync();
+                } else {
+                    // A shortcut for one mode: skip the menu.
+                    self.as_mut().choose_mode(mode);
+                }
             }
             Err(e) => {
                 controller::with(|c| c.freeze_failed());
@@ -669,6 +681,7 @@ impl qobject::Overlay {
             fps: settings.recording.fps,
             system_audio: settings.recording.system_audio,
             mic: settings.recording.microphone,
+            mic_device: settings.recording.microphone_device.clone(),
             ffmpeg: std::env::var_os("RECAP_FFMPEG").map_or_else(|| "ffmpeg".into(), PathBuf::from),
         };
         let source: recap_media::recorder::FrameSource = {
@@ -1042,18 +1055,17 @@ impl qobject::Overlay {
         self.as_mut().sync();
     }
 
-    fn copy_text(mut self: Pin<&mut Self>, text: QString, one_line: bool) {
+    fn copy_text(self: Pin<&mut Self>, text: QString, one_line: bool) {
         let mut s = text.to_string();
         if one_line {
             s = s.split_whitespace().collect::<Vec<_>>().join(" ");
         }
+        // Set while the overlay is still up: the clipboard needs a focused window.
         native::set_clipboard_text(&QString::from(&s));
         native::hold_clipboard();
-        self.as_mut().toast(
-            QString::from("Text copied to clipboard"),
-            QString::from("copy"),
-            QString::from("ok"),
-        );
+        // Nothing is left on screen to show a toast on.
+        println!("Text copied to clipboard");
+        self.leave();
     }
 
     fn colour_format() -> ColourFormat {
@@ -1093,7 +1105,8 @@ impl qobject::Overlay {
             r.recent.truncate(8);
         }
         self.as_mut().copy_colour(c);
-        self.refresh_picks();
+        self.as_mut().refresh_picks();
+        self.leave();
     }
 
     fn copy_pick(mut self: Pin<&mut Self>, index: i32) {
@@ -1102,18 +1115,17 @@ impl qobject::Overlay {
             .and_then(|i| self.recent.get(i).copied())
         {
             self.as_mut().copy_colour(c);
+            self.leave();
         }
     }
 
-    fn copy_colour(mut self: Pin<&mut Self>, c: [u8; 3]) {
+    /// Set while the overlay is still up: the clipboard needs a focused window.
+    fn copy_colour(self: Pin<&mut Self>, c: [u8; 3]) {
         let text = format_colour(c, Self::colour_format());
         native::set_clipboard_text(&QString::from(&text));
         native::hold_clipboard();
-        self.as_mut().toast(
-            QString::from(&format!("Copied {text}")),
-            QString::from("copy"),
-            QString::from("ok"),
-        );
+        // The overlay closes next, leaving nothing on screen to show a toast on.
+        println!("Copied {text}");
     }
 
     fn refresh_picks(mut self: Pin<&mut Self>) {
@@ -1382,14 +1394,50 @@ impl qobject::Overlay {
         });
     }
 
-    /// Recap has no resident daemon yet (milestone 10): the process ends once the overlay
-    /// is closed, Quick access is empty and the clipboard is no longer ours.
+    /// The overlay closed. The daemon stays; a dev run (`--grab`) ends once the overlay is
+    /// closed, Quick access is empty and the clipboard is no longer ours.
     fn exit_when_idle(self: Pin<&mut Self>, code: i32) {
-        if code == 0 {
+        if code == 0 || crate::bridge::daemon::is_resident() {
             native::quit_when_idle();
         } else {
             native::quit_application(code);
         }
+    }
+
+    fn pin(mut self: Pin<&mut Self>) {
+        let Some((screen, sel)) = controller::with(|c| c.chosen()) else {
+            return;
+        };
+        let Some(frame) = self.as_mut().flattened() else {
+            return;
+        };
+        let scale = controller::with(|c| c.scale(screen));
+        let frame = Arc::new(frame);
+        crate::bridge::windows::open_pin(crate::pins::Pin {
+            frame: frame.clone(),
+            screen,
+            x: sel.x as f64 / scale,
+            y: sel.y as f64 / scale,
+            width: sel.width as f64 / scale,
+            height: sel.height as f64 / scale,
+        });
+        controller::with(|c| c.close());
+        // Pinned captures count as captures that were not saved (FEATURES › 08 › What is kept).
+        let settings = context::get().settings.get();
+        if settings.history.keep_copied {
+            let name = naming::next_path(
+                &settings.files.screenshots_path(),
+                &settings.files.screenshot_pattern,
+                naming::now_local(),
+                "png",
+            )
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Screenshot.png".into());
+            self.as_mut().add_to_history(frame, None, name, None);
+        }
+        self.as_mut().sync();
+        self.exit_when_idle(0);
     }
 
     fn device_point(c: &controller::AppController, screen: usize, x: f64, y: f64) -> PxPoint {

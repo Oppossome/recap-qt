@@ -38,6 +38,8 @@ pub struct RecordConfig {
     pub fps: u32,
     pub system_audio: bool,
     pub mic: bool,
+    /// The microphone (a PipeWire node name); `None` for the system default.
+    pub mic_device: Option<String>,
     /// The FFmpeg binary (`ffmpeg` on the `PATH` by default).
     pub ffmpeg: PathBuf,
 }
@@ -139,7 +141,7 @@ impl Recorder {
             }
             std::thread::sleep(Duration::from_millis(10));
         };
-        let audio = AudioCapture::start(config.system_audio, config.mic);
+        let audio = AudioCapture::start(config.system_audio, config.mic, config.mic_device.clone());
         let mut r = Self {
             config,
             format,
@@ -607,6 +609,7 @@ mod tests {
             fps: 30,
             system_audio: audio,
             mic: audio,
+            mic_device: None,
             ffmpeg: "ffmpeg".into(),
         }
     }

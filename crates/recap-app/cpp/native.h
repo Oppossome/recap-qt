@@ -43,10 +43,12 @@ void set_input_region(const QString& object_name, int32_t x, int32_t y, int32_t 
 // Keyboard for a layer surface: 0 none, 1 exclusive, 2 on demand (after a click).
 void set_layer_keyboard_mode(const QString& object_name, int32_t mode);
 
-// Process lifetime until the daemon exists: quit once the overlay is done, no Quick access
-// card is shown and no image of ours is on the clipboard (on Wayland the data lives in
-// this process).
+// Process lifetime when not resident (dev runs such as --grab): quit once the overlay is
+// done, no Quick access card is shown and no image of ours is on the clipboard (on Wayland
+// the data lives in this process).
 void quit_when_idle();
+// The daemon: never quit because nothing is on screen.
+void set_resident(bool resident);
 void set_cards_shown(bool shown);
 void set_history_shown(bool shown);
 // Background work that must finish before quitting (e.g. writing History). Any thread.
@@ -69,6 +71,12 @@ bool setup_layer_fullscreen(const QString& object_name, bool keyboard);
 void set_layer_keyboard(const QString& object_name, bool keyboard);
 // Let pointer input and drops through the window (drag-out from History) or not.
 void set_input_passthrough(const QString& object_name, bool passthrough);
+// A pinned image: a layer surface on the window's screen, top-left at (x, y) logical px,
+// above normal windows and without keyboard focus. False where layer shell is unavailable
+// (then a plain window at that position).
+bool setup_layer_pinned(const QString& object_name, int32_t x, int32_t y);
+// Move a pinned layer surface (or plain window).
+void move_layer_window(const QString& object_name, int32_t x, int32_t y);
 
 // A thumbnail: `rgba` scaled to cover (0, 0, w, h), cropped around the centre, with
 // rounded corners.

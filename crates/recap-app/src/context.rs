@@ -1,11 +1,13 @@
 //! [`AppContext`]: the shared, read-mostly services every part of the app gets
 //! (architecture §04 › recap-app).
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use recap_capture::CaptureBackend;
 use recap_core::SettingsStore;
 use recap_core::history::{HistoryLoad, HistoryStore};
+use recap_core::settings::LoadOutcome;
 
 pub struct AppContext {
     pub settings: SettingsStore,
@@ -13,11 +15,17 @@ pub struct AppContext {
     pub capture: Arc<dyn CaptureBackend>,
     /// Portal calls and other async work (architecture §06: two workers).
     pub runtime: tokio::runtime::Runtime,
+    /// A problem found at start-up that the first window shows as a toast (a broken
+    /// settings file).
+    pub startup_warning: Mutex<Option<String>>,
 }
 
+/// Settings writes are debounced (architecture §04 › Settings store).
+const SETTINGS_DEBOUNCE: Duration = Duration::from_millis(300);
+
 impl AppContext {
-    /// Settings still live in memory with defaults; persistence comes with the Settings
-    /// milestone. History is stored in `$XDG_DATA_HOME/recap/history`.
+    /// Settings come from `$XDG_CONFIG_HOME/recap/settings.toml`; History is stored in
+    /// `$XDG_DATA_HOME/recap/history`.
     pub fn new() -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -33,17 +41,38 @@ impl AppContext {
                 backup.display()
             );
         }
+        // The persister thread needs no runtime, but `open` may be called from one.
+        let (settings, outcome) =
+            SettingsStore::open(recap_core::naming::settings_file(), SETTINGS_DEBOUNCE);
+        let startup_warning = match outcome {
+            LoadOutcome::Broken { reason, backup } => {
+                eprintln!(
+                    "recap: settings could not be read ({reason}); using defaults, kept {}",
+                    backup.display()
+                );
+                Some("Settings file was broken · using defaults".to_owned())
+            }
+            LoadOutcome::Loaded | LoadOutcome::Missing => None,
+        };
         Self {
-            settings: SettingsStore::in_memory(),
+            settings,
             history: Arc::new(history),
             capture,
             runtime,
+            startup_warning: Mutex::new(startup_warning),
         }
     }
 
     /// History size from Settings.
     pub fn history_limit(&self) -> usize {
         self.settings.get().history.limit as usize
+    }
+
+    /// Write anything still pending (settings) before the process ends.
+    pub fn shutdown(&self) {
+        if let Err(e) = self.settings.flush() {
+            eprintln!("recap: could not write settings: {e}");
+        }
     }
 }
 

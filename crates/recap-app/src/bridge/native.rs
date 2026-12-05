@@ -174,6 +174,12 @@ pub mod ffi {
         fn clipboard_image_rgba(width: &mut i32, height: &mut i32) -> QByteArray;
         #[namespace = "recap"]
         fn set_editors_open(count: i32);
+        #[namespace = "recap"]
+        fn set_resident(resident: bool);
+        #[namespace = "recap"]
+        fn setup_layer_pinned(object_name: &QString, x: i32, y: i32) -> bool;
+        #[namespace = "recap"]
+        fn move_layer_window(object_name: &QString, x: i32, y: i32);
     }
 }
 
@@ -251,4 +257,4 @@ pub fn encode(frame: &Frame, format: &str, quality: i32) -> Option<Vec<u8>> {
     (!bytes.is_empty()).then(|| bytes.as_slice().to_vec())
 }
 
-pub use ffi::set_editors_open;
+pub use ffi::{move_layer_window, set_editors_open, set_resident, setup_layer_pinned};

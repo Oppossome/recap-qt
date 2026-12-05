@@ -132,6 +132,18 @@ pub fn data_dir() -> PathBuf {
     xdg_dir("XDG_DATA_HOME", ".local/share").join("recap")
 }
 
+/// `$XDG_CONFIG_HOME/autostart/recap.desktop`: the "Launch at login" entry.
+pub fn autostart_file() -> PathBuf {
+    xdg_dir("XDG_CONFIG_HOME", ".config")
+        .join("autostart")
+        .join("recap.desktop")
+}
+
+/// `$XDG_DATA_HOME/applications`: launcher entries.
+pub fn applications_dir() -> PathBuf {
+    xdg_dir("XDG_DATA_HOME", ".local/share").join("applications")
+}
+
 /// `$XDG_CONFIG_HOME/recap/settings.toml`.
 pub fn settings_file() -> PathBuf {
     config_dir().join("settings.toml")

@@ -51,7 +51,7 @@ Item {
         } else if (ctrl && e.key === Qt.Key_E) {
             Overlay.openEditor()
         } else if (ctrl && e.key === Qt.Key_P) {
-            tool.notBuilt("Pin to screen")
+            Overlay.pin()
         } else if (!ctrl && !alt && e.text.length === 1 && Overlay.toolKey(e.text)) {
             bar.closePopover()
         } else {

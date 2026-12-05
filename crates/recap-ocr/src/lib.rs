@@ -138,6 +138,42 @@ pub fn installed_languages() -> Vec<String> {
     langs
 }
 
+/// The name Settings shows for a Tesseract language code (`chi_sim` → `Chinese (Simpl.)`).
+pub fn language_name(code: &str) -> String {
+    let name = match code {
+        "eng" => "English",
+        "deu" => "German",
+        "fra" => "French",
+        "spa" => "Spanish",
+        "ita" => "Italian",
+        "por" => "Portuguese",
+        "nld" => "Dutch",
+        "pol" => "Polish",
+        "rus" => "Russian",
+        "ukr" => "Ukrainian",
+        "ces" => "Czech",
+        "swe" => "Swedish",
+        "dan" => "Danish",
+        "nor" => "Norwegian",
+        "fin" => "Finnish",
+        "tur" => "Turkish",
+        "jpn" => "Japanese",
+        "kor" => "Korean",
+        "chi_sim" => "Chinese (Simpl.)",
+        "chi_tra" => "Chinese (Trad.)",
+        "ara" => "Arabic",
+        "heb" => "Hebrew",
+        "hin" => "Hindi",
+        "ell" => "Greek",
+        "hun" => "Hungarian",
+        "ron" => "Romanian",
+        "vie" => "Vietnamese",
+        "tha" => "Thai",
+        other => other,
+    };
+    name.to_owned()
+}
+
 /// 8-bit luminance, upscaled `scale`× by repeating pixels.
 fn grayscale(frame: &Frame, scale: u32) -> (Vec<u8>, u32, u32) {
     let (w, h) = (frame.width(), frame.height());

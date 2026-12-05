@@ -118,6 +118,9 @@ impl qobject::CaptureThumb {
             if self.source.is_empty() {
                 return None;
             }
+            if let Some(id) = self.source.to_string().strip_prefix("pin:") {
+                return crate::pins::get(id.parse().ok()?).map(|p| p.frame);
+            }
             let path = QUrl::from(&self.source)
                 .to_local_file_or_default()
                 .to_string();

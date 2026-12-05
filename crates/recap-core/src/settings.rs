@@ -737,7 +737,13 @@ impl SettingsStore {
         let path = path.into();
         let (settings, outcome) = load_file(&path);
         let mut store = Self::with_settings(settings);
-        store.persist = Some(Persister::spawn(path, debounce, store.tx.subscribe()));
+        let saved = store.get();
+        store.persist = Some(Persister::spawn(
+            path,
+            debounce,
+            store.tx.subscribe(),
+            saved,
+        ));
         (store, outcome)
     }
 
@@ -769,12 +775,20 @@ impl SettingsStore {
         self.tx.subscribe()
     }
 
-    /// Write pending changes now (e.g. on quit). No-op for in-memory stores.
+    /// Write changes that are not on disk yet (e.g. on quit). No-op for in-memory stores
+    /// and when nothing changed since the file was read or last written.
     pub fn flush(&self) -> std::io::Result<()> {
-        match &self.persist {
-            Some(p) => save_file(&p.path, &self.get()),
-            None => Ok(()),
+        let Some(p) = &self.persist else {
+            return Ok(());
+        };
+        let current = self.get();
+        let mut saved = p.saved.lock().unwrap_or_else(|e| e.into_inner());
+        if **saved == *current {
+            return Ok(());
         }
+        save_file(&p.path, &current)?;
+        *saved = current;
+        Ok(())
     }
 
     pub fn path(&self) -> Option<&Path> {
@@ -804,12 +818,21 @@ impl Drop for SettingsStore {
 /// Background writer: waits for changes, then writes once nothing changed for `debounce`.
 struct Persister {
     path: PathBuf,
+    /// What the file holds (as read, or as last written).
+    saved: Arc<Mutex<Arc<Settings>>>,
     stop_tx: mpsc::Sender<()>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Persister {
-    fn spawn(path: PathBuf, debounce: Duration, mut rx: watch::Receiver<Arc<Settings>>) -> Self {
+    fn spawn(
+        path: PathBuf,
+        debounce: Duration,
+        mut rx: watch::Receiver<Arc<Settings>>,
+        saved: Arc<Settings>,
+    ) -> Self {
+        let saved = Arc::new(Mutex::new(saved));
+        let thread_saved = saved.clone();
         // The watch channel is async; bridge it to a blocking loop with a tiny poll.
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let thread_path = path.clone();
@@ -832,8 +855,12 @@ impl Persister {
                     let due = dirty_since.is_some_and(|t| t.elapsed() >= debounce);
                     if dirty_since.is_some() && (due || stopping) {
                         let snapshot = rx.borrow().clone();
-                        if let Err(e) = save_file(&thread_path, &snapshot) {
-                            eprintln!("recap: could not save settings: {e}");
+                        let mut saved = thread_saved.lock().unwrap_or_else(|e| e.into_inner());
+                        if **saved != *snapshot {
+                            match save_file(&thread_path, &snapshot) {
+                                Ok(()) => *saved = snapshot,
+                                Err(e) => eprintln!("recap: could not save settings: {e}"),
+                            }
                         }
                         dirty_since = None;
                     }
@@ -845,6 +872,7 @@ impl Persister {
             .expect("spawn settings writer");
         Self {
             path,
+            saved,
             stop_tx,
             thread: Some(thread),
         }
@@ -1041,6 +1069,30 @@ mod tests {
         std::fs::write(&path, "[files]\njpg_quality = 3\n").unwrap();
         let (_, outcome) = SettingsStore::open(&path, Duration::from_millis(20));
         assert!(matches!(outcome, LoadOutcome::Broken { reason, .. } if reason.contains("JPG")));
+    }
+
+    #[test]
+    fn flush_writes_only_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        // Long debounce: only `flush` can write.
+        let (store, _) = SettingsStore::open(&path, Duration::from_secs(60));
+        store.flush().unwrap();
+        assert!(!path.exists(), "nothing changed, nothing written");
+        store.update(|s| s.general.toasts = false).unwrap();
+        store.flush().unwrap();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("toasts = false")
+        );
+        std::fs::write(&path, "version = 1\n").unwrap();
+        store.flush().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "version = 1\n",
+            "already saved"
+        );
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 pub mod annotation_canvas;
 pub mod capture_thumb;
+pub mod daemon;
 pub mod editor_session;
 pub mod frozen_screen;
 pub mod gifs;
