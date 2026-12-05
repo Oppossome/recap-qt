@@ -100,7 +100,7 @@ pub mod qobject {
         fn remove(self: Pin<&mut History>, id: i32);
         #[qinvokable]
         fn show_in_folder(self: Pin<&mut History>, id: i32);
-        /// Edit, Trim, To GIF: the windows that do these come later.
+        /// Edit (screenshots) or Trim (recordings, GIFs): open the Editor or Trimmer.
         #[qinvokable]
         fn open(self: Pin<&mut History>, id: i32, action: QString);
         /// Remove every entry, pinned ones included (after the sheet asked).
@@ -521,6 +521,20 @@ impl qobject::History {
     }
 
     fn open(mut self: Pin<&mut Self>, id: i32, action: QString) {
+        if action.to_string() == "trim"
+            && let Some(e) = self.entry(id)
+            && e.kind != CaptureKind::Screenshot
+        {
+            if e.path.is_file() {
+                crate::bridge::windows::open_trimmer(e.path.clone());
+                // Out of the way: the Trimmer is a normal window.
+                self.as_mut().hide();
+            } else {
+                self.as_mut()
+                    .toast(qs("File was moved or deleted"), qs("warn"), qs("error"));
+            }
+            return;
+        }
         if action.to_string() == "edit"
             && let Some(e) = self.entry(id)
             && e.kind == CaptureKind::Screenshot
@@ -541,17 +555,8 @@ impl qobject::History {
             }
             return;
         }
-        let what = match action.to_string().as_str() {
-            "edit" => "The editor",
-            "trim" => "The trimmer",
-            "gif" => "To GIF",
-            _ => "That",
-        };
-        self.toast(
-            qs(&format!("{what} is not built yet")),
-            qs("info"),
-            qs("info"),
-        );
+        // Anything else (an action the card does not have) does nothing.
+        eprintln!("recap: no {action} for this capture");
     }
 
     fn clear(mut self: Pin<&mut Self>) {
@@ -571,7 +576,7 @@ impl qobject::History {
 
 /// Open the file manager with `path` selected (org.freedesktop.FileManager1), or at least
 /// its folder.
-fn show_in_folder(path: &Path) {
+pub fn show_in_folder(path: &Path) {
     let file_url = url(path);
     let dir = path.parent().unwrap_or(Path::new("/")).to_owned();
     std::thread::spawn(move || {

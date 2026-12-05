@@ -4,8 +4,10 @@ mod bridge;
 mod context;
 mod controller;
 mod history_jobs;
+mod media_jobs;
 mod qt_painter;
 mod recording;
+mod trim;
 
 use bridge::native;
 
@@ -18,6 +20,7 @@ Commands:
   (none)      freeze the screens and open the capture menu
   history     show the history of past captures
   edit FILE   open an image in the editor
+  trim FILE   open a video in the trimmer
   help        show this help
   version     show the version";
 
@@ -29,6 +32,12 @@ fn main() {
         Some("edit") if args.next().is_some() => {}
         Some("edit") => {
             eprintln!("recap: edit needs a file\n\n{USAGE}");
+            std::process::exit(2);
+        }
+        // Read by Main.qml (Windows.openVideo).
+        Some("trim") if args.next().is_some() => {}
+        Some("trim") => {
+            eprintln!("recap: trim needs a file\n\n{USAGE}");
             std::process::exit(2);
         }
         // Dev only: render the first overlay to a PNG and quit (read by Main.qml).

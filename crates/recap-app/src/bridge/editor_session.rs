@@ -388,7 +388,7 @@ impl qobject::EditorSession {
                 self.as_mut().set_image(frame, &input.name);
                 true
             }
-            None => false,
+            _ => false,
         }
     }
 

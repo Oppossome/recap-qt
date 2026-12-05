@@ -11,6 +11,7 @@ let
     qt.qtdeclarative
     qt.qtwayland
     qt.qtsvg
+    qt.qtmultimedia
   ];
 in
 pkgs.mkShell {
@@ -40,6 +41,9 @@ pkgs.mkShell {
     qt.qtdeclarative
     qt.qtwayland
     qt.qtsvg
+
+    # Trimmer preview and hover playback (Qt Multimedia, FFmpeg backend)
+    qt.qtmultimedia
 
     # Quick access, History, pinned images: wlr-layer-shell surfaces (KWin, Sway, Hyprland)
     kdePackages.layer-shell-qt
@@ -78,7 +82,7 @@ pkgs.mkShell {
     # QMAKE with qtbase's own qmake.
     export QMAKE="${qtEnv}/bin/qmake"
     # Let `cargo run` find Qt plugins and QML modules without wrapping the binary
-    export QT_PLUGIN_PATH="${qt.qtbase}/${qt.qtbase.qtPluginPrefix}:${qt.qtwayland}/${qt.qtbase.qtPluginPrefix}:${qt.qtsvg}/${qt.qtbase.qtPluginPrefix}:${pkgs.kdePackages.layer-shell-qt}/${qt.qtbase.qtPluginPrefix}''${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
-    export QML2_IMPORT_PATH="${qt.qtdeclarative}/${qt.qtbase.qtQmlPrefix}''${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}"
+    export QT_PLUGIN_PATH="${qt.qtbase}/${qt.qtbase.qtPluginPrefix}:${qt.qtwayland}/${qt.qtbase.qtPluginPrefix}:${qt.qtsvg}/${qt.qtbase.qtPluginPrefix}:${pkgs.kdePackages.layer-shell-qt}/${qt.qtbase.qtPluginPrefix}:${qt.qtmultimedia}/${qt.qtbase.qtPluginPrefix}''${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
+    export QML2_IMPORT_PATH="${qt.qtdeclarative}/${qt.qtbase.qtQmlPrefix}:${qt.qtmultimedia}/${qt.qtbase.qtQmlPrefix}''${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}"
   '';
 }

@@ -8,7 +8,11 @@
 //! the architecture allows); everything around it stays in-process.
 
 pub mod audio;
+pub mod export;
+pub mod probe;
 pub mod recorder;
 
 pub use audio::{AudioCapture, Ring};
+pub use export::{ExportJob, ExportSpec, Format, JobState, Quality};
+pub use probe::{AudioTrack, MediaInfo};
 pub use recorder::{RecordConfig, Recorded, Recorder, RecorderError};

@@ -18,10 +18,24 @@ QtObject {
     // Image editor windows: any number, one per open request (architecture §05).
     property Component editorWindow: Component { EditorWindow {} }
     property var lastEditor: null
+    // Video trimmer windows: any number (architecture §05).
+    property Component trimmerWindow: Component { TrimmerWindow {} }
+    property var trimmers: []
+
+    // GIF conversions from Quick access and History cards.
+    property Timer gifPoll: Timer {
+        interval: 100
+        repeat: true
+        running: Gifs.jobs > 0
+        onTriggered: Gifs.poll()
+    }
     property Connections windows: Connections {
         target: Windows
         function onOpenEditor(request) {
             root.lastEditor = root.editorWindow.createObject(null, { requestId: request })
+        }
+        function onOpenTrimmer(request) {
+            root.trimmers.push(root.trimmerWindow.createObject(null, { requestId: request }))
         }
         // An Editor export went to Quick access.
         function onCapturesChanged() { QuickAccess.sync() }
@@ -39,6 +53,8 @@ QtObject {
         const command = Qt.application.arguments[1]
         if (command === "history") History.show()
         else if (command === "edit") { if (!Windows.openFile(Qt.application.arguments[2])) Qt.exit(1) }
+        else if (command === "trim") { if (!Windows.openVideo(Qt.application.arguments[2])) Qt.exit(1) }
+        else if (["trim", "trim2", "gif"].indexOf(root.grabMode) >= 0 && root.grabArg > 0) root.mediaGrab.start()
         else Overlay.start()
     }
 
@@ -154,6 +170,81 @@ QtObject {
             }
         }
     }
+
+    // `trim FILE`: open a Trimmer, set a range, render it. `trim2 FILE`: open two Trimmers
+    // and export from both at once (GIF and WebM), render the second when both are done.
+    // `gif FILE`: open History and convert FILE to a GIF, render while converting
+    // (`OUT-busy.png`) and once the GIF is in.
+    property Timer mediaGrab: Timer {
+        property int ticks: 0
+        property int doneAt: -1
+        property bool started: false
+        interval: 200
+        repeat: true
+        onTriggered: {
+            ticks++
+            const file = Qt.application.arguments[root.grabArg + 3]
+            const out = Qt.application.arguments[root.grabArg + 1]
+            const save = (item, path, then) => item.grabToImage((r) => { r.saveToFile(path); if (then) then() })
+            if (root.grabMode === "gif") {
+                if (!started) {
+                    started = true
+                    History.show()
+                    if (!Gifs.convert(file, 10, "480", true)) Qt.exit(1)
+                } else if (Gifs.jobs > 0 && ticks === 3) {
+                    save(root.history.page, out.replace(/\.png$/, "-busy.png"))
+                } else if (Gifs.jobs === 0 && doneAt < 0) {
+                    doneAt = ticks
+                } else if (doneAt > 0 && ticks > doneAt + 10) {
+                    stop()
+                    save(root.history.page, out, Qt.quit)
+                }
+                return
+            }
+            const n = root.grabMode === "trim2" ? 2 : 1
+            if (!started) {
+                started = true
+                for (let i = 0; i < n; i++) if (!Windows.openVideo(file)) Qt.exit(1)
+                return
+            }
+            const t = root.trimmers
+            if (t.length < n) return
+            for (let i = 0; i < n; i++)
+                if (!t[i].session.loaded || t[i].session.filmstrip === "") return
+            if (root.grabMode === "trim") {
+                if (doneAt < 0) {
+                    doneAt = ticks
+                    const s = t[0].session
+                    s.setStart(0.4)
+                    s.setEnd(s.duration - 0.4)
+                    t[0].seek(1.0)
+                } else if (ticks > doneAt + 8) {
+                    stop()
+                    save(t[0].page, out, Qt.quit)
+                }
+                return
+            }
+            if (doneAt < 0) {
+                doneAt = ticks
+                t[0].session.format = "gif"
+                t[1].session.format = "webm"
+                for (let i = 0; i < n; i++) {
+                    t[i].session.setStart(0.3)
+                    t[i].session.setEnd(t[i].session.duration - 0.3)
+                    t[i].session.startExport()
+                }
+                console.log("trim2: both exports started:", t[0].session.exportState, t[1].session.exportState)
+            } else if (t[0].session.exportState === "done" && t[1].session.exportState === "done") {
+                stop()
+                save(t[1].page, out, () => root.quitLater.start())
+            } else if (t[0].session.exportState === "failed" || t[1].session.exportState === "failed") {
+                console.log("trim2: export failed:", t[0].session.exportInfo, t[1].session.exportInfo)
+                Qt.exit(1)
+            }
+        }
+    }
+    // Let the exports reach Quick access and History first.
+    property Timer quitLater: Timer { interval: 3000; onTriggered: Qt.quit() }
 
     property Timer grabTimer: Timer {
         interval: 1200

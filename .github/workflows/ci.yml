@@ -58,3 +58,18 @@ jobs:
             timeout 60 ./target/debug/recap --grab /tmp/recap-record.png record'
           test -s /tmp/recap-record.png
           ls /tmp/recap-home/Videos/Recap/*.mp4
+          # Two Trimmers exporting at once (GIF and WebM), then To GIF from History.
+          nix-shell --run 'ffmpeg -v error -y -f lavfi -i testsrc2=size=320x200:rate=30:duration=3 \
+            -f lavfi -i sine=duration=3 -map 0:v -map 1:a -c:v libx264 -pix_fmt yuv420p -c:a aac \
+            /tmp/recap-home/Videos/Recap/clip.mp4'
+          nix-shell --run 'HOME=/tmp/recap-home XDG_DATA_HOME=/tmp/recap-home/data \
+            QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            timeout 90 ./target/debug/recap --grab /tmp/recap-trim2.png trim2 /tmp/recap-home/Videos/Recap/clip.mp4'
+          test -s /tmp/recap-trim2.png
+          test -s "/tmp/recap-home/Videos/Recap/clip (trimmed).gif"
+          test -s "/tmp/recap-home/Videos/Recap/clip (trimmed).webm"
+          nix-shell --run 'HOME=/tmp/recap-home XDG_DATA_HOME=/tmp/recap-home/data \
+            QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            timeout 90 ./target/debug/recap --grab /tmp/recap-gif.png gif /tmp/recap-home/Videos/Recap/clip.mp4'
+          test -s /tmp/recap-gif.png
+          test -s /tmp/recap-home/Videos/Recap/clip.gif

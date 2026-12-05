@@ -80,9 +80,19 @@ impl Capture {
     pub fn badge(&self) -> String {
         match self {
             Capture::Image { .. } => "PNG".to_owned(),
-            Capture::Video { duration, .. } => format!("MP4 · {}", format_m_ss(*duration)),
+            Capture::Video { path, duration, .. } => {
+                format!("{} · {}", video_label(path), format_m_ss(*duration))
+            }
             Capture::Gif { duration, .. } => format!("GIF · {}", format_m_ss(*duration)),
         }
+    }
+}
+
+/// `MP4` or `WebM`, from the file's extension (Trimmer exports can be WebM).
+pub fn video_label(path: &std::path::Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some(e) if e.eq_ignore_ascii_case("webm") => "WebM",
+        _ => "MP4",
     }
 }
 
@@ -126,6 +136,13 @@ mod tests {
             audio: AudioTracks::default(),
         };
         assert_eq!(v.badge(), "MP4 · 1:07");
+        let w = Capture::Video {
+            path: "a (trimmed).webm".into(),
+            size: PxSize::new(10, 10),
+            duration: Duration::from_secs(5),
+            audio: AudioTracks::default(),
+        };
+        assert_eq!(w.badge(), "WebM · 0:05");
         assert_eq!(v.kind(), CaptureKind::Recording);
         let i = Capture::Image {
             path: None,

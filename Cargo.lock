@@ -932,6 +932,7 @@ dependencies = [
  "recap-core",
  "recap-media",
  "recap-ocr",
+ "tempfile",
  "tokio",
 ]
 
@@ -982,6 +983,7 @@ dependencies = [
  "pipewire",
  "recap-capture",
  "recap-core",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
 ]

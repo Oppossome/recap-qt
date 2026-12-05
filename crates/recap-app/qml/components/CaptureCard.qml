@@ -29,6 +29,11 @@ Rectangle {
     property int lifeMs: 0
 
     readonly property bool hovered: hover.hovered
+    // The Convert to GIF popover is open, and which side of the card it opens on.
+    property bool gifOpen: false
+    property string popSide: "right"
+    // A GIF is being made from this recording (re-read on each progress tick).
+    readonly property bool converting: fileUrl !== "" && (Gifs.generation, Gifs.busy(fileUrl))
     // A drag-out is running.
     property bool dragging: false
 
@@ -47,6 +52,17 @@ Rectangle {
     signal expired()
     signal dragStarted()
     signal dragFinished()
+    signal gifToggled(bool open)
+
+    function setGifOpen(open) {
+        if (open === gifOpen) return
+        if (open) {
+            Gifs.prepare(fileUrl)
+            gifPop.reset()
+        }
+        gifOpen = open
+        gifToggled(open)
+    }
 
     width: 300
     implicitHeight: column.implicitHeight + 12
@@ -54,6 +70,8 @@ Rectangle {
     radius: Theme.radius
     color: Theme.panel
     border.color: Theme.line
+    // Above its neighbours while the popover is out.
+    z: gifOpen ? 10 : 0
 
     HoverHandler { id: hover }
 
@@ -81,9 +99,29 @@ Rectangle {
                 radius: 8
             }
 
+            // Recordings play on hover (Settings › Quick access), GIFs always animate.
+            Loader {
+                anchors.fill: parent
+                anchors.margins: 1
+                active: card.kind === "rec" && card.hovered && !card.dragging && !card.missing
+                    && !card.converting && card.fileUrl !== "" && Gifs.playOnHover
+                source: Qt.resolvedUrl("HoverVideo.qml")
+                onLoaded: item.source = card.fileUrl
+            }
+            AnimatedImage {
+                anchors.fill: parent
+                anchors.margins: 1
+                visible: card.kind === "gif" && card.fileUrl !== "" && !card.missing
+                    && status === AnimatedImage.Ready
+                source: card.kind === "gif" && !card.missing ? card.fileUrl : ""
+                fillMode: Image.PreserveAspectCrop
+                asynchronous: true
+                cache: false
+            }
+
             // Recording: play icon until hovered.
             Rectangle {
-                visible: card.kind === "rec" && !card.hovered && !card.missing
+                visible: card.kind === "rec" && !card.hovered && !card.missing && !card.converting
                 anchors.centerIn: parent
                 width: 38; height: 38; radius: 19
                 color: Qt.rgba(0, 0, 0, 0.55)
@@ -95,7 +133,7 @@ Rectangle {
                 anchors.fill: parent
                 radius: 8
                 color: Qt.rgba(8 / 255, 9 / 255, 13 / 255, 0.5)
-                opacity: card.hovered && !card.dragging && !card.missing ? 1 : 0
+                opacity: card.hovered && !card.dragging && !card.missing && !card.converting ? 1 : 0
                 visible: opacity > 0
                 Behavior on opacity { NumberAnimation { duration: 150 } }
 
@@ -141,7 +179,9 @@ Rectangle {
                         ToolIcon {
                             visible: card.kind === "rec"
                             iconName: "gif"; tip: "To GIF"
-                            onClicked: card.openRequested("gif")
+                            on: card.gifOpen
+                            enabled: card.fileUrl !== ""
+                            onClicked: card.setGifOpen(!card.gifOpen)
                         }
                         ToolIcon {
                             visible: card.history
@@ -215,6 +255,43 @@ Rectangle {
                         contentItem: Text { id: removeLabel; text: "Remove"; color: Theme.text; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                     }
                 }
+            }
+
+            // Converting to GIF: progress over the thumbnail.
+            Rectangle {
+                visible: card.converting
+                anchors.fill: parent
+                radius: 8
+                color: Qt.rgba(8 / 255, 9 / 255, 13 / 255, 0.78)
+                readonly property real progress: (Gifs.generation, Gifs.progress(card.fileUrl))
+                Column {
+                    anchors.centerIn: parent
+                    width: parent.width * 0.7
+                    spacing: 10
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: "Converting to GIF…"
+                        color: Theme.text
+                        font.weight: Font.DemiBold
+                    }
+                    Rectangle {
+                        width: parent.width; height: 4; radius: 2
+                        color: Qt.rgba(1, 1, 1, 0.12)
+                        Rectangle {
+                            width: parent.width * parent.parent.parent.progress
+                            height: parent.height; radius: 2
+                            color: "#ffc65c"
+                        }
+                    }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: (Gifs.generation, Gifs.progressText(card.fileUrl))
+                        color: Theme.muted
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                    }
+                }
+                MouseArea { anchors.fill: parent }
             }
 
             // Type badge, bottom-left, always shown.
@@ -333,6 +410,16 @@ Rectangle {
         }
     }
 
+    // Convert to GIF, beside the card (bottom-aligned).
+    GifPopover {
+        id: gifPop
+        visible: card.gifOpen
+        fileUrl: card.fileUrl
+        x: card.popSide === "left" ? -width - 12 : card.width + 12
+        y: card.height - height
+        onCloseRequested: card.setGifOpen(false)
+    }
+
     QtObject {
         id: life
         property real value: 1
@@ -345,7 +432,7 @@ Rectangle {
         to: 0
         duration: card.lifeMs
         running: card.lifeMs > 0
-        paused: running && (card.hovered || card.pinned || card.dragging)
+        paused: running && (card.hovered || card.pinned || card.dragging || card.gifOpen || card.converting)
         onFinished: if (life.value <= 0) card.expired()
     }
 

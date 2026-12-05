@@ -28,6 +28,14 @@ const QML_FILES: &[&str] = &[
     "qml/components/TextEditor.qml",
     "qml/editor/EditorWindow.qml",
     "qml/editor/BeautifyPanel.qml",
+    "qml/components/Seg.qml",
+    "qml/components/Toggle.qml",
+    "qml/components/GifPopover.qml",
+    "qml/components/HoverVideo.qml",
+    "qml/trimmer/TrimmerWindow.qml",
+    "qml/trimmer/Timeline.qml",
+    "qml/trimmer/TrimPanel.qml",
+    "qml/trimmer/ExportDialog.qml",
 ];
 const QML_SINGLETONS: &[&str] = &["qml/theme/Theme.qml"];
 
@@ -36,6 +44,8 @@ const BRIDGES: &[&str] = &[
     "src/bridge/annotation_canvas.rs",
     "src/bridge/capture_thumb.rs",
     "src/bridge/editor_session.rs",
+    "src/bridge/gifs.rs",
+    "src/bridge/trimmer.rs",
     "src/bridge/quick_access.rs",
     "src/bridge/frozen_screen.rs",
     "src/bridge/history.rs",

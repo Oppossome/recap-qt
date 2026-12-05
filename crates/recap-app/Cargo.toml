@@ -26,3 +26,6 @@ cxx-qt-lib.workspace = true
 [build-dependencies]
 cxx-qt-build.workspace = true
 qt-build-utils.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -82,7 +82,7 @@ pub mod qobject {
         fn dismiss(self: Pin<&mut QuickAccess>, id: i32);
         #[qinvokable]
         fn toggle_pin(self: Pin<&mut QuickAccess>, id: i32);
-        /// Edit (screenshots), Trim, To GIF: the windows that do these come later.
+        /// Edit (screenshots) or Trim (recordings, GIFs): open the Editor or Trimmer.
         #[qinvokable]
         fn open(self: Pin<&mut QuickAccess>, id: i32, action: QString);
         /// `file://` URL for drag-out, or empty while the file is being written.
@@ -224,7 +224,7 @@ pub fn discard_files(cards: &[Card]) {
 }
 
 /// This process's folder for Quick access files.
-fn session_dir() -> PathBuf {
+pub fn session_dir() -> PathBuf {
     naming::runtime_dir()
         .join("quick-access")
         .join(std::process::id().to_string())
@@ -297,7 +297,15 @@ impl qobject::QuickAccess {
     fn sync(mut self: Pin<&mut Self>) {
         let now = SystemTime::now();
         let (mut rows, screen, toast, needs_file, thumbs) = controller::with(|c| {
-            let rows: Vec<Row> = c.quick().cards().iter().map(|k| Row::of(k, now)).collect();
+            // Newest first: row 0 is the card nearest the corner (the list lays out from the
+            // bottom, so a card leaving only moves the ones above it).
+            let rows: Vec<Row> = c
+                .quick()
+                .cards()
+                .iter()
+                .rev()
+                .map(|k| Row::of(k, now))
+                .collect();
             let thumbs: Vec<(CardId, Arc<Frame>)> = c
                 .quick()
                 .cards()
@@ -344,7 +352,7 @@ impl qobject::QuickAccess {
                 self.as_mut().end_remove_rows();
             }
         }
-        // Updates to rows that stayed (same order: cards are only appended).
+        // Updates to rows that stayed (same order: cards are only added as the newest).
         for i in 0..self.rows.len() {
             let Some(new) = rows.iter().find(|r| r.id == self.rows[i].id) else {
                 continue;
@@ -356,18 +364,17 @@ impl qobject::QuickAccess {
                     .data_changed(&idx, &idx, &QList::<i32>::default());
             }
         }
-        // New cards at the end.
+        // New cards at the start (newest first).
         let known: HashSet<CardId> = self.rows.iter().map(|r| r.id).collect();
         let added: Vec<Row> = rows
             .into_iter()
             .filter(|r| !known.contains(&r.id))
             .collect();
         if !added.is_empty() {
-            let first = self.rows.len() as i32;
-            let last = first + added.len() as i32 - 1;
+            let last = added.len() as i32 - 1;
             self.as_mut()
-                .begin_insert_rows(&QModelIndex::default(), first, last);
-            self.as_mut().rust_mut().rows.extend(added);
+                .begin_insert_rows(&QModelIndex::default(), 0, last);
+            self.as_mut().rust_mut().rows.splice(0..0, added);
             self.as_mut().end_insert_rows();
         }
 
@@ -599,6 +606,19 @@ impl qobject::QuickAccess {
     }
 
     fn open(self: Pin<&mut Self>, id: i32, action: QString) {
+        if action.to_string() == "trim" {
+            let file = controller::with(|c| {
+                c.quick()
+                    .get(card_id(id))?
+                    .capture
+                    .path()
+                    .map(Path::to_owned)
+            });
+            if let Some(p) = file {
+                crate::bridge::windows::open_trimmer(p);
+                return;
+            }
+        }
         if action.to_string() == "edit" {
             let card = controller::with(|c| c.quick().get(card_id(id)).cloned());
             if let Some(card) = card
@@ -611,17 +631,8 @@ impl qobject::QuickAccess {
                 return;
             }
         }
-        let what = match action.to_string().as_str() {
-            "edit" => "The editor",
-            "trim" => "The trimmer",
-            "gif" => "To GIF",
-            _ => "That",
-        };
-        self.toast(
-            qs(&format!("{what} is not built yet")),
-            qs("info"),
-            qs("info"),
-        );
+        // Anything else (an action the card does not have) does nothing.
+        eprintln!("recap: no {action} for this capture");
     }
 
     fn file_url(&self, id: i32) -> QString {

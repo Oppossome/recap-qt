@@ -272,6 +272,9 @@ Window {
                             model: row.rowKind === "cards" ? row.cards : []
                             delegate: CaptureCard {
                                 required property var modelData
+                                required property int index
+                                // The last column opens the popover to the left.
+                                popSide: index === 2 ? "left" : "right"
                                 width: list.cardWidth
                                 history: true
                                 kind: modelData.kind
@@ -408,6 +411,13 @@ Window {
 
     Connections {
         target: History
+        function onToast(text, icon, tone) {
+            toast.show(text, icon, tone === "error" ? Theme.red : tone === "info" ? Theme.amber : Theme.green)
+        }
+    }
+    // Conversions started from these cards.
+    Connections {
+        target: Gifs
         function onToast(text, icon, tone) {
             toast.show(text, icon, tone === "error" ? Theme.red : tone === "info" ? Theme.amber : Theme.green)
         }

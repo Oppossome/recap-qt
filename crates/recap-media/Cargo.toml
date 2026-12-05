@@ -12,6 +12,7 @@ recap-capture.workspace = true
 thiserror.workspace = true
 pipewire.workspace = true
 libc.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

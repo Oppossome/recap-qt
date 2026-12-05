@@ -31,6 +31,8 @@ pub mod qobject {
         #[qml_singleton]
         /// Editor windows open.
         #[qproperty(i32, editors, READ, NOTIFY)]
+        /// Trimmer windows open.
+        #[qproperty(i32, trimmers, READ, NOTIFY)]
         type Windows = super::WindowsRust;
 
         /// Open an image file in a new Editor (`recap edit <file>`). False if unreadable.
@@ -41,10 +43,20 @@ pub mod qobject {
         fn editor_opened(self: Pin<&mut Windows>);
         #[qinvokable]
         fn editor_closed(self: Pin<&mut Windows>);
+        /// Open a video in a new Trimmer (`recap trim <file>`). False if it does not exist.
+        #[qinvokable]
+        fn open_video(self: Pin<&mut Windows>, path: QString) -> bool;
+        #[qinvokable]
+        fn trimmer_opened(self: Pin<&mut Windows>);
+        #[qinvokable]
+        fn trimmer_closed(self: Pin<&mut Windows>);
 
         /// QML: create an Editor window for request `request`.
         #[qsignal]
         fn open_editor(self: Pin<&mut Windows>, request: i32);
+        /// QML: create a Trimmer window for request `request`.
+        #[qsignal]
+        fn open_trimmer(self: Pin<&mut Windows>, request: i32);
         /// A session finished a capture (export): Quick access and History have it now.
         #[qsignal]
         fn captures_changed(self: Pin<&mut Windows>);
@@ -69,11 +81,19 @@ pub struct EditorInput {
 #[derive(Debug, Clone)]
 pub enum OpenRequest {
     Editor(EditorInput),
+    Trimmer(TrimmerInput),
+}
+
+/// What a Trimmer opens: a video file.
+#[derive(Debug, Clone)]
+pub struct TrimmerInput {
+    pub path: PathBuf,
 }
 
 #[derive(Default)]
 pub struct WindowsRust {
     editors: i32,
+    trimmers: i32,
 }
 
 struct Registry {
@@ -106,7 +126,22 @@ pub fn open(request: OpenRequest) {
         // QML has not created the registry yet; it picks pending requests up when it does.
         return;
     };
-    let _ = thread.queue(move |w| w.open_editor(id));
+    let _ = thread.queue(move |w| announce(w, id));
+}
+
+/// Tell QML to create the window request `id` is for.
+fn announce(w: Pin<&mut qobject::Windows>, id: i32) {
+    let trimmer = matches!(registry().pending.get(&id), Some(OpenRequest::Trimmer(_)));
+    if trimmer {
+        w.open_trimmer(id);
+    } else {
+        w.open_editor(id);
+    }
+}
+
+/// Open a Trimmer on the video at `path`.
+pub fn open_trimmer(path: PathBuf) {
+    open(OpenRequest::Trimmer(TrimmerInput { path }));
 }
 
 /// Open an Editor with `input`.
@@ -140,7 +175,7 @@ impl cxx_qt::Initialize for qobject::Windows {
         };
         let thread = self.qt_thread();
         for id in pending {
-            let _ = thread.queue(move |w| w.open_editor(id));
+            let _ = thread.queue(move |w| announce(w, id));
         }
     }
 }
@@ -177,16 +212,50 @@ impl qobject::Windows {
         let n = self.editors + 1;
         self.as_mut().rust_mut().editors = n;
         self.as_mut().editors_changed();
-        native::set_editors_open(n);
+        self.windows_changed();
     }
 
     fn editor_closed(mut self: Pin<&mut Self>) {
         let n = (self.editors - 1).max(0);
         self.as_mut().rust_mut().editors = n;
         self.as_mut().editors_changed();
+        self.windows_changed();
+    }
+
+    fn open_video(mut self: Pin<&mut Self>, path: QString) -> bool {
+        let path = PathBuf::from(path.to_string());
+        if !path.is_file() {
+            eprintln!("recap: {} is not a file", path.display());
+            self.as_mut().toast(
+                QString::from("Could not open that video"),
+                QString::from("warn"),
+                QString::from("error"),
+            );
+            return false;
+        }
+        open_trimmer(path);
+        true
+    }
+
+    fn trimmer_opened(mut self: Pin<&mut Self>) {
+        let n = self.trimmers + 1;
+        self.as_mut().rust_mut().trimmers = n;
+        self.as_mut().trimmers_changed();
+        self.windows_changed();
+    }
+
+    fn trimmer_closed(mut self: Pin<&mut Self>) {
+        let n = (self.trimmers - 1).max(0);
+        self.as_mut().rust_mut().trimmers = n;
+        self.as_mut().trimmers_changed();
+        self.windows_changed();
+    }
+
+    /// Open windows keep the process alive (no daemon yet); the last one closing may end it.
+    fn windows_changed(self: Pin<&mut Self>) {
+        let n = self.editors + self.trimmers;
         native::set_editors_open(n);
         if n == 0 {
-            // No daemon yet: the last window closing may end the process.
             native::quit_when_idle();
         }
     }
