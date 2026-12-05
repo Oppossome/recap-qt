@@ -373,7 +373,13 @@ ApplicationWindow {
                         // preferred keys only count the first time.
                         resettable: win.systemKeys === null
                         onResetRequested: win.resetSection(this)
-                        note: win.systemKeys === null
+                        // The Flatpak on Sway: Recap cannot bind keys from the sandbox, so it shows
+                        // the config lines for the keys chosen here.
+                        code: AppSettings.manualBindings
+                        onCodeCopied: toast.show("Copied the config lines", "copy", Theme.green)
+                        note: AppSettings.manualBindings !== ""
+                            ? "Recap can't bind keys from its Flatpak sandbox here. Choose keys below, then add these lines to your compositor's config and reload it."
+                            : win.systemKeys === null
                             ? "Click a shortcut, then press the new keys. <b>Backspace</b> clears it, <b>Esc</b> cancels."
                             : AppSettings.shortcutsConfigurable
                             ? "Your desktop manages these shortcuts. Click one to change it in the desktop's shortcut settings."

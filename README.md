@@ -26,11 +26,30 @@ A screenshot, screen recording and annotation tool for Linux, built with Rust an
 | **Settings** | |
 | ![Settings](docs/00-screenshots/settings.png) | |
 
+## Installing
+
+Recap targets Wayland desktops. It captures the screen through xdg-desktop-portal and PipeWire.
+
+**Nix** (flake or `nix-build`):
+
+```sh
+nix run github:Oppossome/recap-qt          # try it
+nix profile install github:Oppossome/recap-qt
+```
+
+**Flatpak**: CI builds a `recap.flatpak` bundle on every push to `main` (the `flatpak` job's artifact). To build it yourself:
+
+```sh
+flatpak-builder --user --install-deps-from=flathub --install --force-clean \
+  build packaging/flatpak/org.recap.Recap.yml
+flatpak run org.recap.Recap
+```
+
+In the Flatpak on Sway, Recap can't bind keys from its sandbox: Settings › Shortcuts shows the `bindsym` lines to add to your Sway config instead.
+
 ## Building
 
-Recap targets Wayland desktops. It captures the screen through xdg-desktop-portal and PipeWire. It needs Qt 6 (declarative, wayland, svg, multimedia), FFmpeg, Tesseract and, optionally, layer-shell-qt.
-
-The easiest way to get everything is the Nix shell:
+It needs Qt 6 (declarative, wayland, svg, multimedia), FFmpeg, Tesseract and, optionally, layer-shell-qt. The easiest way to get everything is the Nix shell:
 
 ```sh
 nix-shell --run 'cargo build --release'

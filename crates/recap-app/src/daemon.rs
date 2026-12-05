@@ -287,13 +287,26 @@ pub fn send(cmd: &Command) -> Result<(), String> {
             if *cmd == Command::Quit {
                 return Ok(());
             }
-            let mut child = spawn_daemon()?;
+            let mut child = if crate::install::get() == crate::install::Install::Flatpak {
+                // A child of this CLI would die with its sandbox when the CLI exits: let
+                // the bus start the daemon in a sandbox of its own (packaging/…service).
+                let well_known =
+                    zbus::names::WellKnownName::try_from(BUS_NAME).map_err(|e| e.to_string())?;
+                dbus.start_service_by_name(well_known, 0)
+                    .await
+                    .map_err(|e| format!("could not start the Recap service: {e}"))?;
+                None
+            } else {
+                Some(spawn_daemon()?)
+            };
             let started = Instant::now();
             loop {
                 if dbus.name_has_owner(name.clone()).await.unwrap_or(false) {
                     break;
                 }
-                if let Ok(Some(status)) = child.try_wait() {
+                if let Some(child) = &mut child
+                    && let Ok(Some(status)) = child.try_wait()
+                {
                     return Err(format!("the Recap service exited ({status})"));
                 }
                 if started.elapsed() > START_TIMEOUT {

@@ -12,9 +12,12 @@ Column {
     property color tintBg: Theme.accentSoft
     property bool resettable: true
     property alias note: noteText.text
+    // Text to paste elsewhere (e.g. compositor config lines), shown under the note with Copy.
+    property string code: ""
     default property alias rows: group.data
 
     signal resetRequested()
+    signal codeCopied()
 
     readonly property bool anyVisible: {
         // Rows only (a Repeater is a child too).
@@ -102,6 +105,42 @@ Column {
             textFormat: Text.StyledText
             wrapMode: Text.Wrap
             lineHeight: 1.3
+        }
+    }
+
+    Rectangle {
+        visible: sec.code !== ""
+        width: parent.width
+        height: Math.max(codeText.implicitHeight, copyBtn.height) + 20
+        radius: Theme.radiusSmall
+        color: Theme.panelSolid
+        border.color: Theme.line
+        TextEdit {
+            id: codeText
+            x: 12; y: 10
+            width: parent.width - copyBtn.width - 36
+            text: sec.code
+            readOnly: true
+            selectByMouse: true
+            color: Theme.text
+            selectionColor: Theme.accent
+            font.family: Theme.mono
+            font.pixelSize: Theme.fontSmall
+            wrapMode: TextEdit.WrapAnywhere
+        }
+        Btn {
+            id: copyBtn
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 10
+            iconName: "copy"
+            text: "Copy"
+            onClicked: {
+                codeText.selectAll()
+                codeText.copy()
+                codeText.deselect()
+                sec.codeCopied()
+            }
         }
     }
 }

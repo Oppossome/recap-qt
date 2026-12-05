@@ -37,6 +37,9 @@ pub mod qobject {
         #[qproperty(QString, system_shortcuts, READ, NOTIFY)]
         /// The desktop can open its own dialog for Recap's shortcuts.
         #[qproperty(bool, shortcuts_configurable, READ, NOTIFY)]
+        /// Lines to add to the compositor's config where Recap cannot bind keys itself (the
+        /// Flatpak on Sway), one binding per line; empty otherwise.
+        #[qproperty(QString, manual_bindings, READ, NOTIFY)]
         type AppSettings = super::AppSettingsRust;
 
         // Custom setters: writes go through the store, which validates them.
@@ -97,6 +100,7 @@ pub struct AppSettingsRust {
     settings_path: QString,
     system_shortcuts: QString,
     shortcuts_configurable: bool,
+    manual_bindings: QString,
 }
 
 impl Default for AppSettingsRust {
@@ -111,6 +115,7 @@ impl Default for AppSettingsRust {
             settings_path: QString::default(),
             system_shortcuts: QString::default(),
             shortcuts_configurable: false,
+            manual_bindings: QString::default(),
         }
     }
 }
@@ -144,6 +149,23 @@ impl cxx_qt::Initialize for qobject::AppSettings {
                     break;
                 }
                 if system.changed().await.is_err() {
+                    break;
+                }
+            }
+        });
+        // And the config lines to show where Recap cannot bind keys (Flatpak on Sway).
+        let thread = self.qt_thread();
+        let mut manual = crate::shortcuts::manual();
+        ctx.runtime.spawn(async move {
+            loop {
+                let lines = QString::from(&manual.borrow_and_update().clone().unwrap_or_default());
+                let update = move |mut s: Pin<&mut qobject::AppSettings>| {
+                    if s.manual_bindings != lines {
+                        s.as_mut().rust_mut().manual_bindings = lines;
+                        s.as_mut().manual_bindings_changed();
+                    }
+                };
+                if thread.queue(update).is_err() || manual.changed().await.is_err() {
                     break;
                 }
             }

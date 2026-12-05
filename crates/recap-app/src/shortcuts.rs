@@ -297,15 +297,62 @@ fn detect() -> Option<Compositor> {
     }
 }
 
+type ManualTx = tokio::sync::watch::Sender<Option<String>>;
+static MANUAL: std::sync::OnceLock<ManualTx> = std::sync::OnceLock::new();
+
+fn manual_tx() -> &'static ManualTx {
+    MANUAL.get_or_init(|| tokio::sync::watch::channel(None).0)
+}
+
+/// Lines for the user to add to their compositor config, where Recap cannot bind keys
+/// itself (the Flatpak on Sway: no socket, no `swaymsg`). `None` otherwise.
+pub fn manual() -> tokio::sync::watch::Receiver<Option<String>> {
+    manual_tx().subscribe()
+}
+
+/// The config lines that bind `shortcuts` to run `command <args>`.
+fn config_lines(kind: &Compositor, shortcuts: &Shortcuts, command: &str) -> String {
+    bound(shortcuts)
+        .into_iter()
+        .map(|(action, combo)| {
+            let run = format!(
+                "{command} {}",
+                Command::for_shortcut(action).cli_args().join(" ")
+            );
+            match kind {
+                Compositor::Sway => {
+                    format!("bindsym --no-repeat {} exec {run}", sway_combo(&combo))
+                }
+                Compositor::Hyprland => {
+                    format!("bind = {}, exec, {run}", hyprland_combo(&combo))
+                }
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Bind in the compositor (Sway, Hyprland): each shortcut runs `recap <command>`.
 async fn compositor(mut rx: Rx, mut pause: Pause) {
     let Some(kind) = detect() else {
         eprintln!("recap: no way to bind global shortcuts on this desktop");
         return;
     };
-    let exe: PathBuf = match std::env::current_exe() {
-        Ok(e) => e,
-        Err(_) => return,
+    if crate::install::get() == crate::install::Install::Flatpak {
+        // The sandbox has no compositor socket and no swaymsg/hyprctl: show the lines
+        // instead, kept current with Settings › Shortcuts.
+        let command = crate::install::host_command();
+        loop {
+            let lines = config_lines(&kind, &rx.borrow_and_update().shortcuts, &command);
+            manual_tx().send_replace(Some(lines));
+            if rx.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+    let exe: PathBuf = match crate::install::exec() {
+        Some(e) => e,
+        None => return,
     };
     let mut current: Vec<(ShortcutAction, String)> = Vec::new();
     loop {
@@ -416,5 +463,26 @@ mod tests {
             ..Shortcuts::default()
         };
         assert_eq!(bound(&unset).len(), 5);
+    }
+
+    #[test]
+    fn config_lines_for_the_flatpak() {
+        let s = Shortcuts {
+            record: None,
+            grab_text: None,
+            pick_colour: None,
+            history: None,
+            ..Shortcuts::default()
+        };
+        let cmd = "flatpak run org.recap.Recap";
+        assert_eq!(
+            config_lines(&Compositor::Sway, &s, cmd),
+            "bindsym --no-repeat Print exec flatpak run org.recap.Recap capture\n\
+             bindsym --no-repeat Shift+Print exec flatpak run org.recap.Recap screenshot"
+        );
+        assert_eq!(
+            config_lines(&Compositor::Hyprland, &s, cmd).lines().next(),
+            Some("bind = , Print, exec, flatpak run org.recap.Recap capture")
+        );
     }
 }

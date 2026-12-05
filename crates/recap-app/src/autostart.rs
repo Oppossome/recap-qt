@@ -1,13 +1,16 @@
 //! Settings › General › Launch at login: writes or removes
-//! `$XDG_CONFIG_HOME/autostart/recap.desktop` (architecture §04 › Settings store). Also the
+//! `$XDG_CONFIG_HOME/autostart/recap.desktop` (architecture §04 › Settings store), or asks
+//! the Background portal in a Flatpak (§04 › Packaging). A dev build also writes the
 //! launcher entries ("Recap", "Recap Settings") the desktop needs to know the app: the
-//! GlobalShortcuts portal identifies Recap by its desktop file.
+//! GlobalShortcuts portal identifies Recap by its desktop file. Packages ship their own
+//! (`packaging/`).
 
 use std::path::Path;
 
 use recap_core::{fsutil, naming};
 
 use crate::context;
+use crate::install::{self, Install};
 
 /// Desktop file id, also the app id on Wayland and for the portals.
 pub const APP_ID: &str = "org.recap.Recap";
@@ -59,7 +62,7 @@ fn launcher_entry(exe: &Path) -> String {
          Comment=Screenshots, screen recording and annotation\n\
          Exec={exe} capture\n\
          Icon={APP_ID}\n\
-         Categories=Utility;Graphics;\n\
+         Categories=Utility;\n\
          Keywords=screenshot;screen;record;capture;annotate;\n\
          StartupNotify=false\n\
          Actions=Settings;History;\n\
@@ -84,7 +87,7 @@ fn settings_entry(exe: &Path) -> String {
          Comment=Shortcuts, folders and defaults for Recap\n\
          Exec={} settings\n\
          Icon={APP_ID}\n\
-         Categories=Settings;Utility;\n\
+         Categories=Settings;\n\
          StartupNotify=false\n\
          {MARK}\n",
         exec_quote(exe)
@@ -143,23 +146,40 @@ fn install_launchers(exe: &Path) {
     }
 }
 
-/// Daemon start: install launchers, apply the setting now and whenever it changes.
+/// Daemon start: install launchers (dev builds only: a package ships its own), then apply
+/// the setting now and whenever it changes.
 pub fn follow() {
     let ctx = context::get();
-    let Ok(exe) = std::env::current_exe() else {
-        return;
+    let kind = install::get();
+    let exe = match kind {
+        Install::Flatpak => None,
+        _ => match install::exec() {
+            Some(exe) => Some(exe),
+            None => return,
+        },
     };
-    install_launchers(&exe);
+    if kind == Install::Dev
+        && let Some(exe) = &exe
+    {
+        install_launchers(exe);
+    }
     let mut rx = ctx.settings.subscribe();
     ctx.runtime.spawn(async move {
         let mut applied = None;
         loop {
             let enabled = rx.borrow_and_update().general.launch_at_login;
             if applied != Some(enabled) {
-                let file = naming::autostart_file();
-                match apply(enabled, &exe, &file) {
+                let result = match &exe {
+                    Some(exe) => {
+                        let file = naming::autostart_file();
+                        apply(enabled, exe, &file)
+                            .map_err(|e| format!("could not update {}: {e}", file.display()))
+                    }
+                    None => request_background(enabled).await,
+                };
+                match result {
                     Ok(()) => applied = Some(enabled),
-                    Err(e) => eprintln!("recap: could not update {}: {e}", file.display()),
+                    Err(e) => eprintln!("recap: {e}"),
                 }
             }
             if rx.changed().await.is_err() {
@@ -167,6 +187,27 @@ pub fn follow() {
             }
         }
     });
+}
+
+/// In the Flatpak the sandbox cannot write `~/.config/autostart`: ask the Background portal
+/// to start the daemon at login (or to stop doing so). It also tells the desktop that the
+/// daemon runs in the background on purpose.
+async fn request_background(enabled: bool) -> Result<(), String> {
+    use ashpd::desktop::background::Background;
+
+    let response = Background::request()
+        .reason("Keep Recap's capture shortcuts working, and start Recap when you log in")
+        .auto_start(enabled)
+        .command(["recap", "daemon"])
+        .dbus_activatable(false)
+        .send()
+        .await
+        .and_then(|r| r.response())
+        .map_err(|e| format!("the Background portal refused: {e}"))?;
+    if enabled && !response.auto_start() {
+        return Err("the desktop did not allow Recap to start at login".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Name=Recap
+GenericName=Screenshot Tool
+Comment=Screenshots, screen recording and annotation
+Exec=recap capture
+Icon=org.recap.Recap
+Categories=Utility;
+Keywords=screenshot;screen;record;capture;annotate;
+StartupNotify=false
+Actions=Settings;History;
+
+[Desktop Action Settings]
+Name=Recap Settings
+Exec=recap settings
+
+[Desktop Action History]
+Name=Open history
+Exec=recap history

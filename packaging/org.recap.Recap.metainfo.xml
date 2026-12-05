@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.recap.Recap</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Recap</name>
+  <summary>Screenshots, screen recording and annotation</summary>
+  <developer id="io.github.oppossome">
+    <name>Oppossome</name>
+  </developer>
+  <description>
+    <p>
+      Recap freezes your screens and lets you capture a region, a window or a whole screen,
+      record an area with system audio and microphone, grab text with OCR, or pick a colour.
+    </p>
+    <ul>
+      <li>Annotate in place with arrows, curved lines, shapes, text, numbered steps, a highlighter and pixelate</li>
+      <li>Polish screenshots in the image editor with gradient backgrounds, padding, rounded corners and shadows</li>
+      <li>Trim recordings and export them as MP4, WebM or GIF</li>
+      <li>Keep recent captures at hand in Quick access and History: copy, save, drag out or pin them</li>
+      <li>Global shortcuts and a tray icon</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">org.recap.Recap.desktop</launchable>
+  <url type="homepage">https://github.com/Oppossome/recap-qt</url>
+  <url type="bugtracker">https://github.com/Oppossome/recap-qt/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>The capture menu over frozen screens</caption>
+      <image>https://raw.githubusercontent.com/Oppossome/recap-qt/main/docs/00-screenshots/capture-menu.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Annotating a screenshot</caption>
+      <image>https://raw.githubusercontent.com/Oppossome/recap-qt/main/docs/00-screenshots/annotate.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The image editor with Beautify</caption>
+      <image>https://raw.githubusercontent.com/Oppossome/recap-qt/main/docs/00-screenshots/editor.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Trimming a recording</caption>
+      <image>https://raw.githubusercontent.com/Oppossome/recap-qt/main/docs/00-screenshots/trimmer.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>recap</binary>
+    <dbus type="user">org.recap.Recap</dbus>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <releases>
+    <release version="0.1.0" date="2026-12-05"/>
+  </releases>
+</component>

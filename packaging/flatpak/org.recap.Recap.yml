@@ -1,0 +1,168 @@
+# Recap as a Flatpak (architecture §04 › Packaging › Flatpak).
+#   flatpak-builder --user --install-deps-from=flathub --install --force-clean \
+#     build packaging/flatpak/org.recap.Recap.yml
+# cargo-sources.json comes from Cargo.lock: python3 packaging/flatpak/cargo-sources.py
+id: org.recap.Recap
+runtime: org.kde.Platform
+runtime-version: '6.11'
+sdk: org.kde.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  # libclang for bindgen (the PipeWire bindings)
+  - org.freedesktop.Sdk.Extension.llvm21
+command: recap
+
+# Each permission is tied to the feature that needs it; anything not listed stays off.
+# Portals need no permission: Screenshot, ScreenCast, GlobalShortcuts, FileChooser and
+# Background. No --talk-name=org.freedesktop.Flatpak and no flatpak-spawn --host.
+finish-args:
+  # Windows and layer-shell overlays; X11 with MIT-SHM; GPU for Qt Quick
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # Audio recording: recap-media opens the sink monitor and the default source on PipeWire.
+  # Video needs no grant: it uses the fd from the ScreenCast portal.
+  - --filesystem=xdg-run/pipewire-0
+  # The default save folders (Settings › Files)
+  - --filesystem=xdg-pictures
+  - --filesystem=xdg-videos
+  # Tray icon
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Window snapping on KDE: the KWin script runs outside the sandbox, so the file it loads
+  # must be in a directory both sides see
+  - --talk-name=org.kde.KWin
+  - --filesystem=xdg-run/recap:create
+  # Window snapping on Hyprland (IPC socket)
+  - --filesystem=xdg-run/hypr:ro
+  # OCR language data bundled below
+  - --env=TESSDATA_PREFIX=/app/share/tessdata
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /lib/cmake
+  - /share/man
+  - /share/doc
+  - '*.a'
+  - '*.la'
+
+modules:
+  # Quick access, History and pinned images are wlr-layer-shell surfaces; the runtime does
+  # not ship LayerShellQt.
+  - name: layer-shell-qt
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_TESTING=OFF
+    sources:
+      - type: archive
+        url: https://download.kde.org/stable/plasma/6.8.4/layer-shell-qt-6.8.4.tar.xz
+        sha256: 56a82dfa65ac139561bc27c68768746ba4ad521eb85112b3c41308bf301c9130
+
+  # The H.264 encoder: the runtime has none. Static, linked into ffmpeg below.
+  - name: x264
+    config-opts:
+      - --enable-static
+      - --enable-pic
+      - --disable-cli
+    sources:
+      - type: git
+        url: https://code.videolan.org/videolan/x264.git
+        commit: b35605ace3ddf7c1a5d67a2eb553f034aef41d55
+
+  # The ffmpeg and ffprobe CLIs: the runtime has the libraries but no CLI. Built statically so
+  # its libraries never clash with the runtime's. Every decoder, demuxer and filter stays (the
+  # Trimmer opens any video); only the encoders and muxers recap-media writes are enabled.
+  - name: ffmpeg
+    config-opts:
+      - --disable-shared
+      - --enable-static
+      - --enable-gpl
+      - --enable-libx264
+      - --enable-libvpx
+      - --enable-libopus
+      - --disable-doc
+      - --disable-ffplay
+      - --disable-debug
+      - --disable-network
+      - --disable-encoders
+      - --enable-encoder=libx264,aac,libvpx_vp9,libopus,gif,rawvideo,pcm_f32le
+      - --disable-muxers
+      - --enable-muxer=mp4,webm,gif,rawvideo,f32le,null
+    sources:
+      - type: archive
+        url: https://ffmpeg.org/releases/ffmpeg-9.0.3.tar.xz
+        sha256: ca9648b3add91f598ae8fecdddc18d8e58adc210efff22fd14a3ed39664aa7da
+
+  - name: leptonica
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_SHARED_LIBS=ON
+      - -DSW_BUILD=OFF
+    sources:
+      - type: archive
+        url: https://github.com/DanBloomberg/leptonica/releases/download/1.87.0/leptonica-1.87.0.tar.gz
+        sha256: c73363397f96eb1295602bf44d708a994ad42046c791bf03ea0505d829bdb6a7
+
+  - name: tesseract
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_SHARED_LIBS=ON
+      - -DBUILD_TRAINING_TOOLS=OFF
+      - -DSW_BUILD=OFF
+      - -DDISABLE_CURL=ON
+      - -DDISABLE_ARCHIVE=ON
+      - -DGRAPHICS_DISABLED=ON
+      - -DOPENMP_BUILD=OFF
+    sources:
+      - type: archive
+        url: https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.5.tar.gz
+        sha256: b02cf6f37cfc95be5bf7e4b2d39e51997b1ac41f7beb4e2bd16777bb67561c79
+
+  # English only for now; other languages are open (architecture §10).
+  - name: tessdata
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 eng.traineddata -t /app/share/tessdata
+    sources:
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata/raw/4.1.0/eng.traineddata
+        sha256: daa0c97d651c19fba3b25e81317cd697e9908c8208090c94c3905381c23fc047
+
+  - name: recap
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm21/bin
+      env:
+        CARGO_HOME: /run/build/recap/cargo
+        CARGO_NET_OFFLINE: 'true'
+        LIBCLANG_PATH: /usr/lib/sdk/llvm21/lib
+        QMAKE: /usr/bin/qmake
+        LAYER_SHELL_QT_INCLUDE: /app/include
+        LAYER_SHELL_QT_LIB: /app/lib
+    build-commands:
+      - cargo --offline build --release -p recap
+      - install -Dm755 target/release/recap -t /app/bin
+      - install -Dm644 packaging/org.recap.Recap.desktop -t /app/share/applications
+      - install -Dm644 packaging/org.recap.Recap.Settings.desktop -t /app/share/applications
+      - install -Dm644 packaging/org.recap.Recap.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 packaging/org.recap.Recap.svg -t /app/share/icons/hicolor/scalable/apps
+      - sed 's|@bindir@|/app/bin|' packaging/org.recap.Recap.service.in
+        | install -Dm644 /dev/stdin /app/share/dbus-1/services/org.recap.Recap.service
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - .git
+          - .flatpak-builder
+          - build
+          - repo
+          - docs
+          - result
+      - cargo-sources.json

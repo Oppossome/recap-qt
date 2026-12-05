@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=org.recap.Recap
+Exec=@bindir@/recap daemon

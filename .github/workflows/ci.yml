@@ -3,6 +3,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 jobs:
   check:
@@ -22,6 +23,8 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-
       - name: Format
         run: nix-shell --run 'cargo fmt --all --check'
+      - name: Flatpak cargo sources match Cargo.lock
+        run: python3 packaging/flatpak/cargo-sources.py --check
       - name: Clippy
         run: nix-shell --run 'cargo clippy --workspace --all-targets -- -D warnings'
       - name: Test
@@ -100,3 +103,46 @@ jobs:
              ./target/debug/recap quit; sleep 2"'
           test ! -e /tmp/recap-d/config/recap/settings.toml
           grep -q "daemon" /tmp/recap-d/config/autostart/recap.desktop
+
+  # The packages (architecture §04 › Packaging): built on every push to main, then the same
+  # smoke test runs against each installed result.
+  nix:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: Build (runs the workspace tests in checkPhase)
+        run: nix build -L .#default
+      - name: Smoke test
+        run: packaging/smoke-test.sh nix ./result
+
+  flatpak:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install flatpak-builder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder dbus
+          flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - uses: actions/cache@v4
+        with:
+          path: .flatpak-builder
+          key: flatpak-${{ hashFiles('packaging/flatpak/org.recap.Recap.yml', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            flatpak-${{ hashFiles('packaging/flatpak/org.recap.Recap.yml', 'Cargo.lock') }}-
+            flatpak-
+      - name: Build and install
+        run: |
+          flatpak-builder --user --install-deps-from=flathub --install --force-clean \
+            --disable-rofiles-fuse --repo=repo build packaging/flatpak/org.recap.Recap.yml
+      - name: Smoke test
+        run: packaging/smoke-test.sh flatpak
+      - name: Bundle
+        run: flatpak build-bundle repo recap.flatpak org.recap.Recap
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recap.flatpak
+          path: recap.flatpak

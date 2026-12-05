@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Recap Settings
+Comment=Shortcuts, folders and defaults for Recap
+Exec=recap settings
+Icon=org.recap.Recap
+Categories=Settings;
+StartupNotify=false

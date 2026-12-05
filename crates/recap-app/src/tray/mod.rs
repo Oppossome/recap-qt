@@ -111,21 +111,40 @@ async fn run(
 struct Tray {
     conn: zbus::Connection,
     name: String,
+    /// In the Flatpak the item lives on a connection of its own, registered by its unique
+    /// name: closing the connection is what makes hosts drop it.
+    own_connection: bool,
 }
 
 impl Tray {
     async fn start(conn: &zbus::Connection, s: &Settings, st: &TrayState) -> zbus::Result<Self> {
+        let own_connection = crate::install::get() == crate::install::Install::Flatpak;
+        let conn = if own_connection {
+            &zbus::Connection::session().await?
+        } else {
+            conn
+        };
         let server = conn.object_server();
         server
             .at(MENU_PATH, menu::DbusMenu::new(menu::menu(&s.shortcuts, st)))
             .await?;
         server.at(sni::PATH, sni::Item::new(st, MENU_PATH)).await?;
-        // The spec's name for an item: one per process and item.
-        let name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
-        conn.request_name(name.as_str()).await?;
+        let name = if own_connection {
+            // A sandbox may not own org.kde.* names, and its pid is not unique outside it.
+            // The spec allows registering with the connection's unique name instead.
+            conn.unique_name()
+                .map(|n| n.to_string())
+                .ok_or_else(|| zbus::Error::Failure("no unique bus name".into()))?
+        } else {
+            // The spec's name for an item: one per process and item.
+            let name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
+            conn.request_name(name.as_str()).await?;
+            name
+        };
         let tray = Self {
             conn: conn.clone(),
             name,
+            own_connection,
         };
         tray.register().await;
         Ok(tray)
@@ -176,6 +195,11 @@ impl Tray {
 
     /// Hosts drop the item when its name goes away.
     async fn stop(self) {
+        if self.own_connection {
+            let _ = self.conn.close().await;
+            debug("removed");
+            return;
+        }
         if let Err(e) = self.conn.release_name(self.name.as_str()).await {
             debug(format!("could not release {}: {e}", self.name));
         }

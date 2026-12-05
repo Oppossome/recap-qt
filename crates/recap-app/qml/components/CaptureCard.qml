@@ -345,7 +345,9 @@ Rectangle {
                 Drag.dragType: Drag.Automatic
                 Drag.supportedActions: Qt.CopyAction
                 Drag.proposedAction: Qt.CopyAction
-                Drag.mimeData: ({ "text/uri-list": card.fileUrl + "\r\n" })
+                // CRLF built at run time: Qt 6.11's qmlcachegen writes a "\r" escape into its C++
+                // as a raw carriage return, which does not compile (the Flatpak runtime).
+                Drag.mimeData: ({ "text/uri-list": card.fileUrl + String.fromCharCode(13, 10) })
                 Drag.hotSpot: Qt.point(40, 25)
                 Drag.imageSource: card.dragImage
                 Drag.imageSourceSize: Qt.size(128, 80)

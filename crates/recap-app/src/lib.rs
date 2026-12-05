@@ -10,6 +10,7 @@ mod context;
 mod controller;
 mod daemon;
 mod history_jobs;
+mod install;
 mod media_jobs;
 mod pins;
 mod qt_painter;
