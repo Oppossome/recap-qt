@@ -11,6 +11,12 @@
 #include <QtGui/QPen>
 #include <QtGui/QImage>
 #include <QtGui/QScreen>
+#include <QtGui/QWindow>
+#include <QtQuickControls2/QQuickStyle>
+
+#ifdef RECAP_LAYER_SHELL
+#include <LayerShellQt/Window>
+#endif
 
 namespace recap {
 
@@ -78,6 +84,10 @@ QScreen* screen_at(int32_t index)
 void init_application()
 {
     QGuiApplication::setQuitOnLastWindowClosed(false);
+    // Recap draws its own look (Theme.qml) on the Basic style. Pin it: the platform theme
+    // would otherwise pick e.g. org.kde.desktop for controls created outside our QML, such as
+    // the attached ToolTip, and those print "qmlRegisterType requires absolute URLs".
+    QQuickStyle::setStyle(QStringLiteral("Basic"));
 }
 
 void quit_application(int32_t code)
@@ -127,14 +137,128 @@ bool set_clipboard_image(rust::Slice<const uint8_t> rgba, int32_t width, int32_t
     return true;
 }
 
-void quit_when_clipboard_lost()
+namespace {
+// Until Recap runs as a daemon, the process ends once nothing needs it: the overlay is done,
+// no Quick access card is shown and the clipboard holds no image of ours.
+struct Lifetime {
+    bool quit_requested = false;
+    bool cards_shown = false;
+    bool clipboard_held = false;
+    bool watching_clipboard = false;
+};
+Lifetime& lifetime()
 {
+    static Lifetime l;
+    return l;
+}
+
+void quit_if_idle()
+{
+    // Queued: state may still change in the same event (a card is added after the overlay
+    // closes).
+    QMetaObject::invokeMethod(
+        qApp,
+        [] {
+            const auto& l = lifetime();
+            if (l.quit_requested && !l.cards_shown && !l.clipboard_held) {
+                QCoreApplication::exit(0);
+            }
+        },
+        Qt::QueuedConnection);
+}
+} // namespace
+
+void quit_when_idle()
+{
+    lifetime().quit_requested = true;
+    quit_if_idle();
+}
+
+void set_cards_shown(bool shown)
+{
+    lifetime().cards_shown = shown;
+    quit_if_idle();
+}
+
+void hold_clipboard()
+{
+    auto& l = lifetime();
+    l.clipboard_held = true;
+    if (l.watching_clipboard) {
+        return;
+    }
+    l.watching_clipboard = true;
     auto* clipboard = QGuiApplication::clipboard();
     QObject::connect(clipboard, &QClipboard::dataChanged, qApp, [clipboard] {
         if (!clipboard->ownsClipboard()) {
-            QCoreApplication::exit(0);
+            lifetime().clipboard_held = false;
+            quit_if_idle();
         }
     });
+}
+
+bool setup_layer_window(const QString& object_name, bool right, int32_t margin)
+{
+    QWindow* window = nullptr;
+    for (auto* w : QGuiApplication::allWindows()) {
+        if (w->objectName() == object_name) {
+            window = w;
+            break;
+        }
+    }
+    if (!window) {
+        return false;
+    }
+#ifdef RECAP_LAYER_SHELL
+    if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
+        using LayerShellQt::Window;
+        auto* layer = Window::get(window);
+        if (layer) {
+            layer->setLayer(Window::LayerOverlay);
+            layer->setAnchors(Window::Anchors(Window::AnchorBottom)
+                | (right ? Window::AnchorRight : Window::AnchorLeft));
+            layer->setMargins(QMargins(margin, 0, margin, margin));
+            layer->setKeyboardInteractivity(Window::KeyboardInteractivityOnDemand);
+            layer->setExclusiveZone(0);
+            layer->setScope(object_name);
+            if (window->screen()) {
+                layer->setScreen(window->screen());
+            }
+            return true;
+        }
+    }
+#endif
+    // No layer shell: a plain window in the corner (X11 honours the position; Wayland
+    // compositors place it themselves).
+    if (auto* screen = window->screen()) {
+        const QRect g = screen->availableGeometry();
+        const int x = right ? g.right() - margin - window->width() : g.left() + margin;
+        window->setPosition(x, g.bottom() - margin - window->height());
+    }
+    return false;
+}
+
+void paint_image_cover(QPainter& painter, double w, double h, double radius,
+    rust::Slice<const uint8_t> rgba, int32_t width, int32_t height)
+{
+    if (width <= 0 || height <= 0 || w <= 0 || h <= 0
+        || rgba.size() != static_cast<size_t>(width) * static_cast<size_t>(height) * 4) {
+        return;
+    }
+    const QImage image(rgba.data(), width, height, width * 4, QImage::Format_RGBA8888);
+    // object-fit: cover: scale to fill, crop the overflow around the centre.
+    const double k = std::max(w / width, h / height);
+    const double sw = w / k;
+    const double sh = h / k;
+    const QRectF source((width - sw) / 2, (height - sh) / 2, sw, sh);
+    QPainterPath clip;
+    clip.addRoundedRect(QRectF(0, 0, w, h), radius, radius);
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    painter.setClipPath(clip);
+    painter.drawImage(QRectF(0, 0, w, h), image, source);
+    painter.restore();
 }
 
 void paint_stroke(QPainter& painter, rust::Slice<const double> path, uint32_t argb, double width,

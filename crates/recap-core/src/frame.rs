@@ -107,6 +107,44 @@ impl Frame {
             data: out.into(),
         })
     }
+
+    /// A copy scaled down to fit inside `max`, keeping the aspect ratio (Quick access and
+    /// History thumbnails). Each output pixel averages the source pixels it covers. Frames
+    /// that already fit are returned as is (cheap: the pixels are shared).
+    pub fn thumbnail(&self, max: PxSize) -> Frame {
+        let (w, h) = (self.size.width, self.size.height);
+        if max.is_empty() || self.size.is_empty() || (w <= max.width && h <= max.height) {
+            return self.clone();
+        }
+        let k = (max.width as f64 / w as f64).min(max.height as f64 / h as f64);
+        let tw = ((w as f64 * k).round() as u32).max(1);
+        let th = ((h as f64 * k).round() as u32).max(1);
+        let mut out = Vec::with_capacity(tw as usize * th as usize * 4);
+        let stride = self.stride();
+        for ty in 0..th {
+            let y0 = (ty as u64 * h as u64 / th as u64) as usize;
+            let y1 = (((ty + 1) as u64 * h as u64 / th as u64) as usize).max(y0 + 1);
+            for tx in 0..tw {
+                let x0 = (tx as u64 * w as u64 / tw as u64) as usize;
+                let x1 = (((tx + 1) as u64 * w as u64 / tw as u64) as usize).max(x0 + 1);
+                let mut sum = [0u64; 4];
+                for y in y0..y1 {
+                    let row = &self.data[y * stride + x0 * 4..y * stride + x1 * 4];
+                    for px in row.as_chunks::<4>().0 {
+                        for (s, v) in sum.iter_mut().zip(px) {
+                            *s += *v as u64;
+                        }
+                    }
+                }
+                let n = ((y1 - y0) * (x1 - x0)) as u64;
+                out.extend(sum.map(|s| ((s + n / 2) / n) as u8));
+            }
+        }
+        Frame {
+            size: PxSize::new(tw, th),
+            data: out.into(),
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -285,5 +323,27 @@ mod tests {
             "DP-2"
         );
         assert!(d.screen_at(PxPoint::new(250, 10)).is_none());
+    }
+
+    #[test]
+    fn thumbnail_fits_and_averages() {
+        // 4×2: left half black, right half white.
+        let mut d = Vec::new();
+        for _ in 0..2 {
+            for x in 0..4 {
+                let v = if x < 2 { 0 } else { 255 };
+                d.extend([v, v, v, 255]);
+            }
+        }
+        let f = Frame::new(PxSize::new(4, 2), d).unwrap();
+        let t = f.thumbnail(PxSize::new(2, 2));
+        assert_eq!(t.size(), PxSize::new(2, 1));
+        assert_eq!(t.pixel(PxPoint::new(0, 0)), Some([0, 0, 0, 255]));
+        assert_eq!(t.pixel(PxPoint::new(1, 0)), Some([255, 255, 255, 255]));
+        assert_eq!(f.thumbnail(PxSize::new(10, 10)), f, "small frames are kept");
+        let tall =
+            Frame::filled(PxSize::new(100, 1000), [1, 2, 3, 4]).thumbnail(PxSize::new(64, 40));
+        assert_eq!(tall.size(), PxSize::new(4, 40));
+        assert_eq!(tall.pixel(PxPoint::new(3, 39)), Some([1, 2, 3, 4]));
     }
 }

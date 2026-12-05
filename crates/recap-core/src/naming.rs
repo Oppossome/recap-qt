@@ -137,6 +137,17 @@ pub fn settings_file() -> PathBuf {
     config_dir().join("settings.toml")
 }
 
+/// `$XDG_RUNTIME_DIR/recap`: files that only live as long as the session (Quick access
+/// drag-out copies of unsaved captures). Falls back to `$XDG_CACHE_HOME/recap/run`.
+pub fn runtime_dir() -> PathBuf {
+    match std::env::var_os("XDG_RUNTIME_DIR") {
+        Some(d) if !d.is_empty() => PathBuf::from(d).join("recap"),
+        _ => xdg_dir("XDG_CACHE_HOME", ".cache")
+            .join("recap")
+            .join("run"),
+    }
+}
+
 /// `$XDG_DATA_HOME/recap/history/`.
 pub fn history_dir() -> PathBuf {
     data_dir().join("history")

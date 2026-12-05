@@ -60,7 +60,8 @@ fn main() {
             .as_mut()
             .on_object_creation_failed(|_, url| {
                 eprintln!("recap: could not load {url}");
-                std::process::exit(1);
+                // Queued, so Qt prints the QML errors first.
+                native::quit_application(1);
             })
             .release();
         engine.load(&QUrl::from("qrc:/qt/qml/Recap/qml/Main.qml"));

@@ -11,6 +11,8 @@ const QML_FILES: &[&str] = &[
     "qml/components/Toast.qml",
     "qml/components/HintBar.qml",
     "qml/components/SizeLabel.qml",
+    "qml/components/CaptureCard.qml",
+    "qml/quickaccess/QuickAccessWindow.qml",
     "qml/capture/CaptureMenu.qml",
     "qml/capture/OverlayWindow.qml",
     "qml/screenshot/CaptureTool.qml",
@@ -24,6 +26,8 @@ const QML_SINGLETONS: &[&str] = &["qml/theme/Theme.qml"];
 // All bridges must sit in one directory (cxx-qt-build, QTBUG-93443).
 const BRIDGES: &[&str] = &[
     "src/bridge/annotation_canvas.rs",
+    "src/bridge/capture_thumb.rs",
+    "src/bridge/quick_access.rs",
     "src/bridge/frozen_screen.rs",
     "src/bridge/overlay.rs",
     "src/bridge/settings.rs",
@@ -40,7 +44,7 @@ fn main() {
             .map(|f| QmlFile::from(*f).singleton(true)),
     );
 
-    CxxQtBuilder::new_qml_module(QmlModule::new("Recap").qml_files(qml_files))
+    let builder = CxxQtBuilder::new_qml_module(QmlModule::new("Recap").qml_files(qml_files))
         .qt_module("Gui")
         .qt_module("Quick")
         .qt_module("QuickControls2")
@@ -50,8 +54,34 @@ fn main() {
             &out_dir,
         )))
         .cpp_file("cpp/native.cpp")
-        .files(BRIDGES)
-        .build();
+        .files(BRIDGES);
+    layer_shell(builder).build();
+}
+
+/// Link LayerShellQt when the dev shell points at it (shell.nix). Without it, Quick access
+/// falls back to an ordinary frameless window.
+fn layer_shell(builder: CxxQtBuilder) -> CxxQtBuilder {
+    println!("cargo::rerun-if-env-changed=LAYER_SHELL_QT_INCLUDE");
+    println!("cargo::rerun-if-env-changed=LAYER_SHELL_QT_LIB");
+    let (Some(include), Some(lib)) = (
+        std::env::var_os("LAYER_SHELL_QT_INCLUDE"),
+        std::env::var_os("LAYER_SHELL_QT_LIB"),
+    ) else {
+        println!("cargo::warning=LayerShellQt not found: Quick access uses a normal window");
+        return builder;
+    };
+    println!(
+        "cargo::rustc-link-search=native={}",
+        PathBuf::from(&lib).display()
+    );
+    println!("cargo::rustc-link-lib=dylib=LayerShellQtInterface");
+    // SAFETY: only adds an include path and a define to the C++ build.
+    unsafe {
+        builder.cc_builder(move |cc| {
+            cc.include(&include);
+            cc.define("RECAP_LAYER_SHELL", None);
+        })
+    }
 }
 
 /// Icons from `assets/icons` (ported from docs/01-design/ui.js).

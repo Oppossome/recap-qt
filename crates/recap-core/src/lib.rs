@@ -7,6 +7,7 @@ pub mod frame;
 pub mod fsutil;
 pub mod geometry;
 pub mod naming;
+pub mod quick_access;
 pub mod selection;
 pub mod settings;
 

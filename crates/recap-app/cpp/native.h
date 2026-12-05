@@ -15,7 +15,8 @@
 
 namespace recap {
 
-// Keep running when the overlay windows hide; Recap quits explicitly.
+// Keep running when the overlay windows hide (Recap quits explicitly) and pin the Qt Quick
+// Controls style to Basic. Call before the QML engine is created.
 void init_application();
 // Ask the event loop to exit with `code` once control returns to it.
 void quit_application(int32_t code);
@@ -31,8 +32,25 @@ double screen_scale(int32_t index);
 // Put an RGBA8 image on the clipboard. Qt converts it to PNG (and other formats) when an
 // app pastes. Must be called while one of our windows has focus (Wayland needs the serial).
 bool set_clipboard_image(rust::Slice<const uint8_t> rgba, int32_t width, int32_t height);
-// Quit once another app takes the clipboard: on Wayland the data lives in this process.
-void quit_when_clipboard_lost();
+
+// Process lifetime until the daemon exists: quit once the overlay is done, no Quick access
+// card is shown and no image of ours is on the clipboard (on Wayland the data lives in
+// this process).
+void quit_when_idle();
+void set_cards_shown(bool shown);
+// Our image is on the clipboard: stay until another app takes it.
+void hold_clipboard();
+
+// Turn the window named `object_name` into a layer-shell surface in the bottom-left (or
+// bottom-right) corner, `margin` px from the edges, without stealing focus. Must run before
+// the window is first shown. Returns false where layer shell is unavailable; the window is
+// then positioned as a plain window.
+bool setup_layer_window(const QString& object_name, bool right, int32_t margin);
+
+// A thumbnail: `rgba` scaled to cover (0, 0, w, h), cropped around the centre, with
+// rounded corners.
+void paint_image_cover(QPainter& painter, double w, double h, double radius,
+    rust::Slice<const uint8_t> rgba, int32_t width, int32_t height);
 
 // Annotation painting (recap_annotate::Painter over QPainter, src/qt_painter.rs).
 // Paths arrive flat: opcode then coordinates (recap_annotate::Path::encode).

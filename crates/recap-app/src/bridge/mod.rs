@@ -2,7 +2,9 @@
 //! emit signals (architecture §04 › recap-app).
 
 pub mod annotation_canvas;
+pub mod capture_thumb;
 pub mod frozen_screen;
 pub mod native;
 pub mod overlay;
+pub mod quick_access;
 pub mod settings;

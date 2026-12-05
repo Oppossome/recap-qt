@@ -31,7 +31,13 @@ pub mod ffi {
         #[namespace = "recap"]
         fn set_clipboard_image(rgba: &[u8], width: i32, height: i32) -> bool;
         #[namespace = "recap"]
-        fn quit_when_clipboard_lost();
+        fn quit_when_idle();
+        #[namespace = "recap"]
+        fn set_cards_shown(shown: bool);
+        #[namespace = "recap"]
+        fn hold_clipboard();
+        #[namespace = "recap"]
+        fn setup_layer_window(object_name: &QString, right: bool, margin: i32) -> bool;
 
         include!("cxx-qt-lib/qpainter.h");
         type QPainter = cxx_qt_lib::QPainter;
@@ -83,6 +89,17 @@ pub mod ffi {
         fn paint_translate(painter: Pin<&mut QPainter>, dx: f64, dy: f64);
         #[namespace = "recap"]
         fn text_width(text: &str, px: f64, weight: i32) -> f64;
+        #[namespace = "recap"]
+        #[allow(clippy::too_many_arguments)]
+        fn paint_image_cover(
+            painter: Pin<&mut QPainter>,
+            w: f64,
+            h: f64,
+            radius: f64,
+            rgba: &[u8],
+            width: i32,
+            height: i32,
+        );
 
         #[namespace = "recap"]
         type ImageCanvas;
@@ -93,7 +110,10 @@ pub mod ffi {
     }
 }
 
-pub use ffi::{init_application, quit_application, quit_when_clipboard_lost};
+pub use ffi::{
+    hold_clipboard, init_application, quit_application, quit_when_idle, set_cards_shown,
+    setup_layer_window,
+};
 
 use recap_capture::ScreenLayout;
 use recap_core::{Frame, PxRect, Scale};

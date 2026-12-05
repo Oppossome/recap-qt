@@ -5,6 +5,7 @@
 //! only place that converts (architecture §07).
 
 use std::pin::Pin;
+use std::sync::Arc;
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QPointF, QRectF, QString};
@@ -12,7 +13,7 @@ use recap_annotate::{Rgba, STROKE_SIZES, Style, Tool};
 use recap_capture::{CaptureError, WindowInfo};
 use recap_core::selection::{CursorHint, Phase};
 use recap_core::settings::{AnnotationDefaults, EnterAction, Stroke};
-use recap_core::{FrozenDesktop, PxPoint, PxRect, fsutil, naming};
+use recap_core::{Capture, FrozenDesktop, PxPoint, PxRect, fsutil, naming};
 
 use crate::bridge::native;
 use crate::context;
@@ -178,8 +179,6 @@ pub struct OverlayRust {
     text_pos: QPointF,
     text_font_px: f64,
     text_colour: QString,
-    /// Our image is on the clipboard: keep running until someone else takes it.
-    holding_clipboard: bool,
 }
 
 impl Default for OverlayRust {
@@ -212,7 +211,6 @@ impl Default for OverlayRust {
             text_pos: QPointF::default(),
             text_font_px: 16.0,
             text_colour: QString::from("#ff4d5e"),
-            holding_clipboard: false,
         }
     }
 }
@@ -514,10 +512,8 @@ impl qobject::Overlay {
         self.finish(false, true);
     }
 
-    /// Copy and/or save the selection, then close the overlay.
-    ///
-    /// Until Quick access exists (milestone 4) there is nothing to hand the capture to,
-    /// so the result is reported on stdout.
+    /// Copy and/or save the selection, close the overlay and hand the capture to Quick
+    /// access (FEATURES › 02 › Actions).
     fn finish(mut self: Pin<&mut Self>, copy: bool, save: bool) {
         let Some((region, at, ops)) = controller::with(|c| c.flatten()) else {
             return;
@@ -539,38 +535,41 @@ impl qobject::Overlay {
             }
         };
         let size = frame.size().label();
+        let settings = context::get().settings.get();
+        let planned = naming::next_path(
+            &settings.files.screenshots_path(),
+            &settings.files.screenshot_pattern,
+            naming::now_local(),
+            "png",
+        );
 
         // Save first: if it fails the overlay stays up and the error is shown on it.
+        let mut saved = None;
         if save {
-            let files = context::get().settings.get().files.clone();
-            let path = naming::next_path(
-                &files.screenshots_path(),
-                &files.screenshot_pattern,
-                naming::now_local(),
-                "png",
-            );
-            let written = frame
-                .to_png()
-                .map_err(|e| e.to_string())
-                .and_then(|png| fsutil::write_atomic(&path, &png).map_err(|e| e.to_string()));
-            if let Err(e) = written {
-                eprintln!("recap: could not save {}: {e}", path.display());
-                self.as_mut().toast(
-                    QString::from(&format!("Could not save: {e}")),
-                    QString::from("warn"),
-                    QString::from("error"),
-                );
-                return;
+            let written = frame.to_png().map_err(|e| e.to_string()).and_then(|png| {
+                fsutil::write_atomic(&planned, &png)
+                    .map(|()| png.len() as u64)
+                    .map_err(|e| e.to_string())
+            });
+            match written {
+                Ok(bytes) => saved = Some(bytes),
+                Err(e) => {
+                    eprintln!("recap: could not save {}: {e}", planned.display());
+                    self.as_mut().toast(
+                        QString::from(&format!("Could not save: {e}")),
+                        QString::from("warn"),
+                        QString::from("error"),
+                    );
+                    return;
+                }
             }
-            println!("Saved to {}", naming::contract_tilde(&path));
         }
 
         // The clipboard needs a recent input event of a focused window: set it while the
         // overlay is still up.
         if copy {
             if native::set_clipboard_image(&frame) {
-                println!("Copied {size} to clipboard");
-                self.as_mut().rust_mut().holding_clipboard = true;
+                native::hold_clipboard();
             } else {
                 self.as_mut().toast(
                     QString::from("Could not copy to the clipboard"),
@@ -581,16 +580,46 @@ impl qobject::Overlay {
             }
         }
 
-        controller::with(|c| c.close());
+        let message = match (copy, saved.is_some()) {
+            (true, true) => format!(
+                "Copied {size} · saved to {}",
+                naming::contract_tilde(&planned)
+            ),
+            (true, false) => format!("Copied {size} to clipboard"),
+            _ => format!("Saved to {}", naming::contract_tilde(&planned)),
+        };
+        println!("{message}");
+
+        let name = planned
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Screenshot.png".into());
+        let capture = Capture::Image {
+            path: saved.map(|_| planned.clone()),
+            frame: Arc::new(frame),
+        };
+        controller::with(|c| {
+            let screen = c.active_screen().unwrap_or(c.menu_screen());
+            c.close();
+            if settings.quick_access.show_after_capture {
+                let (id, pushed_out) = c.add_capture(capture, name, planned.clone(), screen);
+                crate::bridge::quick_access::discard_files(&pushed_out);
+                if let Some(bytes) = saved {
+                    c.quick_mut(|q| q.mark_saved(id, planned.clone(), bytes));
+                }
+                c.push_quick_toast(message, if copy { "check" } else { "save" });
+                native::set_cards_shown(true);
+            }
+        });
         self.as_mut().sync();
         self.exit_when_idle(0);
     }
 
-    /// Recap has no resident daemon yet (milestone 10), so the process ends with the
-    /// overlay, except while it is still serving the clipboard.
+    /// Recap has no resident daemon yet (milestone 10): the process ends once the overlay
+    /// is closed, Quick access is empty and the clipboard is no longer ours.
     fn exit_when_idle(self: Pin<&mut Self>, code: i32) {
-        if self.holding_clipboard && code == 0 {
-            native::quit_when_clipboard_lost();
+        if code == 0 {
+            native::quit_when_idle();
         } else {
             native::quit_application(code);
         }

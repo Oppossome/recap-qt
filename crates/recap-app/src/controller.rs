@@ -13,14 +13,17 @@
 //! ```
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use recap_annotate::{
     Annotator, ApproxMeasure, DisplayList, DrawOptions, Pt, RectF, Style, TextMeasure, Tool,
 };
 use recap_capture::WindowInfo;
+use recap_core::quick_access::{Card, CardId, QuickAccessList};
 use recap_core::selection::{CursorHint, Phase, RegionSelect, SnapWindow};
-use recap_core::{Frame, FrozenDesktop, PxPoint, PxRect};
+use recap_core::{Capture, Frame, FrozenDesktop, PxPoint, PxRect};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayState {
@@ -102,6 +105,9 @@ pub struct AppController {
     /// Bumped whenever anything the annotation canvas draws may have changed.
     annotation_rev: u32,
     measure: fn() -> Box<dyn TextMeasure>,
+    quick: QuickAccessList,
+    quick_screen: usize,
+    quick_toast: Option<(String, &'static str)>,
 }
 
 impl Default for AppController {
@@ -118,6 +124,9 @@ impl Default for AppController {
             style: Style::default(),
             annotation_rev: 0,
             measure: || Box::new(ApproxMeasure),
+            quick: QuickAccessList::default(),
+            quick_screen: 0,
+            quick_toast: None,
         }
     }
 }
@@ -432,6 +441,45 @@ impl AppController {
             a.draw(&mut ops, &opts);
         }
         Some((frame, sel, ops))
+    }
+
+    // ----- Quick access -----------------------------------------------------------------
+
+    /// The Quick access cards (FEATURES › 05).
+    pub fn quick(&self) -> &QuickAccessList {
+        &self.quick
+    }
+
+    /// Change the cards through `f`; the `QuickAccess` model picks the change up on sync.
+    pub fn quick_mut<R>(&mut self, f: impl FnOnce(&mut QuickAccessList) -> R) -> R {
+        f(&mut self.quick)
+    }
+
+    /// The screen Quick access shows on: where the last capture was taken.
+    pub fn quick_screen(&self) -> usize {
+        self.quick_screen
+    }
+
+    /// A toast for Quick access to show: the overlay that took the capture is gone by then.
+    pub fn push_quick_toast(&mut self, text: String, icon: &'static str) {
+        self.quick_toast = Some((text, icon));
+    }
+
+    pub fn take_quick_toast(&mut self) -> Option<(String, &'static str)> {
+        self.quick_toast.take()
+    }
+
+    /// A finished capture from the capture tool on `screen`. Returns the cards pushed out
+    /// to make room.
+    pub fn add_capture(
+        &mut self,
+        capture: Capture,
+        name: String,
+        save_path: PathBuf,
+        screen: usize,
+    ) -> (CardId, Vec<Card>) {
+        self.quick_screen = screen;
+        self.quick_mut(|q| q.add(capture, name, save_path, SystemTime::now()))
     }
 
     // ----- annotations ------------------------------------------------------------------
@@ -793,5 +841,35 @@ mod tests {
         assert_eq!(c.annotation_rev(), r0, "hovering redraws nothing");
         drag(&mut c, (20, 20), (60, 50));
         assert_ne!(c.annotation_rev(), r0);
+    }
+
+    #[test]
+    fn captures_go_to_quick_access_on_their_screen() {
+        let mut c = editing();
+        let frame = c.selected_frame().unwrap();
+        let capture = Capture::Image {
+            path: None,
+            frame: Arc::new(frame),
+        };
+        c.close();
+        let (id, pushed_out) = c.add_capture(capture, "Shot.png".into(), "/tmp/Shot.png".into(), 1);
+        assert!(pushed_out.is_empty());
+        assert_eq!(c.quick_screen(), 1);
+        assert_eq!(c.quick().get(id).unwrap().name, "Shot.png");
+        c.push_quick_toast("Copied".into(), "check");
+        assert_eq!(c.take_quick_toast(), Some(("Copied".into(), "check")));
+        assert_eq!(c.take_quick_toast(), None);
+    }
+
+    #[test]
+    fn quick_access_survives_the_overlay() {
+        let mut c = editing();
+        let capture = Capture::Image {
+            path: None,
+            frame: Arc::new(c.selected_frame().unwrap()),
+        };
+        c.add_capture(capture, "A.png".into(), "/tmp/A.png".into(), 0);
+        c.close();
+        assert_eq!(c.quick().len(), 1);
     }
 }

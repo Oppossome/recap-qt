@@ -10,10 +10,10 @@ Rectangle {
     property bool open: false
     property bool customOpen: false
 
-    readonly property var palette: ["#ff4d5e", "#ff9f1a", "#ffd23f", "#3ddc97", "#3fa7ff",
+    readonly property var colours: ["#ff4d5e", "#ff9f1a", "#ffd23f", "#3ddc97", "#3fa7ff",
         "#a66bff", "#ff6fae", "#ffffff", "#111318"]
     readonly property var sizes: [{ v: 2, l: "Thin" }, { v: 4, l: "Medium" }, { v: 8, l: "Thick" }]
-    readonly property bool customColour: palette.indexOf(Overlay.colour) < 0
+    readonly property bool customColour: colours.indexOf(Overlay.colour) < 0
 
     visible: open
     onOpenChanged: if (!open) customOpen = false
@@ -106,7 +106,7 @@ Rectangle {
             columns: 5
             spacing: 8
             Repeater {
-                model: pop.palette
+                model: pop.colours
                 delegate: Swatch {
                     required property string modelData
                     fill: modelData
