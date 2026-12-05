@@ -188,11 +188,9 @@ QtObject {
             return
         }
         if (root.grabMode === "colour") {
+            // Aim only: a pick copies and closes the overlay, leaving nothing to render.
             Overlay.chooseMode("colour")
-            for (const p of [[0.82, 0.55], [0.1, 0.32]]) {
-                Overlay.pickAim(0, w.width * p[0], w.height * p[1])
-                Overlay.pick()
-            }
+            Overlay.pickAim(0, w.width * 0.1, w.height * 0.32)
             root.grabTimer.start()
             return
         }
@@ -349,10 +347,16 @@ QtObject {
                 : root.grabMode === "editor" ? root.lastEditor.page
                 : root.grabMode === "pin" ? root.pins[0].page
                 : root.overlays.objectAt(0).page
-            page.grabToImage((r) => {
+            // A hidden window refuses the grab and never calls back: fail now, not at the
+            // CI timeout.
+            const ok = page.grabToImage((r) => {
                 r.saveToFile(Qt.application.arguments[root.grabArg + 1])
                 Qt.quit()
             })
+            if (!ok) {
+                console.error("--grab " + root.grabMode + ": nothing on screen to grab")
+                Qt.exit(1)
+            }
         }
     }
 }
