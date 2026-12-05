@@ -77,6 +77,10 @@ void set_input_passthrough(const QString& object_name, bool passthrough);
 bool setup_layer_pinned(const QString& object_name, int32_t x, int32_t y);
 // Move a pinned layer surface (or plain window).
 void move_layer_window(const QString& object_name, int32_t x, int32_t y);
+// The layer pinned images are drawn in while dragged (PinDragLayer.qml): the whole usable
+// area of the window's screen, in the pins' layer and coordinates. The window takes no
+// input through Qt::WindowTransparentForInput. False where layer shell is unavailable.
+bool setup_layer_pin_drag(const QString& object_name);
 
 // A thumbnail: `rgba` scaled to cover (0, 0, w, h), cropped around the centre, with
 // rounded corners.

@@ -1,17 +1,16 @@
 import QtQuick
 import Recap
 
-// Export progress and result (FEATURES › 06 › Export dialog): `Exporting MP4`, the range,
-// a progress bar with `Frame x / N` and %, Cancel; then the file, its size and where it
-// went, Show in folder, Copy file, Done.
+// Export progress (FEATURES › 06 › Export dialog): `Exporting MP4`, the range, a progress
+// bar with `Frame x / N` and %, Cancel; or why it failed. When the export is finished the
+// window closes and the file is in Quick access.
 Rectangle {
     id: dlg
 
     required property var session
-    signal done()
 
     readonly property string state_: session.exportState
-    visible: state_ !== "idle"
+    visible: state_ === "running" || state_ === "failed"
     color: Qt.rgba(0, 0, 0, 0.55)
     z: 20
 
@@ -37,13 +36,12 @@ Rectangle {
                 Icon {
                     anchors.verticalCenter: parent.verticalCenter
                     size: 18
-                    name: dlg.state_ === "done" ? "check" : dlg.state_ === "failed" ? "warn" : "save"
-                    color: dlg.state_ === "done" ? Theme.green : dlg.state_ === "failed" ? Theme.red : Theme.text
+                    name: dlg.state_ === "failed" ? "warn" : "save"
+                    color: dlg.state_ === "failed" ? Theme.red : Theme.text
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: dlg.state_ === "done" ? "Export finished"
-                        : dlg.state_ === "failed" ? "Export failed"
+                    text: dlg.state_ === "failed" ? "Export failed"
                         : "Exporting " + dlg.session.format.toUpperCase().replace("WEBM", "WebM")
                     color: Theme.text
                     font.pixelSize: 15
@@ -56,8 +54,7 @@ Rectangle {
                 bottomPadding: 12
                 wrapMode: Text.Wrap
                 color: Theme.muted
-                text: dlg.state_ === "done" ? dlg.session.exportFile + "\n" + dlg.session.exportInfo
-                    : dlg.state_ === "failed" ? dlg.session.exportInfo
+                text: dlg.state_ === "failed" ? dlg.session.exportInfo
                     : dlg.session.time(dlg.session.start) + " → " + dlg.session.time(dlg.session.end)
                         + " · " + dlg.session.time(dlg.session.end - dlg.session.start)
                 elide: Text.ElideMiddle
@@ -96,9 +93,6 @@ Rectangle {
                 spacing: 8
                 Btn { visible: dlg.state_ === "running"; text: "Cancel"; onClicked: dlg.session.cancelExport() }
                 Btn { visible: dlg.state_ === "failed"; text: "Close"; onClicked: dlg.session.dismissExport() }
-                Btn { visible: dlg.state_ === "done"; iconName: "folder"; text: "Show in folder"; onClicked: dlg.session.showInFolder() }
-                Btn { visible: dlg.state_ === "done"; iconName: "copy"; text: "Copy file"; onClicked: dlg.session.copyFile() }
-                Btn { visible: dlg.state_ === "done"; text: "Done"; primary: true; onClicked: dlg.done() }
             }
         }
     }

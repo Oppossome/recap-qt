@@ -180,6 +180,8 @@ pub mod ffi {
         fn setup_layer_pinned(object_name: &QString, x: i32, y: i32) -> bool;
         #[namespace = "recap"]
         fn move_layer_window(object_name: &QString, x: i32, y: i32);
+        #[namespace = "recap"]
+        fn setup_layer_pin_drag(object_name: &QString) -> bool;
     }
 }
 
@@ -257,4 +259,6 @@ pub fn encode(frame: &Frame, format: &str, quality: i32) -> Option<Vec<u8>> {
     (!bytes.is_empty()).then(|| bytes.as_slice().to_vec())
 }
 
-pub use ffi::{move_layer_window, set_editors_open, set_resident, setup_layer_pinned};
+pub use ffi::{
+    move_layer_window, set_editors_open, set_resident, setup_layer_pin_drag, setup_layer_pinned,
+};

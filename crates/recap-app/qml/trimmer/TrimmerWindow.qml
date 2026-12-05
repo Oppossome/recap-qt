@@ -126,12 +126,13 @@ ApplicationWindow {
             else if (e.key === Qt.Key_End) { player.pause(); win.seek(session.end) }
             else if (ctrl && e.key === Qt.Key_W) win.close()
             else if (ctrl && e.key === Qt.Key_Comma) session.openSettings()
+            else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) session.startExport()
             else if (ctrl && (e.key === Qt.Key_S || e.key === Qt.Key_E)) session.startExport()
             else return
             e.accepted = true
         }
 
-        // Top bar: brand, file, Cancel / Export.
+        // Top bar: brand, file, Cancel / Done.
         Rectangle {
             id: topbar
             width: parent.width
@@ -200,8 +201,10 @@ ApplicationWindow {
                 spacing: 8
                 IconButton { iconName: "gear"; tip: "Settings   Ctrl+,"; onClicked: session.openSettings() }
                 Btn { text: "Cancel"; onClicked: win.close() }
+                // Done: export with the panel's settings into the recordings folder; the
+                // window closes when it is finished and the file goes to Quick access.
                 Btn {
-                    iconName: "save"; text: "Export"; primary: true
+                    iconName: "check"; text: "Done"; primary: true
                     enabled: session.loaded && session.exportState !== "running"
                     onClicked: session.startExport()
                 }
@@ -382,20 +385,21 @@ ApplicationWindow {
             width: 300
             session: session
             cur: win.cur
-            onExportRequested: session.startExport()
             onDoneTyping: page.forceActiveFocus()
         }
 
         ExportDialog {
             anchors.fill: parent
             session: session
-            onDone: win.close()
         }
     }
 
-    // Exporting: stop playback.
+    // Exporting: stop playback. Finished: close; the export is already in Quick access.
     Connections {
         target: session
-        function onExportStateChanged() { if (session.exportState === "running") player.pause() }
+        function onExportStateChanged() {
+            if (session.exportState === "running") player.pause()
+            else if (session.exportState === "done") win.close()
+        }
     }
 }

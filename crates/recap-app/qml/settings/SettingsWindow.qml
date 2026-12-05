@@ -440,7 +440,7 @@ ApplicationWindow {
                             Toggle { checked: win.v.capture.crosshair_guides; onToggled: (c) => win.set("capture.crosshair_guides", c) }
                         }
                         SettingsRow {
-                            label: "Enter key does"; desc: "The primary action in Capture & annotate."; last: true
+                            label: "Enter key does"; desc: "What Enter and Done do in Capture & annotate and the Image editor."; last: true
                             keywords: "copy save"
                             Seg {
                                 options: [{ v: "copy", l: "Copy" }, { v: "save", l: "Save" }, { v: "copy_and_save", l: "Copy & save" }]

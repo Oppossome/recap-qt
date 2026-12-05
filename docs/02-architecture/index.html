@@ -32,6 +32,7 @@
   h2 { font-size: 20px; margin: 0 0 6px; display: flex; align-items: baseline; gap: 12px; letter-spacing: -.005em; }
   h2 .n { font: 600 12px var(--mono); color: var(--accent-2); }
   h3 { font-size: 15px; margin: 28px 0 8px; display: flex; align-items: center; gap: 10px; }
+  main > section > h4 { font-size: 13.5px; margin: 20px 0 6px; color: var(--muted); }
   p { margin: 8px 0; max-width: 760px; }
   .sub { color: var(--muted); margin: 0 0 18px; }
   ul, ol { margin: 8px 0; padding-left: 20px; max-width: 760px; }
@@ -148,6 +149,7 @@
       <tr><td>OCR</td><td>FEATURES › 01 Grab text</td><td>Tesseract behind a small wrapper crate.</td></tr>
       <tr><td>Settings window + values shared with the Capture menu</td><td>FEATURES › 07, 01 Options</td><td>One <code>SettingsStore</code>: single writer, change notifications, one file on disk.</td></tr>
       <tr><td>History of past captures, configurable size, drag-out</td><td>FEATURES › 08</td><td>A <code>HistoryStore</code> in <code>recap-core</code>: an index on disk plus thumbnails, fed by every finished capture.</td></tr>
+      <tr><td>Shipped as a Nix package and a Flatpak</td><td>§09 › milestone 13</td><td>Runtime tools (ffmpeg, tesseract data) come with the package; anything that touches the desktop outside the portals has a sandboxed path (§04 › <a href="#packaging">Packaging</a>).</td></tr>
     </table></div>
     <p class="muted">Non-goals for v1: Windows/macOS, cloud upload. The daemon has a tray icon (§02 › <a href="#tray">System tray icon</a>); it only starts existing commands.</p>
   </section>
@@ -264,7 +266,8 @@
 │       │   ├── controller.rs  <span class="c"># AppController: overlay state machine, Quick access, History sheet</span>
 │       │   ├── windows.rs     <span class="c"># WindowRegistry: opens/closes Editor, Trimmer &amp; Settings sessions</span>
 │       │   ├── shortcuts.rs   <span class="c"># binds global shortcuts from settings</span>
-│       │   ├── autostart.rs   <span class="c"># writes/removes the autostart entry</span>
+│       │   ├── autostart.rs   <span class="c"># writes/removes the autostart entry (Background portal in a Flatpak)</span>
+│       │   ├── install.rs     <span class="c"># how Recap was installed: Flatpak, packaged, dev</span>
 │       │   ├── tray/          <span class="c"># StatusNotifierItem + dbusmenu on the daemon's zbus connection</span>
 │       │   ├── dbus.rs
 │       │   ├── bridge/        <span class="c"># overlay singletons + per-window session QObjects</span>
@@ -282,6 +285,9 @@
 │           ├── settings/      <span class="c"># SettingsWindow, ShortcutRecorder, section pages (07)</span>
 │           └── history/       <span class="c"># HistorySheet (08)</span>
 ├── assets/icons/              <span class="c"># SVGs ported from docs/01-design/ui.js</span>
+├── packaging/                 <span class="c"># desktop files, D-Bus service, metainfo; flatpak/ manifest + cargo-sources.json</span>
+├── nix/                       <span class="c"># package.nix (the derivation), deps.nix (shared with shell.nix)</span>
+├── default.nix, flake.nix     <span class="c"># wrappers around nix/package.nix</span>
 ├── docs/
 │   ├── 01-design/             <span class="c"># mockups + FEATURES.md (reference)</span>
 │   └── 02-architecture/       <span class="c"># this page</span>
@@ -424,6 +430,7 @@
           <li><code>AnnotationCanvas</code>: <code>QQuickPaintedItem</code> drawing the base image + annotations via <code>QtPainter</code>; used by 02 and 03</li>
           <li><b>Overlays</b> (01, 02, 04, OCR, colour pick): one full-screen surface per output via <code>wlr-layer-shell</code> (LayerShellQt)</li>
           <li><b>Quick access, pinned images</b>: small layer-shell surfaces without keyboard focus. <b>History</b>: a bottom-centre layer-shell sheet with keyboard focus while open. <b>Editor, Trimmer, Settings</b>: normal windows</li>
+          <li><b>Dragging a pin</b>: the pin surface stays put while dragged, and the image is drawn in a full-screen layer that takes no input (<code>PinDragLayer.qml</code>, <code>setup_layer_pin_drag</code>); on release the pin moves once. There is one drag layer per screen with pins, and it stays mapped until that screen's last pin closes: mapping it per drag played KWin's open and close animations (a layer surface of unknown scope counts as a normal window there). A client never learns its surface's position, and compositors differ on what drag coordinates are relative to while it moves (Sway: the position at the press; KWin: the current one), so moving the surface during the drag made it jump. Plain Wayland windows (no layer shell) use <code>startSystemMove</code>; X11 moves the window directly.</li>
           <li><code>CaptureCard</code>: one QML component for Quick access and History cards (thumbnail, badge, hover overlay, drag-out, GIF progress) so the two can never look different</li>
         </ul>
       </div>
@@ -453,7 +460,7 @@
     <p class="muted">When <code>windows()</code> is empty the UI skips snapping; a click selects the full screen, as FEATURES already specifies.</p>
 
     <h3 id="snapping">Window snapping</h3>
-    <p>Wayland has no generic way to list windows, so each desktop gets its own <b>window source</b>. Where there is none (stock GNOME), snapping stays off. Decided in §10; Sway, Hyprland and KWin are built (milestone 12), EWMH comes with X11 (milestone 13).</p>
+    <p>Wayland has no generic way to list windows, so each desktop gets its own <b>window source</b>. Where there is none (stock GNOME), snapping stays off. Decided in §10; Sway, Hyprland and KWin are built (milestone 12), EWMH comes with X11 (milestone 14).</p>
 <pre><span class="c">// recap-capture/src/windows/: separate from CaptureBackend, because the capture and the</span>
 <span class="c">// window list come from different places (the portal captures on KDE, KWin lists windows).</span>
 <span class="k">pub trait</span> <span class="t">WindowSource</span>: <span class="t">Send</span> + <span class="t">Sync</span> {
@@ -468,7 +475,7 @@
       <tr><td><b>Sway</b></td><td><code>$SWAYSOCK</code></td><td>IPC socket, <code>GET_TREE</code>: leaf containers with <code>visible: true</code>; <code>rect</code> grown by the <code>deco_rect</code> height to include the title bar</td><td>Fullscreen, then floating (top of <code>floating_nodes</code> first), then tiled</td></tr>
       <tr><td><b>Hyprland</b></td><td><code>$HYPRLAND_INSTANCE_SIGNATURE</code></td><td>Socket <code>$XDG_RUNTIME_DIR/hypr/&lt;sig&gt;/.socket.sock</code> (or the old <code>/tmp/hypr</code> one), <code>j/monitors</code> and <code>j/clients</code>: mapped, unhidden clients on a workspace some monitor shows (active or special), or pinned</td><td>Fullscreen, then floating and pinned, then tiled; <code>focusHistoryID</code> within each</td></tr>
       <tr><td><b>KDE</b> (KWin)</td><td><code>KDE</code> in <code>$XDG_CURRENT_DESKTOP</code></td><td>A KWin script (below)</td><td><code>workspace.stackingOrder</code>, reversed</td></tr>
-      <tr><td><b>X11</b>, any EWMH window manager</td><td>X11 session (§04 › X11)</td><td><code>_NET_CLIENT_LIST_STACKING</code> (below) · <i>milestone 13</i></td><td>The list, reversed</td></tr>
+      <tr><td><b>X11</b>, any EWMH window manager</td><td>X11 session (§04 › X11)</td><td><code>_NET_CLIENT_LIST_STACKING</code> (below) · <i>milestone 14</i></td><td>The list, reversed</td></tr>
       <tr><td>GNOME, others</td><td>none of the above</td><td>none: snapping off</td><td></td></tr>
     </table></div>
     <ul>
@@ -521,7 +528,96 @@
       <li><b>Global shortcuts.</b> Order: the GlobalShortcuts portal if the session has it (KDE on X11), otherwise <code>XGrabKey</code> on the root window, which <code>shortcuts.rs</code> does with <code>x11rb</code> on a thread of its own. Each key is grabbed with every NumLock and CapsLock combination. A <code>BadAccess</code> means another app owns the key, and Settings shows that as a clash. Recap then binds its own keys, so the shortcut recorder is used (§10).</li>
       <li><b>Unchanged.</b> The clipboard (Qt owns the X selection, and the resident daemon keeps it alive), the tray (StatusNotifierItem only, so X11 panels without a watcher show no icon, as decided for GNOME), D-Bus, OCR, settings and History.</li>
       <li><b>Build.</b> Qt 6.5+ needs <code>xcb-util-cursor</code> for its <code>xcb</code> platform plugin: add <code>xcb-util-cursor</code> to <code>shell.nix</code>.</li>
-      <li><b>Tests.</b> CI runs under <code>Xvfb</code> with <code>QT_QPA_PLATFORM=xcb</code>: the freeze of a known root-window pattern, EWMH parsing with a minimal window manager, and the <code>--grab</code> check. Manual checks on i3, XFCE and Plasma X11.</li>
+      <li><b>Tests.</b> CI runs under <code>Xvfb</code> with <code>QT_QPA_PLATFORM=xcb</code>: the freeze of a known root-window pattern, EWMH parsing with a minimal window manager, and the <code>--grab</code> check. Manual checks on i3, XFCE and Plasma X11, from the Nix package and the Flatpak.</li>
+      <li><b>Packaging.</b> <code>xcb-util-cursor</code> goes into <code>nix/package.nix</code> too, and the Flatpak gets <code>--socket=fallback-x11</code> and <code>--share=ipc</code> (MIT-SHM) (§04 › Packaging).</li>
+    </ul>
+
+    <h3 id="packaging">Packaging: Nix and Flatpak</h3>
+    <p>Recap ships two ways: a <b>Nix package</b> (also usable from a flake) and a <b>Flatpak</b>. Both build from the same tree and install the same files. The Nix package runs unconfined, like a distro package. The Flatpak runs in a sandbox, and that changes how a few features reach the desktop. Milestone 13, before X11, so X11 is built against both packages from the start.</p>
+    <div class="proc">
+      <div class="col">
+        <div class="node"><code>packaging/</code><small>.desktop ×2, D-Bus service, metainfo, icon</small></div>
+        <div class="node"><code>Cargo.lock</code></div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="col">
+        <div class="node hi"><b>nix/package.nix</b><small>buildRustPackage + wrapQtAppsHook</small></div>
+        <div class="node hi"><b>packaging/flatpak/org.recap.Recap.yml</b><small>org.kde.Platform 6 + rust-stable</small></div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="col">
+        <div class="node"><code>nix build</code> · <code>nix run</code><small>default.nix, flake.nix</small></div>
+        <div class="node"><code>flatpak-builder</code><small>.flatpak bundle / repo</small></div>
+      </div>
+    </div>
+
+    <h4>Installed files (both packages)</h4>
+    <div class="tbl"><table>
+      <tr><th>File</th><th>Path under the prefix</th><th>Why</th></tr>
+      <tr><td><code>recap</code></td><td><code>bin/</code></td><td>The one binary (daemon + CLI)</td></tr>
+      <tr><td><code>org.recap.Recap.desktop</code>, <code>org.recap.Recap.Settings.desktop</code></td><td><code>share/applications/</code></td><td>The launchers <code>autostart.rs</code> writes for a dev build, now from <code>packaging/</code>. The GlobalShortcuts portal identifies Recap by this desktop file. <code>install_launchers</code> already skips names found in <code>$XDG_DATA_DIRS</code>, so a packaged Recap writes none.</td></tr>
+      <tr><td><code>org.recap.Recap.service</code></td><td><code>share/dbus-1/services/</code></td><td>D-Bus activation: <code>Exec=…/recap daemon</code>, so the CLI starts the daemon without spawning it (§02)</td></tr>
+      <tr><td><code>org.recap.Recap.svg</code></td><td><code>share/icons/hicolor/scalable/apps/</code></td><td>Launcher icon: <code>Logo.qml</code>'s shape exported once to <code>assets/</code>. The tray keeps sending pixmaps (§02 › Icon and state)</td></tr>
+      <tr><td><code>org.recap.Recap.metainfo.xml</code></td><td><code>share/metainfo/</code></td><td>AppStream: required by Flatpak tooling and software centres. Screenshots from the mockups until there are real ones</td></tr>
+    </table></div>
+    <p>QML, icons and the theme are compiled into the binary as Qt resources already (<code>qrc:/qt/qml/Recap</code>), so nothing else is installed.</p>
+
+    <h4>Nix</h4>
+    <ul>
+      <li><b>One derivation</b>, <code>nix/package.nix</code>, written for <code>callPackage</code>, so it could go into nixpkgs unchanged. <code>default.nix</code> (<code>nix-build</code>) and <code>flake.nix</code> (<code>packages.default</code>, <code>apps.default</code>, <code>overlays.default</code>, <code>devShells.default</code> = <code>shell.nix</code>) are thin wrappers around it.</li>
+      <li><b><code>rustPlatform.buildRustPackage</code></b> with <code>cargoLock.lockFile = ../Cargo.lock</code>: there are no git dependencies, so no output hashes to maintain. <code>cargoBuildFlags = ["-p" "recap-app"]</code>.</li>
+      <li><b>Build environment</b> as in <code>shell.nix</code>: the merged <code>qt.env</code> for <code>QMAKE</code> (cxx-qt asks qmake for every module), <code>LIBCLANG_PATH</code>, and <code>LAYER_SHELL_QT_INCLUDE</code>/<code>_LIB</code>, so layer shell is <b>always</b> linked in the package. To keep the two from drifting, the shared lists (inputs, env) live in <code>nix/deps.nix</code> and <code>shell.nix</code> imports it.</li>
+      <li><b><code>wrapQtAppsHook</code></b> sets <code>QT_PLUGIN_PATH</code> and <code>QML2_IMPORT_PATH</code> (qtwayland, qtsvg, qtmultimedia, layer-shell-qt), which <code>shell.nix</code> does by hand for <code>cargo run</code>. <code>qtWrapperArgs</code> add:
+        <ul>
+          <li><code>--prefix PATH : ffmpeg/bin</code>, so <code>ffmpeg</code> and <code>ffprobe</code> are found without <code>RECAP_FFMPEG</code>. <code>swaymsg</code> and <code>hyprctl</code> are <em>not</em> added: they must match the running compositor, so they come from the session's <code>PATH</code>.</li>
+          <li><code>--set-default TESSDATA_PREFIX</code> to nixpkgs' tesseract data (all languages there; the user can still override).</li>
+          <li><code>--set-default RECAP_EXEC recap</code> (below).</li>
+        </ul>
+      </li>
+      <li><b>Autostart path.</b> Today the autostart entry's <code>Exec</code> is <code>current_exe()</code>. Under Nix that is <code>/nix/store/…-recap/bin/.recap-wrapped</code>: it skips the wrapper (no Qt plugins, no ffmpeg) and points at a store path that a later update garbage-collects. So <code>autostart.rs</code> uses <code>$RECAP_EXEC</code> when set and <code>current_exe()</code> otherwise. The wrapper sets it to <code>recap</code>, found on <code>PATH</code> at login through the user's profile.</li>
+      <li><b>Tests in the build.</b> <code>checkPhase</code> runs <code>cargo test --workspace</code> with <code>QT_QPA_PLATFORM=offscreen</code>; the integration tests already start their own private <code>dbus-daemon</code> and scratch <code>HOME</code>, which fits the Nix sandbox. Live tests stay <code>#[ignore]</code>.</li>
+      <li><b>Not in scope:</b> a NixOS or home-manager module. Settings stay in <code>settings.toml</code>, written by Recap.</li>
+    </ul>
+
+    <h4>Flatpak</h4>
+    <ul>
+      <li><b>Manifest</b> <code>packaging/flatpak/org.recap.Recap.yml</code>; the app id is the existing <code>APP_ID</code>, <code>org.recap.Recap</code>. Runtime <code>org.kde.Platform</code> 6.x (Qt 6 with declarative, wayland, svg and multimedia) with the <code>org.freedesktop.Sdk.Extension.rust-stable</code> SDK extension.</li>
+      <li><b>Offline cargo.</b> Flatpak builds have no network, so <code>packaging/flatpak/cargo-sources.json</code> is generated from <code>Cargo.lock</code> by <code>flatpak-cargo-generator.py</code>. CI fails when it is out of date with <code>Cargo.lock</code>.</li>
+      <li><b>Bundled modules</b>, each pinned by hash:
+        <ul>
+          <li><b>layer-shell-qt</b>, unless the chosen runtime version already ships it.</li>
+          <li><b>x264</b> and the <b>ffmpeg</b> CLI (<code>ffmpeg</code>, <code>ffprobe</code>) with <code>--enable-gpl --enable-libx264 --enable-libvpx</code>: the runtime has ffmpeg libraries but no CLI, and no H.264 encoder. Only the encoders and muxers <code>recap-media</code> uses are enabled (H.264/AAC MP4, VP9/Opus WebM, GIF).</li>
+          <li><b>leptonica</b>, <b>tesseract</b>, and <code>eng.traineddata</code> into <code>/app/share/tessdata</code>; <code>TESSDATA_PREFIX</code> is set in <code>finish-args</code>. Other languages: open (§10).</li>
+        </ul>
+      </li>
+    </ul>
+    <p><b>Sandbox permissions</b> (<code>finish-args</code>), each tied to the feature that needs it. Anything not listed stays off.</p>
+    <div class="tbl"><table>
+      <tr><th>Permission</th><th>For</th></tr>
+      <tr><td><code>--socket=wayland</code>, <code>--socket=fallback-x11</code>, <code>--share=ipc</code>, <code>--device=dri</code></td><td>Windows and layer-shell overlays; X11 (milestone 14) with MIT-SHM; GPU for Qt Quick</td></tr>
+      <tr><td>Portals (no permission needed)</td><td>Screenshot, ScreenCast, GlobalShortcuts, FileChooser, Background: all already used or added below</td></tr>
+      <tr><td><code>--filesystem=xdg-run/pipewire-0</code></td><td>Audio recording: <code>recap-media</code> opens the sink monitor and the default source on PipeWire directly. Video needs no grant; it uses the fd from the ScreenCast portal</td></tr>
+      <tr><td><code>--filesystem=xdg-pictures</code>, <code>--filesystem=xdg-videos</code></td><td>The default save folders (Settings › Files)</td></tr>
+      <tr><td><code>--talk-name=org.kde.StatusNotifierWatcher</code></td><td>Tray icon (below for the name it registers)</td></tr>
+      <tr><td><code>--talk-name=org.kde.KWin</code>, <code>--filesystem=xdg-run/recap:create</code></td><td>Window snapping on KDE: the KWin script runs outside the sandbox, so the file it loads must be in a directory both sides see</td></tr>
+      <tr><td><code>--filesystem=xdg-run/hypr:ro</code></td><td>Window snapping on Hyprland (IPC socket)</td></tr>
+      <tr><td>Own <code>org.recap.Recap</code> (allowed for the app id by default)</td><td>The daemon's D-Bus API and activation</td></tr>
+    </table></div>
+    <p><b>What changes inside the sandbox.</b> <code>recap-app</code> gets <code>install.rs</code>, which says once how Recap was installed: <code>Flatpak</code> (<code>/.flatpak-info</code> exists), <code>Packaged</code> (<code>RECAP_EXEC</code> set) or <code>Dev</code>. Only these places ask it:</p>
+    <div class="tbl"><table>
+      <tr><th>Feature</th><th>Outside</th><th>In the Flatpak</th></tr>
+      <tr><td>Launch at login (<code>autostart.rs</code>)</td><td>Writes <code>~/.config/autostart/recap.desktop</code></td><td><b>Background portal</b> <code>RequestBackground</code> with <code>autostart: true</code> and <code>["recap", "daemon"]</code> (ashpd feature <code>background</code>); turning it off requests again with <code>autostart: false</code>. Also tells the desktop the daemon runs in the background on purpose, so GNOME does not offer to kill it</td></tr>
+      <tr><td>Tray name (<code>tray/</code>)</td><td>Owns <code>org.kde.StatusNotifierItem-&lt;pid&gt;-1</code></td><td>Registers with its <b>unique</b> connection name, which the SNI spec allows. A sandbox cannot own <code>org.kde.*</code> names without a wide grant, and the pid inside the sandbox is not unique anyway</td></tr>
+      <tr><td>KWin script file</td><td><code>$XDG_RUNTIME_DIR/recap/</code></td><td>Same path, made visible to KWin by the <code>xdg-run/recap</code> grant</td></tr>
+      <tr><td>Sway snapping and shortcuts</td><td>IPC socket; <code>swaymsg</code> binds keys</td><td><b>Off.</b> <code>$SWAYSOCK</code> is a file in <code>$XDG_RUNTIME_DIR</code> with the compositor's pid in its name, which no static permission can grant, and there is no <code>swaymsg</code> inside. Settings › Shortcuts shows the <code>bindsym … exec flatpak run org.recap.Recap capture</code> lines to add to the Sway config instead of the recorder. Proposed; open in §10</td></tr>
+      <tr><td>Hyprland shortcuts</td><td><code>hyprctl keyword bind</code></td><td>The GlobalShortcuts portal (xdg-desktop-portal-hyprland has it), so Settings shows the keys read-only as on KDE (§10 › Decided)</td></tr>
+      <tr><td>Save folder elsewhere than Pictures/Videos</td><td>Any path</td><td>Picked with the FileChooser portal (Qt uses it in a Flatpak); the document portal path it returns is stored as is and keeps working after restarts</td></tr>
+      <tr><td><code>recap edit</code> / <code>trim &lt;file&gt;</code></td><td>Any path</td><td>Launchers use <code>flatpak run --file-forwarding org.recap.Recap edit @@ %f @@</code>; a file outside the granted folders reaches the daemon as a document portal path</td></tr>
+      <tr><td>History, settings</td><td><code>~/.local/share/recap</code>, <code>~/.config/recap</code></td><td>Under <code>~/.var/app/org.recap.Recap/</code>. Same real path inside and outside, so drag-out from Quick access and History still hands host apps a readable file. No migration from a non-Flatpak install</td></tr>
+    </table></div>
+    <ul>
+      <li><b>No <code>flatpak-spawn --host</code></b> and no <code>--talk-name=org.freedesktop.Flatpak</code>: that would be a full sandbox escape.</li>
+      <li><b>Tests.</b> CI builds the Flatpak with <code>flatpak-builder</code> (the <code>flatpak-github-actions</code> image) and the Nix package with <code>nix build</code>, on every push to <code>main</code>. Both then run the same smoke test on the installed result: start <code>recap daemon</code> (offscreen Qt, test backend, private bus, scratch <code>HOME</code>), call <code>recap capture</code> through D-Bus, then <code>recap quit</code>, and check that <code>ffmpeg -encoders</code> lists <code>libx264</code> and <code>tesseract --list-langs</code> lists <code>eng</code>. <code>install.rs</code> and the Exec/RECAP_EXEC choice are unit-tested. Manual checks of the sandbox table on Plasma, GNOME, Hyprland and Sway.</li>
     </ul>
 
 
@@ -749,6 +845,7 @@
       <tr><td>Logic crates</td><td><code>cargo test</code>, no Qt, no display. Behaviours from the FEATURES tables become test cases; <code>recap-annotate</code> asserts on draw calls via a recording <code>Painter</code> mock. Settings: validation rules, TOML round-trip, loading old or broken files. Tray: the menu built from settings and recording state, and each item's <code>Command</code>. History: pruning order (oldest unpinned first), limit changes, missing files.</td></tr>
       <tr><td>Tray</td><td>Unit tests for the menu, icon pixels and status. Integration test <code>recap-app/tests/tray.rs</code>: a real <code>recap daemon</code> (offscreen Qt, test backend, scratch HOME, cleared environment) on a private <code>dbus-daemon</code> with no service directory. The test plays the <code>StatusNotifierWatcher</code>: it receives the registration, reads the item and <code>/MenuBar</code>, restarts the watcher and expects a new registration, then clicks <b>Quit Recap</b> and expects the daemon to exit. Manual check on Plasma, waybar (Sway) and GNOME with the AppIndicator extension.</td></tr>
       <tr><td>Media</td><td>Integration tests encode a synthetic stream and probe the result (ffmpeg from <code>shell.nix</code>).</td></tr>
+      <tr><td>Packages</td><td><code>nix build</code> runs the workspace tests in its <code>checkPhase</code>. CI builds the Flatpak too, and runs one smoke test against each installed build: daemon up, a capture over D-Bus, quit, and the bundled ffmpeg and tesseract checked (§04 › Packaging).</td></tr>
       <tr><td>Rendering</td><td>Golden-image tests in <code>recap-app</code> with <code>QT_QPA_PLATFORM=offscreen</code>.</td></tr>
       <tr><td>Screens</td><td>Manual check against the matching mockup in <a href="../01-design/index.html">01-design</a>.</td></tr>
       <tr><td>Self-capture</td><td>Manual check per milestone: with an Editor and a Trimmer open, take a screenshot (both visible, both snappable, Quick access absent) and record a region over the playing Trimmer.</td></tr>
@@ -772,6 +869,7 @@
       <li><div><b>Settings + daemon</b><span>07 Settings window, <code>settings.toml</code> persistence, global shortcuts, autostart, D-Bus API, pinned windows.</span></div></li>
       <li><div><b>Tray icon</b><span><code>tray/</code>: StatusNotifierItem + dbusmenu, logo pixmaps, recording state, <code>general.tray_icon</code> setting, re-registration when the panel restarts.</span></div></li>
       <li><div><b>Window snapping</b><span><code>WindowSource</code> with Sway and Hyprland IPC and the KWin script, mapped onto the frozen screens by <code>to_device</code>; parsers tested from recorded output, KWin checked live.</span></div></li>
+      <li><div><b>Packaging</b><span><code>packaging/</code> (desktop files, D-Bus service, metainfo, icon); <code>nix/package.nix</code> with <code>default.nix</code> and <code>flake.nix</code>, <code>shell.nix</code> sharing its inputs; the Flatpak manifest with bundled ffmpeg, x264 and tesseract; <code>install.rs</code>, <code>RECAP_EXEC</code>, the Background portal for autostart and the unique-name tray in the sandbox; both built and smoke-tested in CI (§04 › Packaging).</span></div></li>
       <li><div><b>X11</b><span><code>X11Backend</code> (freeze, EWMH windows, screencast), override-redirect overlays with keyboard grab, <code>XGrabKey</code> shortcuts, Xvfb in CI.</span></div></li>
     </ol>
   </section>
@@ -782,6 +880,8 @@
     <p class="sub">Still open, then the ones settled since this page was written (checked against the code on 2026-12-05).</p>
     <ol class="q">
       <li><b>Target compositors.</b> Which desktops must work in v1 (KDE, GNOME, Sway, Hyprland)? So far it is portal-first: the only real capture backend is the portal (KDE, GNOME, Hyprland), and the wlroots backend is marked “comes later” (<code>recap-capture/src/lib.rs</code>). Sway only works for shortcuts, which are bound in the compositor (<code>shortcuts.rs</code>).</li>
+      <li><b>Sway in the Flatpak.</b> Proposed: no window snapping and no key binding there, because the Sway socket cannot be granted; Settings shows the <code>bindsym</code> lines to paste instead. The alternative, <code>--filesystem=xdg-run</code> for the socket, shares the whole runtime directory, and <code>swaymsg</code> would still be missing. <span class="where">§04 › <a href="#packaging">Packaging</a></span></li>
+      <li><b>Where the packages are published.</b> Flathub (needs the metainfo, screenshots and a review of the permissions above) or a self-hosted Flatpak repo first; nixpkgs or the flake only. Also: which OCR languages beyond English go into the Flatpak (bundled, or one extension per language). <span class="where">§04 › <a href="#packaging">Packaging</a></span></li>
     </ol>
 
     <h3>Decided</h3>

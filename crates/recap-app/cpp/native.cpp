@@ -19,6 +19,7 @@
 #include <QtGui/QImage>
 #include <QtGui/QScreen>
 #include <QtGui/QWindow>
+#include <QtQuick/QQuickWindow>
 #include <QtQuickControls2/QQuickStyle>
 
 #ifdef RECAP_LAYER_SHELL
@@ -329,6 +330,20 @@ bool setup_layer_fullscreen(const QString& object_name, bool keyboard)
     return false;
 }
 
+#ifdef RECAP_LAYER_SHELL
+// Layer-shell state such as keyboard interactivity is double-buffered: the compositor
+// applies it with the surface's next commit. A window whose content is not changing never
+// commits again, so draw one frame (that is a commit) for it.
+static void commit_soon(QWindow* window)
+{
+    if (auto* quick = qobject_cast<QQuickWindow*>(window)) {
+        quick->update();
+    } else {
+        window->requestUpdate();
+    }
+}
+#endif
+
 void set_layer_keyboard(const QString& object_name, bool keyboard)
 {
 #ifdef RECAP_LAYER_SHELL
@@ -340,6 +355,7 @@ void set_layer_keyboard(const QString& object_name, bool keyboard)
     if (auto* layer = Window::get(window)) {
         layer->setKeyboardInteractivity(keyboard ? Window::KeyboardInteractivityExclusive
                                                  : Window::KeyboardInteractivityNone);
+        commit_soon(window);
     }
 #else
     Q_UNUSED(object_name);
@@ -598,6 +614,7 @@ void set_layer_keyboard_mode(const QString& object_name, int32_t mode)
         layer->setKeyboardInteractivity(mode == 1 ? Window::KeyboardInteractivityExclusive
                 : mode == 2                       ? Window::KeyboardInteractivityOnDemand
                                                   : Window::KeyboardInteractivityNone);
+        commit_soon(window);
     }
 #else
     Q_UNUSED(object_name);
@@ -635,6 +652,34 @@ bool setup_layer_pinned(const QString& object_name, int32_t x, int32_t y)
 #endif
     const QPoint origin = window->screen() ? window->screen()->geometry().topLeft() : QPoint();
     window->setPosition(origin + QPoint(x, y));
+    return false;
+}
+
+bool setup_layer_pin_drag(const QString& object_name)
+{
+    QWindow* window = window_named(object_name);
+    if (!window) {
+        return false;
+    }
+#ifdef RECAP_LAYER_SHELL
+    if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
+        using LayerShellQt::Window;
+        if (auto* layer = Window::get(window)) {
+            // Same layer and exclusive zone as the pins, so (0, 0) here is where a pin
+            // with zero margins sits.
+            layer->setLayer(Window::LayerTop);
+            layer->setAnchors(Window::Anchors(Window::AnchorTop) | Window::AnchorBottom
+                | Window::AnchorLeft | Window::AnchorRight);
+            layer->setKeyboardInteractivity(Window::KeyboardInteractivityNone);
+            layer->setExclusiveZone(0);
+            layer->setScope(QStringLiteral("recap-pin-drag"));
+            if (window->screen()) {
+                layer->setScreen(window->screen());
+            }
+            return true;
+        }
+    }
+#endif
     return false;
 }
 

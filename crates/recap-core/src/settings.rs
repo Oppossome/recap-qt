@@ -74,6 +74,17 @@ pub enum EnterAction {
     CopyAndSave,
 }
 
+impl EnterAction {
+    /// `(copy, save)`: what Enter and the Done buttons do.
+    pub fn copy_save(self) -> (bool, bool) {
+        match self {
+            EnterAction::Copy => (true, false),
+            EnterAction::Save => (false, true),
+            EnterAction::CopyAndSave => (true, true),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AutoDismiss {

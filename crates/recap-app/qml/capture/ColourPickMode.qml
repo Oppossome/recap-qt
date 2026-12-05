@@ -3,7 +3,8 @@ import QtQuick.Controls.Basic
 import Recap
 
 // Pick colour (FEATURES › 01 › Pick colour), in place over one frozen screen: the cursor is
-// hidden and a loupe magnifies 15 × 15 pixels around it. Shift slows the aim to a quarter.
+// hidden, a crosshair marks the aim and a loupe magnifies 15 × 15 pixels around it. Shift
+// slows the aim to a quarter.
 // A click copies the colour and adds it to the recent picks. Esc or Done goes back to the
 // Capture menu.
 Item {
@@ -51,6 +52,44 @@ Item {
         onPressed: (m) => {
             mode.forceActiveFocus()
             Overlay.pick()
+        }
+    }
+
+    // Where it picks: a crosshair at the aim in place of the hidden cursor (which would be
+    // in the wrong place during fine aim). The centre is left open so the picked pixel
+    // shows; white arms with a dark outline read on any background.
+    Item {
+        id: reticle
+        visible: loupeBox.visible
+        x: mode.aim.x
+        y: mode.aim.y
+        readonly property int gap: 4
+        readonly property int arm: 9
+        Repeater {
+            // Up, down, left, right.
+            model: [[0, -1], [0, 1], [-1, 0], [1, 0]]
+            delegate: Item {
+                required property var modelData
+                readonly property bool vertical: modelData[0] === 0
+                readonly property real len: reticle.arm
+                // Centre of the arm, relative to the aim.
+                readonly property real cx: modelData[0] * (reticle.gap + len / 2)
+                readonly property real cy: modelData[1] * (reticle.gap + len / 2)
+                Rectangle {
+                    x: parent.cx - width / 2
+                    y: parent.cy - height / 2
+                    width: parent.vertical ? 3 : parent.len + 2
+                    height: parent.vertical ? parent.len + 2 : 3
+                    color: Qt.rgba(0, 0, 0, 0.7)
+                }
+                Rectangle {
+                    x: parent.cx - width / 2
+                    y: parent.cy - height / 2
+                    width: parent.vertical ? 1 : parent.len
+                    height: parent.vertical ? parent.len : 1
+                    color: "white"
+                }
+            }
         }
     }
 

@@ -17,7 +17,7 @@ use recap_capture::{CaptureError, WindowInfo};
 use recap_core::colour::format_colour;
 use recap_core::quick_access::CardId;
 use recap_core::selection::{CursorHint, Phase};
-use recap_core::settings::{AnnotationDefaults, ColourFormat, EnterAction, Stroke};
+use recap_core::settings::{AnnotationDefaults, ColourFormat, Stroke};
 use recap_core::{Capture, Frame, FrozenDesktop, PxPoint, PxRect, fsutil, naming};
 use recap_media::{RecordConfig, Recorded, Recorder};
 
@@ -172,7 +172,7 @@ pub mod qobject {
         #[qinvokable]
         fn select_full(self: Pin<&mut Overlay>, screen: i32);
 
-        /// `Enter`: the action chosen in Settings (copy by default).
+        /// `Enter` and Done: the action chosen in Settings (copy by default).
         #[qinvokable]
         fn confirm(self: Pin<&mut Overlay>);
         #[qinvokable]
@@ -1332,11 +1332,13 @@ impl qobject::Overlay {
     }
 
     fn confirm(self: Pin<&mut Self>) {
-        match context::get().settings.get().capture.enter_action {
-            EnterAction::Copy => self.finish(true, false),
-            EnterAction::Save => self.finish(false, true),
-            EnterAction::CopyAndSave => self.finish(true, true),
-        }
+        let (copy, save) = context::get()
+            .settings
+            .get()
+            .capture
+            .enter_action
+            .copy_save();
+        self.finish(copy, save);
     }
 
     fn copy(self: Pin<&mut Self>) {

@@ -5,7 +5,8 @@ import QtQuick.Shapes
 import Recap
 
 // The Beautify panel and Export (FEATURES › 03): gradient presets and custom colours,
-// angle, padding, corners, shadow, aspect ratio; format, scale, output size, Save.
+// angle, padding, corners, shadow, aspect ratio; format, scale, output size. Done in the
+// top bar exports with these.
 // Everything reads from and writes to the window's EditorSession.
 Rectangle {
     id: panel
@@ -302,25 +303,6 @@ Rectangle {
                     color: Theme.muted
                     font.family: Theme.mono
                     font.pixelSize: 12
-                }
-                AbstractButton {
-                    id: saveWide
-                    width: parent.width
-                    height: 36
-                    enabled: panel.session.hasImage
-                    opacity: enabled ? 1 : 0.4
-                    hoverEnabled: true
-                    focusPolicy: Qt.NoFocus
-                    onClicked: panel.session.save()
-                    background: Rectangle { radius: Theme.radiusSmall; color: saveWide.hovered ? Qt.lighter(Theme.accent, 1.1) : Theme.accent }
-                    contentItem: Item {
-                        Row {
-                            anchors.centerIn: parent
-                            spacing: 7
-                            Icon { name: "save"; size: 16; color: "white"; anchors.verticalCenter: parent.verticalCenter }
-                            Text { text: "Save " + panel.session.format.toUpperCase(); color: "white"; font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter }
-                        }
-                    }
                 }
             }
         }

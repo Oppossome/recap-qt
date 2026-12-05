@@ -166,7 +166,11 @@ pub mod qobject {
         #[qinvokable]
         fn preset_colours(self: &EditorSession, index: i32) -> QString;
 
-        /// Save to `~/Pictures/Recap/<name>-edited.<ext>`. True on success.
+        /// Done: the Enter action from Settings › Capture (copy, save or both), then the
+        /// result goes to Quick access. True when the window may close.
+        #[qinvokable]
+        fn done(self: Pin<&mut EditorSession>) -> bool;
+        /// Save to `~/Pictures/Recap/<name>-edited.<ext>` (Ctrl+S). True on success.
         #[qinvokable]
         fn save(self: Pin<&mut EditorSession>) -> bool;
         /// Copy the composed PNG.
@@ -744,31 +748,53 @@ impl qobject::EditorSession {
         crate::qt_painter::compose(&flat, &self.b, self.export_scale as f64)
     }
 
+    fn done(mut self: Pin<&mut Self>) -> bool {
+        let Some(out) = self.as_mut().composed() else {
+            return false;
+        };
+        let (copy, save) = context::get()
+            .settings
+            .get()
+            .capture
+            .enter_action
+            .copy_save();
+        // Save first: if it fails the window stays open and shows the error.
+        let saved = if save {
+            match self.as_mut().write_file(&out) {
+                Some(s) => Some(s),
+                None => return false,
+            }
+        } else {
+            None
+        };
+        // The clipboard needs the focused window: set it before the window closes.
+        if copy && !self.as_mut().copy_frame(&out) {
+            return false;
+        }
+        let size = out.size().label();
+        let dest = match &saved {
+            Some((p, _)) => p.clone(),
+            None => self.planned_path().0,
+        };
+        let message = match (copy, saved.is_some()) {
+            (true, true) => format!("Copied {size} · saved to {}", naming::contract_tilde(&dest)),
+            (true, false) => format!("Copied {size} to clipboard"),
+            _ => format!("Saved to {}", naming::contract_tilde(&dest)),
+        };
+        println!("{message}");
+        self.as_mut().set_dirty(false);
+        let icon = if copy { "check" } else { "save" };
+        finished(out, dest, saved.map(|(_, b)| b), Some((message, icon)));
+        true
+    }
+
     fn save(mut self: Pin<&mut Self>) -> bool {
         let Some(out) = self.as_mut().composed() else {
             return false;
         };
-        let settings = context::get().settings.get();
-        let jpg = self.format.to_string() == "jpg";
-        let (fmt, ext) = if jpg { ("JPG", "jpg") } else { ("PNG", "png") };
-        let quality = if jpg {
-            settings.files.jpg_quality as i32
-        } else {
-            -1
-        };
-        let Some(bytes) = native::encode(&out, fmt, quality) else {
-            self.as_mut()
-                .toast(qs("Could not encode the image"), qs("warn"), qs("error"));
+        let Some((dest, bytes)) = self.as_mut().write_file(&out) else {
             return false;
         };
-        let stem = format!("{}-edited", stem_of(&self.name.to_string()));
-        let dest = naming::unique_path(&settings.files.screenshots_path(), &stem, ext);
-        if let Err(e) = fsutil::write_atomic(&dest, &bytes) {
-            eprintln!("recap: could not save {}: {e}", dest.display());
-            self.as_mut()
-                .toast(qs(&format!("Could not save: {e}")), qs("warn"), qs("error"));
-            return false;
-        }
         let msg = format!(
             "Saved {} → {}",
             out.size().label(),
@@ -777,7 +803,7 @@ impl qobject::EditorSession {
         println!("{msg}");
         self.as_mut().toast(qs(&msg), qs("save"), qs("ok"));
         self.as_mut().set_dirty(false);
-        finished(out, dest, bytes.len() as u64);
+        finished(out, dest, Some(bytes), None);
         true
     }
 
@@ -785,16 +811,62 @@ impl qobject::EditorSession {
         let Some(out) = self.as_mut().composed() else {
             return;
         };
-        if native::set_clipboard_image(&out) {
-            native::hold_clipboard();
+        if self.as_mut().copy_frame(&out) {
             let msg = format!("Copied {} to clipboard", out.size().label());
             self.as_mut().toast(qs(&msg), qs("copy"), qs("ok"));
+        }
+    }
+
+    /// `~/Pictures/Recap/<name>-edited.<ext>` (not taken yet) and the extension.
+    fn planned_path(&self) -> (PathBuf, &'static str) {
+        let ext = if self.format.to_string() == "jpg" {
+            "jpg"
+        } else {
+            "png"
+        };
+        let stem = format!("{}-edited", stem_of(&self.name.to_string()));
+        let dir = context::get().settings.get().files.screenshots_path();
+        (naming::unique_path(&dir, &stem, ext), ext)
+    }
+
+    /// Encode `out` in the chosen format and write it to [`Self::planned_path`]. Errors
+    /// are shown as a toast.
+    fn write_file(mut self: Pin<&mut Self>, out: &Frame) -> Option<(PathBuf, u64)> {
+        let (dest, ext) = self.planned_path();
+        let (fmt, quality) = if ext == "jpg" {
+            (
+                "JPG",
+                context::get().settings.get().files.jpg_quality as i32,
+            )
+        } else {
+            ("PNG", -1)
+        };
+        let Some(bytes) = native::encode(out, fmt, quality) else {
+            self.as_mut()
+                .toast(qs("Could not encode the image"), qs("warn"), qs("error"));
+            return None;
+        };
+        if let Err(e) = fsutil::write_atomic(&dest, &bytes) {
+            eprintln!("recap: could not save {}: {e}", dest.display());
+            self.as_mut()
+                .toast(qs(&format!("Could not save: {e}")), qs("warn"), qs("error"));
+            return None;
+        }
+        Some((dest, bytes.len() as u64))
+    }
+
+    /// Put `out` on the clipboard. False, with an error toast, when that fails.
+    fn copy_frame(mut self: Pin<&mut Self>, out: &Frame) -> bool {
+        if native::set_clipboard_image(out) {
+            native::hold_clipboard();
+            true
         } else {
             self.as_mut().toast(
                 qs("Could not copy to the clipboard"),
                 qs("warn"),
                 qs("error"),
             );
+            false
         }
     }
 
@@ -1008,8 +1080,15 @@ impl qobject::EditorSession {
 }
 
 /// An export finished: it goes to Quick access and History like any capture
-/// (architecture §05 › SessionEvent::CaptureFinished).
-fn finished(frame: Frame, path: PathBuf, bytes: u64) {
+/// (architecture §05 › SessionEvent::CaptureFinished). `path` is where it was saved, or,
+/// when it was only copied (`bytes` is `None`), the name it would be saved under.
+/// `toast` goes above the cards, for when the window closes (Done).
+fn finished(
+    frame: Frame,
+    path: PathBuf,
+    bytes: Option<u64>,
+    toast: Option<(String, &'static str)>,
+) {
     let settings = context::get().settings.get();
     let name = path
         .file_name()
@@ -1021,7 +1100,7 @@ fn finished(frame: Frame, path: PathBuf, bytes: u64) {
             let screen = c.quick_screen();
             let (id, pushed_out) = c.add_capture(
                 Capture::Image {
-                    path: Some(path.clone()),
+                    path: bytes.map(|_| path.clone()),
                     frame: frame.clone(),
                 },
                 name.clone(),
@@ -1029,18 +1108,27 @@ fn finished(frame: Frame, path: PathBuf, bytes: u64) {
                 screen,
             );
             crate::bridge::quick_access::discard_files(&pushed_out);
-            c.quick_mut(|q| q.mark_saved(id, path.clone(), bytes));
+            if let Some(bytes) = bytes {
+                c.quick_mut(|q| q.mark_saved(id, path.clone(), bytes));
+            }
+            if let Some((text, icon)) = toast {
+                c.push_quick_toast(text, icon);
+            }
             native::set_cards_shown(true);
             id
         })
     });
-    crate::history_jobs::add_screenshot(frame, Some((path, bytes)), name, move |entry| {
-        if let Some(card) = card {
-            // Linking happens on the GUI thread, where the controller lives.
-            windows::on_gui_thread(move || {
-                controller::with(|c| c.quick_mut(|q| q.set_history_id(card, entry)));
-            });
-        }
-    });
+    // Captures that were only copied are kept only if Settings says so.
+    if bytes.is_some() || settings.history.keep_copied {
+        let saved = bytes.map(|b| (path, b));
+        crate::history_jobs::add_screenshot(frame, saved, name, move |entry| {
+            if let Some(card) = card {
+                // Linking happens on the GUI thread, where the controller lives.
+                windows::on_gui_thread(move || {
+                    controller::with(|c| c.quick_mut(|q| q.set_history_id(card, entry)));
+                });
+            }
+        });
+    }
     windows::capture_finished();
 }

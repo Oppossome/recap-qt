@@ -3,8 +3,8 @@ import QtQuick.Controls.Basic
 import Recap
 
 // The Trimmer's side panel (FEATURES › 06 › Trim panel, Export as): Start / End fields,
-// Start here / End here, length; format and its options; audio tracks; the estimate and
-// Export.
+// Start here / End here, length; format and its options; audio tracks; the estimate. Done
+// in the top bar exports with these.
 Rectangle {
     id: panel
 
@@ -14,7 +14,6 @@ Rectangle {
     // A field has the keyboard: the window's shortcuts stand aside.
     readonly property bool typing: startField.field.activeFocus || endField.field.activeFocus
 
-    signal exportRequested()
     signal doneTyping()
 
     color: Theme.panelSolid
@@ -257,16 +256,6 @@ Rectangle {
                         font.pixelSize: 15
                         font.weight: Font.DemiBold
                     }
-                }
-                Item { width: 1; height: 14 }
-                Btn {
-                    width: parent.width
-                    height: 38
-                    primary: true
-                    iconName: "save"
-                    text: "Export " + panel.session.format.toUpperCase().replace("WEBM", "WebM")
-                    enabled: panel.session.loaded && panel.session.exportState !== "running"
-                    onClicked: panel.exportRequested()
                 }
             }
         }

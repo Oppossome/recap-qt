@@ -68,7 +68,7 @@ Each card shows an icon, the mode name, a one-line description and its key.
 - `Esc` returns to the menu.
 
 ### Pick colour
-- Hidden cursor with a **loupe**: 15×15 px area magnified to 154 px, with a pixel grid, the centre pixel outlined, and a swatch plus value label. The loupe flips to stay on screen.
+- Hidden cursor; a small **crosshair** (open centre) marks the pixel being picked, also during fine aim. A **loupe**: 15×15 px area magnified to 154 px, with a pixel grid, the centre pixel outlined, and a swatch plus value label. The loupe flips to stay on screen.
 - **`Shift` = fine aim:** the cursor moves at ¼ speed.
 - **Click** copies the colour and adds it to a **recent picks** strip (up to 8, newest first). Clicking a swatch copies it again.
 - **Format switch:** HEX / RGB / HSL (changes both copied values and labels).
@@ -104,9 +104,10 @@ Full-screen overlay on the frozen screen.
 |--------|----------|-----------|
 | Open in editor | `Ctrl+E` | Flattens the image and opens it in 03 Image editor |
 | Pin to screen | `Ctrl+P` | Pins the image as a floating window at the same place; drag to move, × to close |
-| Save | `Ctrl+S` | Saves PNG to `~/Pictures/Recap/Screenshot <timestamp>.png`, then goes to Quick access |
-| **Copy** (primary) | `Enter` / `Ctrl+C` | Copies PNG to clipboard ("Copied W × H"), then goes to Quick access |
+| **Done** (primary) | `Enter` | Does what Settings › Capture › *Enter key does* says (Copy, Save or Copy & save; Copy by default), then goes to Quick access |
 | Cancel | `Esc` | Back to region selection |
+
+- Without a button: `Ctrl+C` copies PNG to clipboard ("Copied W × H") and `Ctrl+S` saves PNG to `~/Pictures/Recap/Screenshot <timestamp>.png`; both then go to Quick access.
 
 - `Esc` order: deselect the selected annotation → back to region select → back to Capture menu.
 - Output: the region cropped from the frozen screen with annotations drawn on top, without selection handles.
@@ -119,7 +120,8 @@ A normal app window: top bar, tool rail on the left, canvas in the middle, Beaut
 
 ### Top bar
 - Brand ("Recap Editor"), file name and size.
-- **Open…** (file picker, images only), **Copy**, **Save** (primary).
+- **Open…** (file picker, images only), **Done** (primary, `Enter`): the composed image is copied and/or saved as Settings › Capture › *Enter key does* says, goes to Quick access, and the window closes.
+- Closing with unfinished changes asks: **Discard**, **Cancel**, **Done**.
 
 ### Loading images
 - Opens with the screenshot from the capture tool or Quick access.
@@ -153,11 +155,11 @@ Can be switched on and off; when off the controls are greyed out and the output 
 - **Aspect ratio:** Auto / 16:9 / 4:3 / 1:1 / 9:16. The canvas is enlarged (never cropped) to match, with the image centred.
 
 ### Export
-- **Format:** PNG / JPG (JPG quality 0.92). The button text updates to "Save PNG" / "Save JPG".
+- **Format:** PNG / JPG (JPG quality 0.92).
 - **Scale:** 1× / 2×.
 - Output size shown live (`Output W × H px`).
-- **Save image** → `~/Pictures/Recap/<name>-edited.<ext>`.
-- **Copy** (`Ctrl+C`, unless text is selected) copies the composed PNG. `Ctrl+S` saves.
+- Saved images go to `~/Pictures/Recap/<name>-edited.<ext>`.
+- Without a button: `Ctrl+C` (unless text is selected) copies the composed PNG and `Ctrl+S` saves; the window stays open.
 
 ---
 
@@ -237,7 +239,7 @@ An app window: top bar, preview + transport + timeline on the left, settings pan
 
 ### Top bar
 - Brand ("Recap Trim"), file name, `W × H · 30 fps · duration`.
-- **Cancel** (back to Quick access), **Export** (primary).
+- **Cancel** (back to Quick access), **Done** (primary, `Enter`, `Ctrl+S`): exports with the panel's settings to `~/Videos/Recap/`; when it finishes, the window closes and the file goes to Quick access.
 
 ### Preview
 - Video preview at the correct aspect ratio; click to play/pause.
@@ -281,11 +283,11 @@ An app window: top bar, preview + transport + timeline on the left, settings pan
 - GIF: **Frame rate** 10 / 15 / 24, **Width** 480 / 640 / 960.
 - **Audio:** System audio and Microphone toggles; unchecked tracks are left out. Disabled for GIF ("GIFs have no audio").
 - Live **estimated size** (based on length, format, quality and audio tracks).
-- Button text follows the format ("Export MP4").
 
 ### Export dialog
 - Progress dialog: `Exporting <FMT>`, `start → end · length`, progress bar, `Frame x / N`, %, **Cancel**.
-- When finished: file name `<name> (trimmed).<ext>`, size, "saved to ~/Videos/Recap", **Show in folder**, **Copy file**, **Done** (→ Quick access).
+- When finished, the window closes and `<name> (trimmed).<ext>` appears in Quick access, where it can be copied, saved elsewhere or dragged out.
+- If it fails: the error and **Close**.
 
 ---
 

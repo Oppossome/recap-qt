@@ -66,9 +66,13 @@ pub mod qobject {
         /// Make the window `object_name` a pinned layer surface at (`x`, `y`) on its screen.
         #[qinvokable]
         fn place_pin(self: &Windows, object_name: &QString, x: i32, y: i32) -> bool;
-        /// Move a pinned window (dragging it).
+        /// Move a pinned window (dropping it after a drag).
         #[qinvokable]
         fn move_pin(self: &Windows, object_name: &QString, x: i32, y: i32);
+        /// Make the window `object_name` the layer a pin is drawn in while dragged. False
+        /// without layer shell.
+        #[qinvokable]
+        fn place_pin_drag(self: &Windows, object_name: &QString) -> bool;
 
         /// QML: create an Editor window for request `request`.
         #[qsignal]
@@ -326,6 +330,10 @@ impl qobject::Windows {
 
     fn move_pin(&self, object_name: &QString, x: i32, y: i32) {
         native::move_layer_window(object_name, x, y);
+    }
+
+    fn place_pin_drag(&self, object_name: &QString) -> bool {
+        native::setup_layer_pin_drag(object_name)
     }
 
     fn pin_closed(self: Pin<&mut Self>, id: i32) {

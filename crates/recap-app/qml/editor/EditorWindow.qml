@@ -43,6 +43,12 @@ ApplicationWindow {
         Qt.callLater(win.destroy)
     }
 
+    // Done: what Enter does in Settings › Capture (copy, save or both), then the image
+    // goes to Quick access and the window closes.
+    function done() {
+        if (session.done()) closeNow()
+    }
+
     function closeNow() {
         closeConfirmed = true
         win.close()
@@ -150,8 +156,7 @@ ApplicationWindow {
                 spacing: 8
                 IconButton { iconName: "gear"; tip: "Settings   Ctrl+,"; onClicked: session.openSettings() }
                 Btn { iconName: "folder"; text: "Open…"; onClicked: openDialog.open() }
-                Btn { iconName: "copy"; text: "Copy"; enabled: session.hasImage; onClicked: session.copy() }
-                Btn { iconName: "save"; text: "Save"; primary: true; enabled: session.hasImage; onClicked: session.save() }
+                Btn { iconName: "check"; text: "Done"; primary: true; enabled: session.hasImage; onClicked: win.done() }
             }
         }
 
@@ -180,6 +185,8 @@ ApplicationWindow {
                 session.redo()
             } else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && session.cropping) {
                 session.applyCrop()
+            } else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && session.hasImage) {
+                win.done()
             } else if (e.key === Qt.Key_Escape) {
                 rail.closePopover()
                 session.escape()
@@ -347,12 +354,12 @@ ApplicationWindow {
                     x: 20; y: 20
                     width: parent.width - 40
                     spacing: 6
-                    Text { text: "Save changes?"; color: Theme.text; font.pixelSize: 15; font.weight: Font.DemiBold }
+                    Text { text: "Close without finishing?"; color: Theme.text; font.pixelSize: 15; font.weight: Font.DemiBold }
                     Text {
                         width: parent.width
                         wrapMode: Text.Wrap
                         color: Theme.muted
-                        text: session.name + " has changes that are not saved."
+                        text: session.name + " has changes that are not copied or saved."
                     }
                     Item { width: 1; height: 12 }
                     Row {
@@ -361,9 +368,9 @@ ApplicationWindow {
                         Btn { text: "Discard"; onClicked: win.closeNow() }
                         Btn { text: "Cancel"; onClicked: win.confirmingClose = false }
                         Btn {
-                            text: "Save"
+                            text: "Done"
                             primary: true
-                            onClicked: if (session.save()) win.closeNow()
+                            onClicked: win.done()
                         }
                     }
                 }

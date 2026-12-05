@@ -17,6 +17,28 @@ QtObject {
     // Pinned images: any number.
     property Component pinnedWindow: Component { PinnedWindow {} }
     property var pins: []
+    // One PinDragLayer per screen with pins, by screen index, with its pin count. It stays
+    // mapped while that screen has pins, so drags never open or close a surface.
+    property Component pinDragLayer: Component { PinDragLayer {} }
+    property var pinLayers: ({})
+
+    function pinLayerFor(screen) {
+        let entry = root.pinLayers[screen]
+        if (!entry) {
+            entry = { layer: root.pinDragLayer.createObject(null, { screenIndex: screen }), count: 0 }
+            root.pinLayers[screen] = entry
+        }
+        entry.count += 1
+        return entry.layer
+    }
+
+    function pinLayerDone(screen) {
+        const entry = root.pinLayers[screen]
+        if (!entry || --entry.count > 0) return
+        delete root.pinLayers[screen]
+        entry.layer.visible = false
+        entry.layer.destroy()
+    }
 
     property Connections daemon: Connections {
         target: Daemon
@@ -82,7 +104,12 @@ QtObject {
         function onCapturesChanged() { QuickAccess.sync() }
         function onShowSettings(section) { root.openSettings(section) }
         function onOpenPinned(id) {
-            const w = root.pinnedWindow.createObject(null, { pinId: id })
+            const info = JSON.parse(Windows.pinInfo(id) || "{}")
+            const screen = Math.min(info.screen || 0, Qt.application.screens.length - 1)
+            const w = root.pinnedWindow.createObject(null, {
+                pinId: id, dragLayer: root.pinLayerFor(screen)
+            })
+            w.closed.connect(() => root.pinLayerDone(screen))
             root.pins = root.pins.filter(p => p).concat([w])
         }
     }

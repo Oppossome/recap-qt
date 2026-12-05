@@ -43,6 +43,8 @@ const QML_FILES: &[&str] = &[
     "qml/settings/SettingsRow.qml",
     "qml/settings/KeyRecorder.qml",
     "qml/pins/PinnedWindow.qml",
+    "qml/pins/PinBody.qml",
+    "qml/pins/PinDragLayer.qml",
 ];
 const QML_SINGLETONS: &[&str] = &["qml/theme/Theme.qml"];
 

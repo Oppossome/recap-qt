@@ -77,8 +77,7 @@ pub mod qobject {
         #[qproperty(f64, export_progress, READ, NOTIFY)]
         /// `Frame x / N`.
         #[qproperty(QString, export_frames, READ, NOTIFY)]
-        /// The finished file's name, and `3.4 MB · saved to ~/Videos/Recap`.
-        #[qproperty(QString, export_file, READ, NOTIFY)]
+        /// Why the export failed.
         #[qproperty(QString, export_info, READ, NOTIFY)]
         type TrimmerSession = super::TrimmerSessionRust;
 
@@ -128,13 +127,9 @@ pub mod qobject {
         /// Check the running export (QML calls this every 100 ms while it runs).
         #[qinvokable]
         fn poll_export(self: Pin<&mut TrimmerSession>);
-        /// Close the finished/failed dialog.
+        /// Close the failed dialog.
         #[qinvokable]
         fn dismiss_export(self: Pin<&mut TrimmerSession>);
-        #[qinvokable]
-        fn show_in_folder(self: Pin<&mut TrimmerSession>);
-        #[qinvokable]
-        fn copy_file(self: Pin<&mut TrimmerSession>);
         /// Settings (gear): not built yet.
         #[qinvokable]
         fn open_settings(self: Pin<&mut TrimmerSession>);
@@ -182,7 +177,6 @@ pub struct TrimmerSessionRust {
     export_state: QString,
     export_progress: f64,
     export_frames: QString,
-    export_file: QString,
     export_info: QString,
 
     id: u32,
@@ -190,8 +184,6 @@ pub struct TrimmerSessionRust {
     info: Option<MediaInfo>,
     range: TrimRange,
     job: Option<ExportJob>,
-    /// The last finished export.
-    output: Option<PathBuf>,
 }
 
 impl Default for TrimmerSessionRust {
@@ -224,14 +216,12 @@ impl Default for TrimmerSessionRust {
             export_state: QString::from("idle"),
             export_progress: 0.0,
             export_frames: QString::default(),
-            export_file: QString::default(),
             export_info: QString::default(),
             id: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
             path: PathBuf::new(),
             info: None,
             range: TrimRange::new(0.0),
             job: None,
-            output: None,
         }
     }
 }
@@ -582,18 +572,13 @@ impl qobject::TrimmerSession {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                let dir = output
-                    .parent()
-                    .map(naming::contract_tilde)
-                    .unwrap_or_default();
-                println!("Exported {ext} to {}", naming::contract_tilde(&output));
+                println!(
+                    "Exported {ext} ({}) to {}",
+                    recap_core::capture::format_bytes(bytes),
+                    naming::contract_tilde(&output)
+                );
                 self.as_mut().set_export_progress(1.0);
-                self.as_mut().set_export_file(qs(&name));
-                self.as_mut().set_export_info(qs(&format!(
-                    "{} · saved to {dir}",
-                    recap_core::capture::format_bytes(bytes)
-                )));
-                self.as_mut().rust_mut().output = Some(output.clone());
+                // The window closes on "done"; the file goes to Quick access.
                 self.as_mut().set_export_state(qs("done"));
                 let msg = format!("Exported {name}");
                 crate::media_jobs::publish(output, kind, msg);
@@ -615,26 +600,6 @@ impl qobject::TrimmerSession {
     fn dismiss_export(mut self: Pin<&mut Self>) {
         if self.job.is_none() {
             self.as_mut().set_export_state(qs("idle"));
-        }
-    }
-
-    fn show_in_folder(mut self: Pin<&mut Self>) {
-        if let Some(p) = self.output.clone() {
-            crate::bridge::history::show_in_folder(&p);
-            let msg = format!(
-                "Opened {}",
-                p.parent().map(naming::contract_tilde).unwrap_or_default()
-            );
-            self.as_mut().toast(qs(&msg), qs("folder"), qs("ok"));
-        }
-    }
-
-    fn copy_file(mut self: Pin<&mut Self>) {
-        if let Some(p) = self.output.clone() {
-            native::set_clipboard_url(&qs(&quick_access::file_url(&p)));
-            native::hold_clipboard();
-            self.as_mut()
-                .toast(qs("Copied file to clipboard"), qs("copy"), qs("ok"));
         }
     }
 
@@ -678,6 +643,5 @@ setters! {
     set_export_state: export_state: QString => export_state_changed;
     set_export_progress: export_progress: f64 => export_progress_changed;
     set_export_frames: export_frames: QString => export_frames_changed;
-    set_export_file: export_file: QString => export_file_changed;
     set_export_info: export_info: QString => export_info_changed;
 }
