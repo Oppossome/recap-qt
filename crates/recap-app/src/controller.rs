@@ -1,20 +1,25 @@
 //! [`AppController`]: the overlay state machine (architecture §05). It owns the
-//! [`FrozenDesktop`] while an overlay is up and the region selection of each screen.
+//! [`FrozenDesktop`] while an overlay is up, the region selection of each screen and the
+//! annotations on the chosen region.
 //!
 //! Pure Rust and GUI-thread only. The `Overlay` bridge drives it and shows its state; the
-//! `FrozenScreen` items read the frames through [`with`].
+//! `FrozenScreen` and `AnnotationCanvas` items read from it through [`with`].
 //!
 //! ```text
 //! Idle ──start──▶ Freezing ──frozen──▶ Menu ──1──▶ Screenshot ──Copy/Save──▶ Idle
 //!                     │                 │  ◀──Esc──    │
-//!                     └──failed──▶ Idle └──Esc──▶ Idle  (Esc in edit phase: back to select)
+//!                     └──failed──▶ Idle └──Esc──▶ Idle  (Esc in edit phase: deselect the
+//!                                                        annotation, then back to select)
 //! ```
 
 use std::cell::RefCell;
 use std::sync::Arc;
 
+use recap_annotate::{
+    Annotator, ApproxMeasure, DisplayList, DrawOptions, Pt, RectF, Style, TextMeasure, Tool,
+};
 use recap_capture::WindowInfo;
-use recap_core::selection::{Phase, RegionSelect, SnapWindow};
+use recap_core::selection::{CursorHint, Phase, RegionSelect, SnapWindow};
 use recap_core::{Frame, FrozenDesktop, PxPoint, PxRect};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +74,8 @@ impl Mode {
 /// What `Esc` did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EscapeOutcome {
+    /// Typing was cancelled or the selected annotation deselected.
+    Annotation,
     /// A selection went back to region select.
     ReselectRegion,
     /// The capture tool closed; the menu is back.
@@ -88,6 +95,13 @@ pub struct AppController {
     menu_screen: usize,
     pointer_screen: Option<usize>,
     can_snap: bool,
+    /// Annotations on the active screen's region, from the moment it is chosen.
+    annotator: Option<Annotator>,
+    /// Tool, colour and stroke for the next annotator; follows the current one.
+    style: Style,
+    /// Bumped whenever anything the annotation canvas draws may have changed.
+    annotation_rev: u32,
+    measure: fn() -> Box<dyn TextMeasure>,
 }
 
 impl Default for AppController {
@@ -100,6 +114,10 @@ impl Default for AppController {
             menu_screen: 0,
             pointer_screen: None,
             can_snap: false,
+            annotator: None,
+            style: Style::default(),
+            annotation_rev: 0,
+            measure: || Box::new(ApproxMeasure),
         }
     }
 }
@@ -186,6 +204,7 @@ impl AppController {
         self.desktop = Some(Arc::new(desktop));
         self.generation = self.generation.wrapping_add(1);
         self.pointer_screen = None;
+        self.drop_annotator();
         self.state = OverlayState::Menu;
     }
 
@@ -200,6 +219,7 @@ impl AppController {
         self.selects.clear();
         self.generation = self.generation.wrapping_add(1);
         self.pointer_screen = None;
+        self.drop_annotator();
     }
 
     /// A mode card was chosen. Returns false for modes that are not built yet.
@@ -210,6 +230,7 @@ impl AppController {
         match mode {
             Mode::Screenshot => {
                 self.selects.iter_mut().for_each(RegionSelect::reset);
+                self.drop_annotator();
                 self.state = OverlayState::Screenshot;
                 true
             }
@@ -224,8 +245,14 @@ impl AppController {
                 EscapeOutcome::Cancelled
             }
             OverlayState::Screenshot => {
-                if let Some(i) = self.active_screen() {
+                if let Some(a) = &mut self.annotator
+                    && (a.cancel_text() || a.deselect())
+                {
+                    self.annotation_rev = self.annotation_rev.wrapping_add(1);
+                    EscapeOutcome::Annotation
+                } else if let Some(i) = self.active_screen() {
                     self.selects[i].reset();
+                    self.drop_annotator();
                     EscapeOutcome::ReselectRegion
                 } else {
                     self.state = OverlayState::Menu;
@@ -247,7 +274,8 @@ impl AppController {
         }
     }
 
-    pub fn pointer_moved(&mut self, screen: usize, p: PxPoint) {
+    /// Pointer motion on `screen`, with `shift` held or not (it constrains shapes).
+    pub fn pointer_moved(&mut self, screen: usize, p: PxPoint, shift: bool) {
         self.pointer_entered(screen);
         if self.state != OverlayState::Screenshot {
             return;
@@ -256,8 +284,19 @@ impl AppController {
             // While one screen has the selection, others only track the pointer.
             Some(a) if a != screen => {}
             _ => {
-                if let Some(s) = self.selects.get_mut(screen) {
-                    s.motion(p);
+                let Some(s) = self.selects.get_mut(screen) else {
+                    return;
+                };
+                let region_drag = s.is_dragging() && s.phase() == Phase::Edit;
+                // Without a drag this only tracks the pointer (handles, cursor).
+                s.motion(p);
+                if region_drag {
+                    self.bump_annotations();
+                } else if let Some(a) = &mut self.annotator
+                    && a.is_dragging()
+                {
+                    a.motion(Pt::from(p), shift);
+                    self.bump_annotations();
                 }
             }
         }
@@ -271,8 +310,35 @@ impl AppController {
             // Selections across monitors are not supported (§10): a press on another
             // screen is ignored while one has a region.
             Some(a) if a != screen => {}
+            Some(_) if self.selects[screen].phase() == Phase::Edit => self.edit_press(screen, p),
             _ => self.selects[screen].press(p),
         }
+    }
+
+    /// A press on the chosen region: handles resize it; with Select, empty space inside
+    /// moves it; everything else inside goes to the annotations.
+    fn edit_press(&mut self, screen: usize, p: PxPoint) {
+        let s = &mut self.selects[screen];
+        let Some(sel) = s.selection() else { return };
+        let Some(a) = &mut self.annotator else {
+            s.press(p);
+            return;
+        };
+        let pt = Pt::from(p);
+        if a.text_draft().is_some() {
+            // Clicking anywhere finishes the text being typed.
+            a.press(pt);
+        } else if s.handle_at(p).is_some() {
+            s.press(p);
+        } else if sel.contains(p) {
+            if a.tool() == Tool::Select && a.hit(pt).is_none() {
+                a.deselect();
+                s.press(p);
+            } else {
+                a.press(pt);
+            }
+        }
+        self.bump_annotations();
     }
 
     pub fn pointer_released(&mut self, screen: usize, p: PxPoint) {
@@ -283,6 +349,13 @@ impl AppController {
             && s.is_dragging()
         {
             s.release(p);
+            self.ensure_annotator();
+            self.bump_annotations();
+        } else if let Some(a) = &mut self.annotator
+            && a.is_dragging()
+        {
+            a.release();
+            self.bump_annotations();
         }
     }
 
@@ -293,17 +366,152 @@ impl AppController {
         }
         if let Some(s) = self.selects.get_mut(screen) {
             s.select_full();
+            self.ensure_annotator();
         }
     }
 
-    /// The chosen region cut from the frozen screen, ready to copy or save.
-    pub fn selected_frame(&self) -> Option<Frame> {
-        let i = self.active_screen()?;
-        let sel = self.selects[i].selection()?;
-        if self.selects[i].phase() != Phase::Edit {
-            return None;
+    /// The pointer shape for `screen`.
+    pub fn cursor(&self, screen: usize) -> CursorHint {
+        let Some(s) = self.selects.get(screen) else {
+            return CursorHint::Arrow;
+        };
+        let (Some(a), Some(p), Some(sel)) = (&self.annotator, s.pointer(), s.selection()) else {
+            return s.cursor();
+        };
+        if s.phase() != Phase::Edit || self.active_screen() != Some(screen) {
+            return s.cursor();
         }
+        if a.is_dragging() {
+            return if a.tool() == Tool::Select {
+                CursorHint::Move
+            } else {
+                CursorHint::Crosshair
+            };
+        }
+        if s.is_dragging() || s.handle_at(p).is_some() || !sel.contains(p) {
+            return s.cursor();
+        }
+        match a.tool() {
+            Tool::Select if a.hit(Pt::from(p)).is_some() => CursorHint::Move,
+            Tool::Select => CursorHint::Grab,
+            Tool::Text => CursorHint::Text,
+            _ => CursorHint::Crosshair,
+        }
+    }
+
+    /// The chosen region in local device pixels, once it is chosen.
+    fn chosen(&self) -> Option<(usize, PxRect)> {
+        let i = self.active_screen()?;
+        let s = &self.selects[i];
+        (s.phase() == Phase::Edit).then_some((i, s.selection()?))
+    }
+
+    /// The chosen region cut from the frozen screen, without annotations.
+    pub fn selected_frame(&self) -> Option<Frame> {
+        let (i, sel) = self.chosen()?;
         self.desktop.as_ref()?.screens.get(i)?.frame.crop(sel)
+    }
+
+    /// What to export: the region cut from the frozen screen, where it was, and the
+    /// annotations to draw over it (clean: no selection outline). Text still being typed is
+    /// committed first.
+    pub fn flatten(&mut self) -> Option<(Frame, PxRect, DisplayList)> {
+        if let Some(a) = &mut self.annotator
+            && a.commit_text()
+        {
+            self.bump_annotations();
+        }
+        let frame = self.selected_frame()?;
+        let (_, sel) = self.chosen()?;
+        let mut ops = DisplayList::new();
+        if let Some(a) = &self.annotator {
+            let opts = DrawOptions {
+                clip: Some(RectF::from(sel)),
+                clean: true,
+            };
+            a.draw(&mut ops, &opts);
+        }
+        Some((frame, sel, ops))
+    }
+
+    // ----- annotations ------------------------------------------------------------------
+
+    /// How text is measured in new annotators (Qt font metrics in the app).
+    pub fn set_text_measure(&mut self, measure: fn() -> Box<dyn TextMeasure>) {
+        self.measure = measure;
+    }
+
+    /// Style for the next region's annotations (settings defaults).
+    pub fn set_style(&mut self, style: Style) {
+        self.style = style;
+    }
+
+    /// The style in use: the annotator's, else the one the next annotator gets.
+    pub fn style(&self) -> Style {
+        self.annotator.as_ref().map_or(self.style, Annotator::style)
+    }
+
+    pub fn annotator(&self) -> Option<&Annotator> {
+        self.annotator.as_ref()
+    }
+
+    pub fn annotation_rev(&self) -> u32 {
+        self.annotation_rev
+    }
+
+    /// Change the annotations through `f`, if a region is chosen. Keeps the next style in
+    /// step and tells the canvas to redraw.
+    pub fn annotate<R>(&mut self, f: impl FnOnce(&mut Annotator) -> R) -> Option<R> {
+        let a = self.annotator.as_mut()?;
+        let r = f(a);
+        self.style = a.style();
+        self.bump_annotations();
+        Some(r)
+    }
+
+    /// What the canvas on `screen` draws: the annotations clipped to the region, plus the
+    /// selected shape's outline. Empty for other screens.
+    pub fn annotation_scene(&self, screen: usize) -> DisplayList {
+        let mut ops = DisplayList::new();
+        if let (Some(a), Some((i, sel))) = (&self.annotator, self.chosen())
+            && i == screen
+        {
+            let opts = DrawOptions {
+                clip: Some(RectF::from(sel)),
+                clean: false,
+            };
+            a.draw(&mut ops, &opts);
+        }
+        ops
+    }
+
+    fn bump_annotations(&mut self) {
+        self.annotation_rev = self.annotation_rev.wrapping_add(1);
+    }
+
+    /// A region was just chosen: start annotating it.
+    fn ensure_annotator(&mut self) {
+        if self.annotator.is_some() {
+            return;
+        }
+        let Some((i, _)) = self.chosen() else { return };
+        let Some(screen) = self.desktop.as_ref().and_then(|d| d.screens.get(i)) else {
+            return;
+        };
+        let base = screen.frame.clone();
+        let unit = screen.output.scale.0;
+        self.annotator = Some(
+            Annotator::new(self.style, unit, Some(base), &Tool::CAPTURE)
+                .with_measure((self.measure)()),
+        );
+        self.bump_annotations();
+    }
+
+    fn drop_annotator(&mut self) {
+        if let Some(a) = self.annotator.take() {
+            self.style = a.style();
+            self.bump_annotations();
+        }
     }
 }
 
@@ -395,7 +603,7 @@ mod tests {
         let mut c = in_screenshot();
         assert!(c.selected_frame().is_none());
         c.pointer_pressed(1, PxPoint::new(10, 10));
-        c.pointer_moved(1, PxPoint::new(40, 30));
+        c.pointer_moved(1, PxPoint::new(40, 30), false);
         assert!(c.selected_frame().is_none(), "not while dragging");
         c.pointer_released(1, PxPoint::new(40, 30));
         let f = c.selected_frame().unwrap();
@@ -422,9 +630,168 @@ mod tests {
         };
         c.frozen(desktop(), &[w], 0);
         c.choose_mode(Mode::Screenshot);
-        c.pointer_moved(1, PxPoint::new(20, 20));
+        c.pointer_moved(1, PxPoint::new(20, 20), false);
         let hovered = c.select(1).unwrap().hovered_window().unwrap();
         assert_eq!(hovered.rect, PxRect::new(10, 10, 50, 40));
         assert!(c.select(0).unwrap().hovered_window().is_none());
+    }
+
+    fn editing() -> AppController {
+        let mut c = in_screenshot();
+        c.pointer_pressed(0, PxPoint::new(10, 10));
+        c.pointer_moved(0, PxPoint::new(90, 70), false);
+        c.pointer_released(0, PxPoint::new(90, 70));
+        c
+    }
+
+    fn drag(c: &mut AppController, a: (i32, i32), b: (i32, i32)) {
+        c.pointer_pressed(0, PxPoint::new(a.0, a.1));
+        c.pointer_moved(0, PxPoint::new(b.0, b.1), false);
+        c.pointer_released(0, PxPoint::new(b.0, b.1));
+    }
+
+    #[test]
+    fn choosing_a_region_starts_annotating_with_the_style() {
+        let mut c = in_screenshot();
+        c.set_style(Style {
+            tool: Tool::Rect,
+            ..Style::default()
+        });
+        assert!(c.annotator().is_none());
+        c.select_full(0);
+        let a = c.annotator().unwrap();
+        assert_eq!(a.tool(), Tool::Rect);
+        assert_eq!(a.base().unwrap().size(), PxSize::new(100, 80));
+    }
+
+    #[test]
+    fn drags_inside_the_region_draw() {
+        let mut c = editing();
+        drag(&mut c, (20, 20), (60, 50));
+        assert_eq!(c.annotator().unwrap().shapes().len(), 1);
+        assert_eq!(
+            c.select(0).unwrap().selection(),
+            Some(PxRect::new(10, 10, 80, 60)),
+            "the region did not move"
+        );
+    }
+
+    #[test]
+    fn presses_outside_the_region_do_nothing() {
+        let mut c = editing();
+        drag(&mut c, (2, 2), (5, 75));
+        assert!(c.annotator().unwrap().shapes().is_empty());
+    }
+
+    #[test]
+    fn select_tool_on_empty_space_moves_the_region() {
+        let mut c = editing();
+        drag(&mut c, (20, 20), (60, 50));
+        c.annotate(|a| a.set_tool(Tool::Select));
+        drag(&mut c, (80, 20), (85, 25));
+        assert_eq!(
+            c.select(0).unwrap().selection(),
+            Some(PxRect::new(15, 15, 80, 60))
+        );
+        // Over the arrow: the arrow moves instead.
+        drag(&mut c, (40, 35), (45, 35));
+        assert_eq!(
+            c.select(0).unwrap().selection(),
+            Some(PxRect::new(15, 15, 80, 60))
+        );
+        let start = c.annotator().unwrap().shapes()[0].points[0];
+        assert_eq!(start, Pt::new(25.0, 20.0));
+    }
+
+    #[test]
+    fn handles_still_resize_while_annotating() {
+        let mut c = editing();
+        drag(&mut c, (90, 70), (95, 75));
+        assert_eq!(
+            c.select(0).unwrap().selection(),
+            Some(PxRect::new(10, 10, 85, 65))
+        );
+        assert!(c.annotator().unwrap().shapes().is_empty());
+    }
+
+    #[test]
+    fn escape_deselects_before_reselecting() {
+        let mut c = editing();
+        drag(&mut c, (20, 20), (60, 50));
+        c.annotate(|a| a.set_tool(Tool::Select));
+        c.pointer_pressed(0, PxPoint::new(40, 35));
+        c.pointer_released(0, PxPoint::new(40, 35));
+        assert!(c.annotator().unwrap().selected().is_some());
+        assert_eq!(c.escape(), EscapeOutcome::Annotation);
+        assert!(c.annotator().unwrap().selected().is_none());
+        assert_eq!(c.escape(), EscapeOutcome::ReselectRegion);
+        assert!(c.annotator().is_none());
+        assert_eq!(
+            c.style().tool,
+            Tool::Select,
+            "style carries to the next region"
+        );
+    }
+
+    #[test]
+    fn escape_cancels_typing_first() {
+        let mut c = editing();
+        c.annotate(|a| a.set_tool(Tool::Text));
+        c.pointer_pressed(0, PxPoint::new(30, 30));
+        c.pointer_released(0, PxPoint::new(30, 30));
+        assert!(c.annotator().unwrap().text_draft().is_some());
+        assert_eq!(c.escape(), EscapeOutcome::Annotation);
+        assert!(c.annotator().unwrap().text_draft().is_none());
+        assert!(c.annotator().unwrap().shapes().is_empty());
+    }
+
+    #[test]
+    fn flatten_commits_text_and_clips_to_region() {
+        let mut c = editing();
+        c.annotate(|a| a.set_tool(Tool::Text));
+        c.pointer_pressed(0, PxPoint::new(30, 30));
+        c.annotate(|a| a.set_text("hi"));
+        let (frame, sel, ops) = c.flatten().unwrap();
+        assert_eq!(frame.size(), PxSize::new(80, 60));
+        assert_eq!(sel, PxRect::new(10, 10, 80, 60));
+        assert_eq!(c.annotator().unwrap().shapes().len(), 1);
+        assert!(ops.ops.iter().any(|o| matches!(
+            o,
+            recap_annotate::Op::Clip(r) if *r == RectF::new(10.0, 10.0, 80.0, 60.0)
+        )));
+    }
+
+    #[test]
+    fn canvas_draws_only_on_the_active_screen() {
+        let mut c = editing();
+        drag(&mut c, (20, 20), (60, 50));
+        assert!(!c.annotation_scene(0).is_empty());
+        assert!(c.annotation_scene(1).is_empty());
+    }
+
+    #[test]
+    fn cursor_follows_tool_and_place() {
+        let mut c = editing();
+        c.pointer_moved(0, PxPoint::new(50, 40), false);
+        assert_eq!(c.cursor(0), CursorHint::Crosshair, "arrow tool inside");
+        c.pointer_moved(0, PxPoint::new(30, 2), false);
+        assert_eq!(c.cursor(0), CursorHint::Arrow, "outside the region");
+        c.pointer_moved(0, PxPoint::new(90, 70), false);
+        assert_eq!(c.cursor(0), CursorHint::ResizeDiagonalDown);
+        c.annotate(|a| a.set_tool(Tool::Text));
+        c.pointer_moved(0, PxPoint::new(50, 40), false);
+        assert_eq!(c.cursor(0), CursorHint::Text);
+        c.annotate(|a| a.set_tool(Tool::Select));
+        assert_eq!(c.cursor(0), CursorHint::Grab);
+    }
+
+    #[test]
+    fn revision_moves_with_changes() {
+        let mut c = editing();
+        let r0 = c.annotation_rev();
+        c.pointer_moved(0, PxPoint::new(50, 40), false);
+        assert_eq!(c.annotation_rev(), r0, "hovering redraws nothing");
+        drag(&mut c, (20, 20), (60, 50));
+        assert_ne!(c.annotation_rev(), r0);
     }
 }

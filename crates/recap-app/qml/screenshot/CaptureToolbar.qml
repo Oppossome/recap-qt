@@ -2,12 +2,17 @@ import QtQuick
 import QtQuick.Controls.Basic
 import Recap
 
-// The floating toolbar under the selection (FEATURES › 02 › Toolbar). Annotation tools
-// arrive with milestone 3; Open in editor and Pin come with their windows.
+// The floating toolbar under the selection (FEATURES › 02 › Toolbar): annotation tools,
+// colour & stroke, undo / redo, then the actions. Open in editor and Pin come with their
+// windows.
 Rectangle {
     id: root
 
     signal notBuilt(string what)
+
+    // Popovers open above the bar (it sits under the selection) or below it.
+    property alias popUp: tools.popUp
+    function closePopover() { tools.closePopover() }
 
     width: row.implicitWidth + 10
     height: row.implicitHeight + 10
@@ -19,6 +24,20 @@ Rectangle {
         id: row
         anchors.centerIn: parent
         spacing: 2
+
+        AnnotationTools {
+            id: tools
+            anchors.verticalCenter: parent.verticalCenter
+        }
+
+        Item { width: 4; height: 1 }
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            width: 1
+            height: 22
+            color: Theme.line2
+        }
+        Item { width: 4; height: 1 }
 
         IconButton {
             iconName: "edit"

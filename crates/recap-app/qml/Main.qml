@@ -14,24 +14,50 @@ QtObject {
 
     Component.onCompleted: Overlay.start()
 
-    // Dev only: `recap --grab out.png [screenshot]` renders the first screen's overlay to a
-    // PNG and quits. With `screenshot`, it first opens the capture tool and selects a region.
+    // Dev only: `recap --grab out.png [screenshot|annotate]` renders the first screen's
+    // overlay to a PNG and quits. `screenshot` first opens the capture tool and selects a
+    // region; `annotate` also draws one of each kind of annotation on it.
     readonly property int grabArg: Qt.application.arguments.indexOf("--grab")
     readonly property string grabMode: Qt.application.arguments[grabArg + 2] || "menu"
+
+    function grabDrag(tool, x0, y0, x1, y1) {
+        const w = root.overlays.objectAt(0)
+        Overlay.setTool(tool)
+        Overlay.pointerPressed(0, w.width * x0, w.height * y0)
+        Overlay.pointerMoved(0, w.width * (x0 + x1) / 2, w.height * (y0 + y1) / 2, false)
+        Overlay.pointerMoved(0, w.width * x1, w.height * y1, false)
+        Overlay.pointerReleased(0, w.width * x1, w.height * y1)
+    }
+
+    function grabSetup() {
+        if (root.grabMode !== "menu") {
+            Overlay.chooseMode("screenshot")
+            root.grabDrag("arrow", 0.25, 0.3, 0.6, 0.62)
+        }
+        if (root.grabMode === "annotate") {
+            root.grabDrag("arrow", 0.3, 0.35, 0.42, 0.45)
+            Overlay.setColour("#3fa7ff")
+            root.grabDrag("rect", 0.44, 0.34, 0.56, 0.44)
+            Overlay.setStrokeSize(8)
+            root.grabDrag("highlighter", 0.3, 0.5, 0.5, 0.5)
+            root.grabDrag("pixelate", 0.5, 0.48, 0.58, 0.58)
+            Overlay.setColour("#ffd23f")
+            root.grabDrag("step", 0.28, 0.33, 0.28, 0.33)
+            root.grabDrag("step", 0.32, 0.56, 0.32, 0.56)
+            root.grabDrag("text", 0.36, 0.55, 0.36, 0.55)
+            Overlay.setDraftText("Annotated")
+            Overlay.commitText()
+        }
+        root.grabTimer.start()
+    }
 
     property Connections grabber: Connections {
         target: Overlay
         enabled: root.grabArg > 0
+        // Deferred: chooseMode changes the state again from inside this handler.
         function onStateChanged() {
-            if (Overlay.state === "menu" && root.grabMode === "screenshot") {
-                Overlay.chooseMode("screenshot")
-                const w = root.overlays.objectAt(0)
-                Overlay.pointerPressed(0, w.width * 0.25, w.height * 0.3)
-                Overlay.pointerMoved(0, w.width * 0.6, w.height * 0.62)
-                Overlay.pointerReleased(0, w.width * 0.6, w.height * 0.62)
-            }
-            if (Overlay.state === "menu" || Overlay.state === "screenshot")
-                root.grabTimer.start()
+            if (Overlay.state === "menu" && !root.grabTimer.running)
+                Qt.callLater(root.grabSetup)
         }
     }
 

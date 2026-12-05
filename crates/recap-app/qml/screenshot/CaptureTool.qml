@@ -21,14 +21,27 @@ Item {
     readonly property color dim: Qt.rgba(6 / 255, 8 / 255, 14 / 255, editing ? 0.55 : 0.5)
     readonly property color outline: "#a99dff"
 
+    // Back to the tool after typing, so shortcuts work again.
+    readonly property bool typing: editing && Overlay.textEditing
+    onTypingChanged: if (!typing && visible) forceActiveFocus()
+
     Keys.onPressed: (e) => {
         const ctrl = e.modifiers & Qt.ControlModifier
+        const shift = e.modifiers & Qt.ShiftModifier
+        const alt = e.modifiers & Qt.AltModifier
         if (e.key === Qt.Key_Escape) {
+            bar.closePopover()
             Overlay.escape()
         } else if (e.key === Qt.Key_Space && Overlay.activeScreen < 0) {
             Overlay.selectFull(Overlay.pointerScreen >= 0 ? Overlay.pointerScreen : screenIndex)
         } else if (!editing) {
             return
+        } else if ((e.key === Qt.Key_Delete || e.key === Qt.Key_Backspace) && Overlay.shapeSelected) {
+            Overlay.deleteSelected()
+        } else if (ctrl && e.key === Qt.Key_Z) {
+            if (shift) Overlay.redo(); else Overlay.undo()
+        } else if (ctrl && e.key === Qt.Key_Y) {
+            Overlay.redo()
         } else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) {
             Overlay.confirm()
         } else if (ctrl && e.key === Qt.Key_C) {
@@ -39,6 +52,8 @@ Item {
             tool.notBuilt("The editor")
         } else if (ctrl && e.key === Qt.Key_P) {
             tool.notBuilt("Pin to screen")
+        } else if (!ctrl && !alt && e.text.length === 1 && Overlay.toolKey(e.text)) {
+            bar.closePopover()
         } else {
             return
         }
@@ -54,6 +69,14 @@ Item {
         Rectangle { color: tool.dim; visible: !parent.none; x: 0; y: parent.h.y + parent.h.height; width: parent.width; height: parent.height - y }
         Rectangle { color: tool.dim; visible: !parent.none; x: 0; y: parent.h.y; width: parent.h.x; height: parent.h.height }
         Rectangle { color: tool.dim; visible: !parent.none; x: parent.h.x + parent.h.width; y: parent.h.y; width: parent.width - x; height: parent.h.height }
+    }
+
+    // Annotations, clipped to the selection (drawn by Rust, see AnnotationCanvas).
+    AnnotationCanvas {
+        anchors.fill: parent
+        visible: tool.hasSelection
+        screenIndex: tool.screenIndex
+        revision: Overlay.annotationRev
     }
 
     // Crosshair guides follow the pointer until a region exists.
@@ -122,9 +145,17 @@ Item {
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton
         cursorShape: Overlay.cursor
-        onPositionChanged: (m) => Overlay.pointerMoved(tool.screenIndex, m.x, m.y)
-        onPressed: (m) => Overlay.pointerPressed(tool.screenIndex, m.x, m.y)
+        onPositionChanged: (m) => Overlay.pointerMoved(tool.screenIndex, m.x, m.y,
+                                                       (m.modifiers & Qt.ShiftModifier) !== 0)
+        onPressed: (m) => {
+            bar.closePopover()
+            Overlay.pointerPressed(tool.screenIndex, m.x, m.y)
+        }
         onReleased: (m) => Overlay.pointerReleased(tool.screenIndex, m.x, m.y)
+    }
+
+    TextEditor {
+        active: tool.typing
     }
 
     HintBar {
@@ -143,10 +174,13 @@ Item {
         readonly property real m: 10
         readonly property real below: tool.sel.y + tool.sel.height + m
         readonly property real above: tool.sel.y - height - m - 26
+        readonly property bool fitsBelow: below + height <= tool.height - 8
         x: Math.max(8, Math.min(tool.width - width - 8, tool.sel.x + tool.sel.width / 2 - width / 2))
-        y: below + height <= tool.height - 8 ? below
+        y: fitsBelow ? below
             : above >= 8 ? above
             : tool.sel.y + tool.sel.height - height - m
+        // Popovers open towards the selection: up from below it, down from above it.
+        popUp: fitsBelow || above < 8
         onNotBuilt: (what) => tool.notBuilt(what)
     }
 }

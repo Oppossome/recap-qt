@@ -700,9 +700,17 @@ dependencies = [
  "cxx-qt-build",
  "cxx-qt-lib",
  "qt-build-utils",
+ "recap-annotate",
  "recap-capture",
  "recap-core",
  "tokio",
+]
+
+[[package]]
+name = "recap-annotate"
+version = "0.1.0"
+dependencies = [
+ "recap-core",
 ]
 
 [[package]]

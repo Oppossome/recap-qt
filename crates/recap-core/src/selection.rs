@@ -88,6 +88,10 @@ pub enum CursorHint {
     ResizeDiagonalUp,
     Grab,
     Grabbing,
+    /// Over an annotation that can be moved.
+    Move,
+    /// The Text tool.
+    Text,
 }
 
 /// An application window that a click can snap to, in the same local device pixels.

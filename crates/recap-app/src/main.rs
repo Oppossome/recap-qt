@@ -3,6 +3,7 @@
 mod bridge;
 mod context;
 mod controller;
+mod qt_painter;
 
 use bridge::native;
 
@@ -49,6 +50,8 @@ fn main() {
         QGuiApplication::set_desktop_file_name(&QString::from("recap"));
     }
     native::init_application();
+    // Text annotations are measured with the font they are drawn in.
+    controller::with(|c| c.set_text_measure(qt_painter::qt_measure));
 
     let mut engine = QQmlApplicationEngine::new();
     if let Some(mut engine) = engine.as_mut() {

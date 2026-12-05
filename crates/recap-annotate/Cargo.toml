@@ -1,0 +1,10 @@
+[package]
+name = "recap-annotate"
+description = "Annotation model for Recap: shapes, tools, hit-testing, undo/redo, Painter trait"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+recap-core.workspace = true

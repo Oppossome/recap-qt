@@ -15,11 +15,15 @@ const QML_FILES: &[&str] = &[
     "qml/capture/OverlayWindow.qml",
     "qml/screenshot/CaptureTool.qml",
     "qml/screenshot/CaptureToolbar.qml",
+    "qml/screenshot/AnnotationTools.qml",
+    "qml/screenshot/StylePopover.qml",
+    "qml/screenshot/TextEditor.qml",
 ];
 const QML_SINGLETONS: &[&str] = &["qml/theme/Theme.qml"];
 
 // All bridges must sit in one directory (cxx-qt-build, QTBUG-93443).
 const BRIDGES: &[&str] = &[
+    "src/bridge/annotation_canvas.rs",
     "src/bridge/frozen_screen.rs",
     "src/bridge/overlay.rs",
     "src/bridge/settings.rs",

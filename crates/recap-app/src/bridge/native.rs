@@ -32,6 +32,64 @@ pub mod ffi {
         fn set_clipboard_image(rgba: &[u8], width: i32, height: i32) -> bool;
         #[namespace = "recap"]
         fn quit_when_clipboard_lost();
+
+        include!("cxx-qt-lib/qpainter.h");
+        type QPainter = cxx_qt_lib::QPainter;
+
+        #[namespace = "recap"]
+        #[allow(clippy::too_many_arguments)]
+        fn paint_stroke(
+            painter: Pin<&mut QPainter>,
+            path: &[f64],
+            argb: u32,
+            width: f64,
+            round_cap: bool,
+            dash_on: f64,
+            dash_off: f64,
+        );
+        #[namespace = "recap"]
+        fn paint_fill(painter: Pin<&mut QPainter>, path: &[f64], argb: u32);
+        #[namespace = "recap"]
+        #[allow(clippy::too_many_arguments)]
+        fn paint_text(
+            painter: Pin<&mut QPainter>,
+            x: f64,
+            y: f64,
+            w: f64,
+            h: f64,
+            centre: bool,
+            px: f64,
+            weight: i32,
+            text: &str,
+            argb: u32,
+        );
+        #[namespace = "recap"]
+        #[allow(clippy::too_many_arguments)]
+        fn paint_image(
+            painter: Pin<&mut QPainter>,
+            x: f64,
+            y: f64,
+            w: f64,
+            h: f64,
+            rgba: &[u8],
+            width: i32,
+            height: i32,
+        );
+        #[namespace = "recap"]
+        fn paint_clip(painter: Pin<&mut QPainter>, x: f64, y: f64, w: f64, h: f64);
+        #[namespace = "recap"]
+        fn paint_scale(painter: Pin<&mut QPainter>, s: f64);
+        #[namespace = "recap"]
+        fn paint_translate(painter: Pin<&mut QPainter>, dx: f64, dy: f64);
+        #[namespace = "recap"]
+        fn text_width(text: &str, px: f64, weight: i32) -> f64;
+
+        #[namespace = "recap"]
+        type ImageCanvas;
+        #[namespace = "recap"]
+        fn image_canvas_new(rgba: &mut [u8], width: i32, height: i32) -> UniquePtr<ImageCanvas>;
+        #[namespace = "recap"]
+        fn image_canvas_painter(canvas: Pin<&mut ImageCanvas>) -> Pin<&mut QPainter>;
     }
 }
 

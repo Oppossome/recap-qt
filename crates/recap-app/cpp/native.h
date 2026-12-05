@@ -4,8 +4,12 @@
 
 #include <cstdint>
 
+#include <memory>
+
 #include <QtCore/QRect>
 #include <QtCore/QString>
+#include <QtGui/QImage>
+#include <QtGui/QPainter>
 
 #include "rust/cxx.h"
 
@@ -29,5 +33,32 @@ double screen_scale(int32_t index);
 bool set_clipboard_image(rust::Slice<const uint8_t> rgba, int32_t width, int32_t height);
 // Quit once another app takes the clipboard: on Wayland the data lives in this process.
 void quit_when_clipboard_lost();
+
+// Annotation painting (recap_annotate::Painter over QPainter, src/qt_painter.rs).
+// Paths arrive flat: opcode then coordinates (recap_annotate::Path::encode).
+void paint_stroke(QPainter& painter, rust::Slice<const double> path, uint32_t argb, double width,
+    bool round_cap, double dash_on, double dash_off);
+// Even-odd fill.
+void paint_fill(QPainter& painter, rust::Slice<const double> path, uint32_t argb);
+void paint_text(QPainter& painter, double x, double y, double w, double h, bool centre, double px,
+    int32_t weight, rust::Str text, uint32_t argb);
+// Nearest-neighbour: pixelate draws a few big pixels.
+void paint_image(QPainter& painter, double x, double y, double w, double h,
+    rust::Slice<const uint8_t> rgba, int32_t width, int32_t height);
+void paint_clip(QPainter& painter, double x, double y, double w, double h);
+void paint_scale(QPainter& painter, double s);
+void paint_translate(QPainter& painter, double dx, double dy);
+// Advance width of one line in the annotation font.
+double text_width(rust::Str text, double px, int32_t weight);
+
+// A QPainter drawing straight into an RGBA8 buffer owned by Rust. The buffer must outlive
+// the canvas; painting ends when the canvas is destroyed.
+struct ImageCanvas {
+    ImageCanvas(uint8_t* data, int width, int height);
+    QImage image;
+    QPainter painter;
+};
+std::unique_ptr<ImageCanvas> image_canvas_new(rust::Slice<uint8_t> rgba, int32_t width, int32_t height);
+QPainter& image_canvas_painter(ImageCanvas& canvas);
 
 } // namespace recap
