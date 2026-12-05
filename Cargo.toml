@@ -18,11 +18,14 @@ tokio = { version = "1", features = ["sync"] }
 tempfile = "3"
 jiff = "1"
 png = "0.18"
-ashpd = { version = "0.14", default-features = false, features = ["tokio", "screenshot"] }
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "screenshot", "screencast"] }
+pipewire = "0.9"
+libc = "0.2"
 recap-capture = { path = "crates/recap-capture" }
 recap-annotate = { path = "crates/recap-annotate" }
 recap-beautify = { path = "crates/recap-beautify" }
 recap-ocr = { path = "crates/recap-ocr" }
+recap-media = { path = "crates/recap-media" }
 cxx = "1"
 cxx-qt = "0.10"
 cxx-qt-lib = { version = "0.10", features = ["qt_full"] }

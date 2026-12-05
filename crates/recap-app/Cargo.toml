@@ -16,6 +16,7 @@ recap-capture.workspace = true
 recap-annotate.workspace = true
 recap-beautify.workspace = true
 recap-ocr.workspace = true
+recap-media.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 jiff.workspace = true
 cxx.workspace = true

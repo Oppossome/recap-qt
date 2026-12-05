@@ -7,10 +7,13 @@
 //! | [`portal::PortalBackend`] (KDE, GNOME, Hyprland, fallback) | Portal Screenshot | none |
 //! | [`test_pattern::TestBackend`] (offscreen, CI, `RECAP_BACKEND=test`) | synthetic desktop | its fake windows |
 //!
-//! The wlroots backend (wlr-screencopy, compositor IPC for windows) and `screencast()` for
-//! recording come in later milestones.
+//! Recording reads live frames through [`CaptureBackend::screencast`]: the ScreenCast portal
+//! and PipeWire, or a moving test pattern. The wlroots backend (wlr-screencopy, compositor
+//! IPC for windows) comes later.
 
 pub mod portal;
+mod portal_cast;
+pub mod screencast;
 pub mod test_pattern;
 
 use std::sync::Arc;
@@ -43,6 +46,8 @@ pub enum CaptureError {
     NoScreens,
     #[error("screen capture was not allowed")]
     Denied,
+    #[error("this desktop cannot record the screen")]
+    Unsupported,
     #[error("screenshot portal: {0}")]
     Portal(String),
     #[error("could not read the screenshot: {0}")]
@@ -64,6 +69,15 @@ pub trait CaptureBackend: Send + Sync {
     /// tell us; the capture tool then skips snapping.
     fn windows(&self) -> Result<Vec<WindowInfo>, CaptureError> {
         Ok(Vec::new())
+    }
+
+    /// Start reading the live screens for recording (04). May ask the user first (portal
+    /// dialog). Blocking: call it off the GUI thread. Dropping the result ends the cast.
+    fn screencast(
+        &self,
+        _screens: &[ScreenLayout],
+    ) -> Result<Box<dyn screencast::Screencast>, CaptureError> {
+        Err(CaptureError::Unsupported)
     }
 }
 

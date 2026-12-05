@@ -87,6 +87,90 @@ impl CaptureBackend for TestBackend {
     fn windows(&self) -> Result<Vec<WindowInfo>, CaptureError> {
         Ok(self.windows.lock().unwrap().clone())
     }
+
+    /// The test desktop, live: a square moves across it at 30 fps.
+    fn screencast(
+        &self,
+        screens: &[ScreenLayout],
+    ) -> Result<Box<dyn crate::screencast::Screencast>, CaptureError> {
+        let desktop = self.freeze(screens)?;
+        Ok(Box::new(TestCast::start(desktop)))
+    }
+}
+
+/// A synthetic screencast for CI and development.
+struct TestCast {
+    sink: std::sync::Arc<crate::screencast::CropSink>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl TestCast {
+    fn start(desktop: FrozenDesktop) -> Self {
+        use crate::screencast::{CropSink, PixelFormat};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let sink = CropSink::new(desktop.screens.len());
+        for (i, s) in desktop.screens.iter().enumerate() {
+            sink.set_size(i, s.frame.size());
+        }
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let thread = std::thread::Builder::new()
+            .name("recap-testcast".into())
+            .spawn({
+                let (sink, stop) = (sink.clone(), stop.clone());
+                move || {
+                    let mut n: u32 = 0;
+                    while !stop.load(Ordering::Relaxed) {
+                        if let Some(crop) = sink.crop()
+                            && let Some(screen) = desktop.screens.get(crop.screen)
+                        {
+                            let f = &screen.frame;
+                            let mut data = f.data().to_vec();
+                            // A 60 px square sweeping across, so frames differ.
+                            let side = 60u32.min(f.width()).min(f.height());
+                            let x0 = (n * 8) % (f.width() - side + 1);
+                            let y0 = (f.height() - side) / 2;
+                            for y in y0..y0 + side {
+                                for x in x0..x0 + side {
+                                    let i = y as usize * f.stride() + x as usize * 4;
+                                    data[i..i + 4].copy_from_slice(&[255, 77, 94, 255]);
+                                }
+                            }
+                            sink.offer(crop.screen, f.size(), f.stride(), PixelFormat::Rgba, &data);
+                            n = n.wrapping_add(1);
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(33));
+                    }
+                }
+            })
+            .expect("test screencast thread");
+        Self {
+            sink,
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl crate::screencast::Screencast for TestCast {
+    fn sizes(&self) -> Vec<Option<PxSize>> {
+        self.sink.sizes()
+    }
+    fn set_crop(&self, crop: Option<crate::screencast::Crop>) {
+        self.sink.set_crop(crop);
+    }
+    fn latest(&self) -> Option<std::sync::Arc<crate::screencast::VideoFrame>> {
+        self.sink.latest()
+    }
+}
+
+impl Drop for TestCast {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
 }
 
 /// Draw one screen. Returns the frame and its windows (local device pixels, topmost first).

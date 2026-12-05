@@ -416,11 +416,11 @@ impl qobject::History {
     fn copy(mut self: Pin<&mut Self>, id: i32) {
         let Some(e) = self.entry(id) else { return };
         if e.kind != CaptureKind::Screenshot {
-            self.as_mut().toast(
-                qs("Copying recordings comes with recording"),
-                qs("info"),
-                qs("info"),
-            );
+            // Recordings and GIFs are copied as files.
+            native::set_clipboard_url(&qs(&url(&e.path)));
+            native::hold_clipboard();
+            self.as_mut()
+                .toast(qs("Copied file to clipboard"), qs("copy"), qs("ok"));
             return;
         }
         let frame = std::fs::read(&e.path)

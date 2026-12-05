@@ -23,8 +23,10 @@ use recap_annotate::{
 use recap_capture::WindowInfo;
 use recap_core::quick_access::{Card, CardId, QuickAccessList};
 use recap_core::selection::{CursorHint, Phase, RegionSelect, SnapWindow};
-use recap_core::{Capture, Frame, FrozenDesktop, PxPoint, PxRect};
+use recap_core::{Capture, Frame, FrozenDesktop, PxPoint, PxRect, PxSize};
 use recap_ocr::OcrResult;
+
+use crate::recording::{RecPhase, RecordSession};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayState {
@@ -36,6 +38,8 @@ pub enum OverlayState {
     Ocr,
     /// Pick colour, in place over the frozen screens.
     Colour,
+    /// Recording over the live screens (see [`RecordSession`] for its phases).
+    Record,
 }
 
 impl OverlayState {
@@ -47,6 +51,7 @@ impl OverlayState {
             OverlayState::Screenshot => "screenshot",
             OverlayState::Ocr => "ocr",
             OverlayState::Colour => "colour",
+            OverlayState::Record => "record",
         }
     }
 }
@@ -114,6 +119,8 @@ pub enum EscapeOutcome {
     BackToMenu,
     /// The overlay closed; screens are unfrozen.
     Cancelled,
+    /// Recording: the recording is thrown away and the area chosen again.
+    Discard,
     Ignored,
 }
 
@@ -138,6 +145,9 @@ pub struct AppController {
     quick_screen: usize,
     quick_toast: Option<(String, &'static str)>,
     ocr: OcrSelect,
+    record: RecordSession,
+    /// Windows reported at the last freeze, global device px (snapping while recording).
+    windows: Vec<WindowInfo>,
 }
 
 impl Default for AppController {
@@ -158,6 +168,8 @@ impl Default for AppController {
             quick_screen: 0,
             quick_toast: None,
             ocr: OcrSelect::default(),
+            record: RecordSession::new(),
+            windows: Vec::new(),
         }
     }
 }
@@ -201,6 +213,11 @@ impl AppController {
                 .or(self.pointer_screen)
                 .unwrap_or(self.menu_screen),
             OverlayState::Ocr if self.ocr.rect.is_some() => self.ocr.screen,
+            OverlayState::Record => self
+                .record
+                .active_screen()
+                .or(self.pointer_screen)
+                .unwrap_or(self.menu_screen),
             OverlayState::Ocr | OverlayState::Colour => {
                 self.pointer_screen.unwrap_or(self.menu_screen)
             }
@@ -244,6 +261,7 @@ impl AppController {
             })
             .collect();
         self.can_snap = !windows.is_empty();
+        self.windows = windows.to_vec();
         self.menu_screen = menu_screen.min(desktop.screens.len().saturating_sub(1));
         self.desktop = Some(Arc::new(desktop));
         self.generation = self.generation.wrapping_add(1);
@@ -264,6 +282,7 @@ impl AppController {
         self.generation = self.generation.wrapping_add(1);
         self.pointer_screen = None;
         self.drop_annotator();
+        self.record = RecordSession::new();
     }
 
     /// A mode card was chosen. Returns false for modes that are not built yet.
@@ -290,7 +309,11 @@ impl AppController {
                 self.state = OverlayState::Colour;
                 true
             }
-            Mode::Record => false,
+            Mode::Record => {
+                self.record = RecordSession::new();
+                self.state = OverlayState::Record;
+                true
+            }
         }
     }
 
@@ -320,6 +343,21 @@ impl AppController {
                 self.state = OverlayState::Menu;
                 EscapeOutcome::BackToMenu
             }
+            OverlayState::Record => match self.record.phase {
+                RecPhase::Starting | RecPhase::Select => {
+                    self.close();
+                    EscapeOutcome::Cancelled
+                }
+                RecPhase::Countdown => {
+                    self.record.reselect();
+                    EscapeOutcome::ReselectRegion
+                }
+                RecPhase::Live | RecPhase::Paused => {
+                    self.record.reselect();
+                    EscapeOutcome::Discard
+                }
+                RecPhase::Saving => EscapeOutcome::Ignored,
+            },
             OverlayState::Idle | OverlayState::Freezing => EscapeOutcome::Ignored,
         }
     }
@@ -493,6 +531,72 @@ impl AppController {
             a.draw(&mut ops, &opts);
         }
         Some((frame, sel, ops))
+    }
+
+    // ----- Recording --------------------------------------------------------------------
+
+    pub fn record(&self) -> &RecordSession {
+        &self.record
+    }
+
+    pub fn record_mut(&mut self) -> &mut RecordSession {
+        &mut self.record
+    }
+
+    /// The screencast is running: `sizes[i]` is the frame size of screen `i`, `None` for
+    /// screens that are not shared. Windows are moved into each screen's pixels.
+    pub fn record_cast_ready(&mut self, sizes: &[Option<PxSize>]) {
+        let screens = self
+            .desktop
+            .as_ref()
+            .map(|d| d.screens.clone())
+            .unwrap_or_default();
+        let mut scales = Vec::new();
+        let mut windows = Vec::new();
+        for (i, size) in sizes.iter().enumerate() {
+            let Some(s) = screens.get(i) else {
+                scales.push(1.0);
+                windows.push(Vec::new());
+                continue;
+            };
+            let g = s.output.geometry;
+            // The cast may have a different resolution than the screenshot.
+            let k = size.map_or(1.0, |sz| sz.width as f64 / g.width.max(1) as f64);
+            scales.push(s.output.scale.0 * k);
+            windows.push(
+                self.windows
+                    .iter()
+                    .map(|w| {
+                        let r = w.rect.translated(-g.x, -g.y);
+                        SnapWindow {
+                            rect: PxRect::new(
+                                (r.x as f64 * k).round() as i32,
+                                (r.y as f64 * k).round() as i32,
+                                (r.width as f64 * k).round() as u32,
+                                (r.height as f64 * k).round() as u32,
+                            ),
+                            title: w.title.clone(),
+                        }
+                    })
+                    .collect(),
+            );
+        }
+        self.record.cast_ready(sizes, &scales, windows);
+    }
+
+    /// The screens could not be shared: back to the Capture menu (still frozen).
+    pub fn record_failed(&mut self) {
+        if self.state == OverlayState::Record {
+            self.record = RecordSession::new();
+            self.state = OverlayState::Menu;
+        }
+    }
+
+    /// Device pixels per logical pixel of the shared `screen`.
+    pub fn record_scale(&self, screen: usize) -> f64 {
+        self.record
+            .scale(screen)
+            .unwrap_or_else(|| self.scale(screen))
     }
 
     // ----- Grab text and Pick colour --------------------------------------------------------
@@ -762,15 +866,6 @@ mod tests {
         c.pointer_entered(0);
         assert_eq!(c.menu_screen(), 1);
         assert_eq!(c.focus_screen(), 0, "focus follows the pointer in the tool");
-    }
-
-    #[test]
-    fn unbuilt_modes_stay_in_menu() {
-        let mut c = AppController::default();
-        c.begin_freeze();
-        c.frozen(desktop(), &[], 0);
-        assert!(!c.choose_mode(Mode::Record));
-        assert_eq!(c.state(), OverlayState::Menu);
     }
 
     #[test]
@@ -1077,5 +1172,57 @@ mod tests {
         let c = in_mode(Mode::Colour);
         assert_eq!(c.pixel(0, PxPoint::new(5, 5)), Some([1, 2, 3, 255]));
         assert_eq!(c.pixel(0, PxPoint::new(500, 5)), None);
+    }
+
+    fn recording() -> AppController {
+        let mut c = in_mode(Mode::Record);
+        assert_eq!(c.record().phase, RecPhase::Starting);
+        c.record_cast_ready(&[Some(PxSize::new(100, 80)), None]);
+        assert_eq!(c.record().phase, RecPhase::Select);
+        c
+    }
+
+    #[test]
+    fn recording_esc_order() {
+        let mut c = recording();
+        assert!(c.record_mut().select_full(0));
+        assert_eq!(c.record().phase, RecPhase::Countdown);
+        assert_eq!(
+            c.escape(),
+            EscapeOutcome::ReselectRegion,
+            "Esc in the countdown"
+        );
+        assert_eq!(c.record().phase, RecPhase::Select);
+        c.record_mut().select_full(0);
+        c.record_mut().phase = RecPhase::Live;
+        assert_eq!(c.escape(), EscapeOutcome::Discard, "Esc while recording");
+        assert_eq!(c.record().phase, RecPhase::Select);
+        assert_eq!(c.escape(), EscapeOutcome::Cancelled);
+        assert_eq!(c.state(), OverlayState::Idle);
+    }
+
+    #[test]
+    fn recording_only_on_shared_screens() {
+        let mut c = recording();
+        assert!(!c.record_mut().select_full(1));
+        assert!(c.record().is_shared(0) && !c.record().is_shared(1));
+        c.record_mut().select_full(0);
+        assert_eq!(c.focus_screen(), 0);
+    }
+
+    #[test]
+    fn refused_screencast_returns_to_the_menu() {
+        let mut c = in_mode(Mode::Record);
+        c.record_failed();
+        assert_eq!(c.state(), OverlayState::Menu);
+        assert!(c.desktop().is_some(), "still frozen");
+    }
+
+    #[test]
+    fn saving_ignores_escape() {
+        let mut c = recording();
+        c.record_mut().select_full(0);
+        c.record_mut().phase = RecPhase::Saving;
+        assert_eq!(c.escape(), EscapeOutcome::Ignored);
     }
 }

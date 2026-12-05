@@ -11,3 +11,4 @@ recap-core.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 ashpd.workspace = true
+pipewire.workspace = true

@@ -39,3 +39,30 @@ pub fn add_screenshot(
         }
     });
 }
+
+/// Add a finished recording (with a frame for its thumbnail).
+pub fn add_recording(
+    path: PathBuf,
+    size: recap_core::PxSize,
+    bytes: u64,
+    duration: std::time::Duration,
+    thumb: Option<Frame>,
+) {
+    let ctx = context::get().clone();
+    native::job_started();
+    ctx.runtime.spawn_blocking({
+        let ctx = ctx.clone();
+        move || {
+            ctx.history.add_recording(
+                &path,
+                size,
+                bytes,
+                duration,
+                thumb.as_ref(),
+                SystemTime::now(),
+                ctx.history_limit(),
+            );
+            native::job_finished();
+        }
+    });
+}

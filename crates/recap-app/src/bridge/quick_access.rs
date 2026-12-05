@@ -487,11 +487,17 @@ impl qobject::QuickAccess {
             _ => None,
         });
         let Some(frame) = frame else {
-            self.as_mut().toast(
-                qs("Copying recordings comes with recording"),
-                qs("info"),
-                qs("info"),
-            );
+            // Recordings and GIFs are copied as files.
+            let file = controller::with(|c| {
+                c.quick()
+                    .get(card_id(id))?
+                    .capture
+                    .path()
+                    .map(Path::to_owned)
+            });
+            if let Some(p) = file {
+                copy_file(self.as_mut(), &p);
+            }
             return;
         };
         if native::set_clipboard_image(&frame) {
@@ -625,6 +631,14 @@ impl qobject::QuickAccess {
             None => QString::default(),
         }
     }
+}
+
+/// Put a file on the clipboard (recordings, GIFs) and say so.
+fn copy_file(mut qa: Pin<&mut qobject::QuickAccess>, path: &Path) {
+    native::set_clipboard_url(&qs(&file_url(path)));
+    native::hold_clipboard();
+    qa.as_mut()
+        .toast(qs("Copied file to clipboard"), qs("copy"), qs("ok"));
 }
 
 /// `path`, or the next free `name (2).png` beside it.

@@ -10,7 +10,13 @@ ApplicationWindow {
     required property var modelData
     required property int index
 
+    readonly property bool recording: Overlay.state === "record"
+    // Recording: shared screens while choosing an area, then only the one being recorded.
     readonly property bool shown: ["menu", "screenshot", "ocr", "colour"].indexOf(Overlay.state) >= 0
+        || (recording && ["select", "countdown"].indexOf(Overlay.recPhase) >= 0 && Overlay.isShared(index))
+        || (recording && ["live", "paused", "saving"].indexOf(Overlay.recPhase) >= 0
+            && Overlay.activeScreen === index)
+    readonly property bool recordingLive: recording && ["live", "paused", "saving"].indexOf(Overlay.recPhase) >= 0
     readonly property bool isFocusScreen: Overlay.focusScreen === index
     // Everything is inside `page` so the dev grab (Main.qml) can render it.
     readonly property Item page: page
@@ -24,7 +30,10 @@ ApplicationWindow {
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     objectName: "recap-overlay-" + index
     title: "Recap"
-    color: "black"
+    // Transparent from the start: a window only gets an alpha channel if it has one when it
+    // is created, and recording happens over the live screen. Black is painted behind the
+    // frozen frame instead.
+    color: "transparent"
 
     // A full-screen layer surface above everything, panels included (made in onCompleted,
     // which must happen before the first show). Without layer shell: a full-screen window.
@@ -44,14 +53,18 @@ ApplicationWindow {
     function activate() {
         const focused = shown && isFocusScreen
         if (layered) {
-            Overlay.setKeyboard(objectName, focused)
-        } else if (focused) {
+            // While recording, typing goes to the apps; the control bar takes the keyboard
+            // only once clicked.
+            if (recordingLive) Overlay.setKeyboardMode(objectName, focused ? 2 : 0)
+            else Overlay.setKeyboard(objectName, focused)
+        } else if (focused && !recordingLive && Qt.platform.pluginName !== "offscreen") {
             raise()
             requestActivate()
         }
     }
     onShownChanged: activate()
     onIsFocusScreenChanged: activate()
+    onRecordingLiveChanged: activate()
 
     function notBuilt(what) {
         toast.show(what + " is not built yet", "info", Theme.amber)
@@ -61,8 +74,14 @@ ApplicationWindow {
         id: page
         anchors.fill: parent
 
+        Rectangle {
+            anchors.fill: parent
+            color: "black"
+            visible: !win.recording
+        }
         FrozenScreen {
             anchors.fill: parent
+            visible: !win.recording
             screenIndex: win.index
             generation: Overlay.generation
         }
@@ -90,6 +109,15 @@ ApplicationWindow {
             anchors.fill: parent
             screenIndex: win.index
             visible: Overlay.state === "ocr"
+            enabled: visible
+            onVisibleChanged: if (visible) forceActiveFocus()
+        }
+
+        RecordMode {
+            anchors.fill: parent
+            screenIndex: win.index
+            windowName: win.objectName
+            visible: win.recording
             enabled: visible
             onVisibleChanged: if (visible) forceActiveFocus()
         }

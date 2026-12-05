@@ -5,6 +5,7 @@ mod context;
 mod controller;
 mod history_jobs;
 mod qt_painter;
+mod recording;
 
 use bridge::native;
 

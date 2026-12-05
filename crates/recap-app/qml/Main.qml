@@ -43,7 +43,7 @@ QtObject {
     }
 
     // Dev only: `recap --grab out.png MODE` renders a screen and quits. MODE is one of
-    // screenshot, annotate, quick, history, editor, ocr ["x0 y0 x1 y1"] or colour.
+    // screenshot, annotate, quick, history, editor, ocr ["x0 y0 x1 y1"], colour or record.
     // `screenshot` first opens the capture tool and
     // selects a region; `annotate` also draws one of each kind of annotation on it; `quick`
     // then copies it and renders the Quick access stack instead; `history` then opens and
@@ -71,6 +71,11 @@ QtObject {
             Overlay.pointerReleased(0, w.width * f[2], w.height * f[3])
             root.grabTimer.interval = 4000
             root.grabTimer.start()
+            return
+        }
+        if (root.grabMode === "record") {
+            Overlay.chooseMode("record")
+            root.recordGrab.start()
             return
         }
         if (root.grabMode === "colour") {
@@ -116,6 +121,37 @@ QtObject {
         function onStateChanged() {
             if (Overlay.state === "menu" && !root.grabTimer.running)
                 Qt.callLater(root.grabSetup)
+        }
+    }
+
+    // `record`: step through a whole recording, render it while live, then stop and wait for
+    // the file before quitting.
+    property Timer recordGrab: Timer {
+        property int ticks: 0
+        property bool grabbed: false
+        interval: 100
+        repeat: true
+        onTriggered: {
+            ticks++
+            const w = root.overlays.objectAt(0)
+            const phase = Overlay.recPhase
+            if (phase === "select") {
+                Overlay.pointerPressed(0, w.width * 0.2, w.height * 0.2)
+                Overlay.pointerMoved(0, w.width * 0.6, w.height * 0.55, false)
+                Overlay.pointerReleased(0, w.width * 0.6, w.height * 0.55)
+            } else if (phase === "countdown") {
+                Overlay.recordBegin()
+            } else if (phase === "live" && !grabbed && ticks > 25) {
+                grabbed = true
+                Overlay.recordTick()
+                w.page.grabToImage((r) => {
+                    r.saveToFile(Qt.application.arguments[root.grabArg + 1])
+                    Overlay.recordStop()
+                })
+            } else if (grabbed && Overlay.state === "idle") {
+                stop()
+                Qt.quit()
+            }
         }
     }
 

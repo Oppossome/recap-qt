@@ -19,6 +19,8 @@ const QML_FILES: &[&str] = &[
     "qml/capture/OverlayWindow.qml",
     "qml/capture/OcrMode.qml",
     "qml/capture/ColourPickMode.qml",
+    "qml/recording/RecordMode.qml",
+    "qml/recording/ControlBar.qml",
     "qml/screenshot/CaptureTool.qml",
     "qml/screenshot/CaptureToolbar.qml",
     "qml/components/AnnotationTools.qml",

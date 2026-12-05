@@ -331,6 +331,39 @@ impl HistoryStore {
         Ok((id, removed))
     }
 
+    /// A recording finished (always saved). `thumb` is a frame of it for the thumbnail.
+    /// Blocking: call off the GUI thread.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_recording(
+        &self,
+        path: &Path,
+        size: PxSize,
+        bytes: u64,
+        duration: Duration,
+        thumb: Option<&Frame>,
+        created: SystemTime,
+        limit: usize,
+    ) -> (EntryId, Vec<HistoryEntry>) {
+        let (id, removed) = self.add(
+            NewEntry {
+                kind: CaptureKind::Recording,
+                path: path.to_owned(),
+                owned: false,
+                size,
+                bytes,
+                duration: Some(duration),
+                created,
+            },
+            limit,
+        );
+        if let (true, Some(frame)) = (self.dir.is_some(), thumb)
+            && let Err(e) = self.write_thumb(id, frame)
+        {
+            eprintln!("recap: could not make a history thumbnail: {e}");
+        }
+        (id, removed)
+    }
+
     fn require_dir(&self) -> std::io::Result<&Path> {
         self.dir
             .as_deref()

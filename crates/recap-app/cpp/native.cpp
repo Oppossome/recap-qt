@@ -5,6 +5,8 @@
 #include <atomic>
 
 #include <QtCore/QMetaObject>
+#include <QtCore/QMimeData>
+#include <QtCore/QUrl>
 #include <QtGui/QClipboard>
 #include <QtGui/QFont>
 #include <QtGui/QFontMetricsF>
@@ -555,6 +557,46 @@ bool set_clipboard_text(const QString& text)
 {
     QGuiApplication::clipboard()->setText(text);
     return true;
+}
+
+bool set_clipboard_url(const QString& url)
+{
+    auto* data = new QMimeData;
+    data->setUrls({ QUrl(url) });
+    QGuiApplication::clipboard()->setMimeData(data);
+    return true;
+}
+
+void set_input_region(const QString& object_name, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    QWindow* window = window_named(object_name);
+    if (!window) {
+        return;
+    }
+    // Empty: the whole window takes input again. (The offscreen test platform has no masks.)
+    if (QGuiApplication::platformName() == QLatin1String("offscreen")) {
+        return;
+    }
+    window->setMask(w > 0 && h > 0 ? QRegion(x, y, w, h) : QRegion());
+}
+
+void set_layer_keyboard_mode(const QString& object_name, int32_t mode)
+{
+#ifdef RECAP_LAYER_SHELL
+    QWindow* window = window_named(object_name);
+    if (!window || !QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
+        return;
+    }
+    using LayerShellQt::Window;
+    if (auto* layer = Window::get(window)) {
+        layer->setKeyboardInteractivity(mode == 1 ? Window::KeyboardInteractivityExclusive
+                : mode == 2                       ? Window::KeyboardInteractivityOnDemand
+                                                  : Window::KeyboardInteractivityNone);
+    }
+#else
+    Q_UNUSED(object_name);
+    Q_UNUSED(mode);
+#endif
 }
 
 } // namespace recap

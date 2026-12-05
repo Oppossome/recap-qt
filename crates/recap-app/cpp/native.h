@@ -35,6 +35,13 @@ double screen_scale(int32_t index);
 bool set_clipboard_image(rust::Slice<const uint8_t> rgba, int32_t width, int32_t height);
 // Put plain text on the clipboard (Grab text, Pick colour).
 bool set_clipboard_text(const QString& text);
+// Put a file on the clipboard (recordings and GIFs are copied as files).
+bool set_clipboard_url(const QString& url);
+// Only this rectangle of the window takes pointer input (logical px); an empty one means
+// the whole window again. The recording overlay lets everything but its control bar through.
+void set_input_region(const QString& object_name, int32_t x, int32_t y, int32_t w, int32_t h);
+// Keyboard for a layer surface: 0 none, 1 exclusive, 2 on demand (after a click).
+void set_layer_keyboard_mode(const QString& object_name, int32_t mode);
 
 // Process lifetime until the daemon exists: quit once the overlay is done, no Quick access
 // card is shown and no image of ours is on the clipboard (on Wayland the data lives in

@@ -1,0 +1,17 @@
+[package]
+name = "recap-media"
+description = "Recording for Recap: audio capture, encoding with FFmpeg, live stats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+recap-core.workspace = true
+recap-capture.workspace = true
+thiserror.workspace = true
+pipewire.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

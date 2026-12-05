@@ -54,6 +54,13 @@ impl CaptureBackend for PortalBackend {
         let image = Frame::from_png(&bytes)?;
         split_desktop(&image, screens)
     }
+
+    fn screencast(
+        &self,
+        screens: &[ScreenLayout],
+    ) -> Result<Box<dyn crate::screencast::Screencast>, CaptureError> {
+        crate::portal_cast::start(&self.runtime, screens)
+    }
 }
 
 /// `file:///tmp/a%20b.png` → `/tmp/a b.png`.
