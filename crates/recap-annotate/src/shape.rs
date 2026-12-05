@@ -3,6 +3,7 @@
 //! Every size is `size × unit`: `size` is the stroke (2 / 4 / 8) and `unit` scales it to
 //! the image (device pixel ratio in 02, longest side / 1000 in 03).
 
+use recap_core::selection::CursorHint;
 use recap_core::{Frame, PxRect, PxSize};
 
 use crate::colour::Rgba;
@@ -44,7 +45,8 @@ pub struct Shape {
     /// Stroke size: 2, 4 or 8.
     pub size: f64,
     pub unit: f64,
-    /// Freehand: every point. Two-point shapes: start, end. Text and step: the anchor.
+    /// Freehand: every point. Two-point shapes: start, end; a line or arrow may have a
+    /// third, its bend (see [`Shape::bend`]). Text and step: the anchor.
     pub points: Vec<Pt>,
     /// Text only. Lines separated by `\n`.
     pub text: String,
@@ -76,6 +78,37 @@ impl Shape {
 
     fn b(&self) -> Pt {
         self.points.get(1).copied().unwrap_or_else(|| self.a())
+    }
+
+    /// Line and arrow: whether a bend handle can curve it.
+    pub fn can_bend(&self) -> bool {
+        matches!(self.kind, ShapeKind::Line | ShapeKind::Arrow)
+    }
+
+    /// A curved line or arrow: the point the curve passes through halfway along. `None`
+    /// when straight.
+    pub fn bend(&self) -> Option<Pt> {
+        if self.can_bend() {
+            self.points.get(2).copied()
+        } else {
+            None
+        }
+    }
+
+    /// The quadratic Bézier control point of a curved line or arrow.
+    fn control(&self) -> Option<Pt> {
+        self.bend().map(|m| control_through(self.a(), m, self.b()))
+    }
+
+    /// Straight or curved path from the start to `end`.
+    fn spine(&self, end: Pt) -> Path {
+        let mut path = Path::new();
+        path.move_to(self.a());
+        match self.control() {
+            Some(c) => path.quad_to(c, end),
+            None => path.line_to(end),
+        };
+        path
     }
 
     fn line_width(&self) -> f64 {
@@ -122,7 +155,18 @@ impl Shape {
                 };
                 let (mut x0, mut y0) = (f64::INFINITY, f64::INFINITY);
                 let (mut x1, mut y1) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-                for p in &self.points {
+                let curve: Vec<Pt>;
+                let pts = match self.control() {
+                    Some(c) => {
+                        let (a, b) = (self.a(), self.b());
+                        curve = (0..=CURVE_SAMPLES)
+                            .map(|i| quad_at(a, c, b, i as f64 / CURVE_SAMPLES as f64))
+                            .collect();
+                        &curve
+                    }
+                    None => &self.points,
+                };
+                for p in pts {
                     x0 = x0.min(p.x);
                     y0 = y0.min(p.y);
                     x1 = x1.max(p.x);
@@ -150,7 +194,7 @@ impl Shape {
                     .cap(Cap::Butt);
                 p.stroke(&Path::smooth(&self.points), &pen);
             }
-            ShapeKind::Line => p.stroke(&Path::line(a, b), &Pen::new(self.colour, lw)),
+            ShapeKind::Line => p.stroke(&self.spine(b), &Pen::new(self.colour, lw)),
             ShapeKind::Arrow => self.draw_arrow(p, a, b),
             ShapeKind::Rect => {
                 let path = Path::rounded_rect(RectF::from_corners(a, b), 3.0 * u);
@@ -175,12 +219,14 @@ impl Shape {
     fn draw_arrow(&self, p: &mut dyn Painter, a: Pt, b: Pt) {
         let u = self.unit;
         let lw = self.line_width();
-        let ang = (b.y - a.y).atan2(b.x - a.x);
+        // The head points along the curve's direction at the end.
+        let from = self.control().unwrap_or(a);
+        let ang = (b.y - from.y).atan2(b.x - from.x);
         let len = a.dist(b);
         let hl = (len * 0.6).min(12.0 * u + lw * 3.0);
         let hw = hl * 0.6;
         let (cos, sin) = (ang.cos(), ang.sin());
-        let shaft = Path::line(a, Pt::new(b.x - cos * hl * 0.8, b.y - sin * hl * 0.8));
+        let shaft = self.spine(Pt::new(b.x - cos * hl * 0.8, b.y - sin * hl * 0.8));
         let head = Path::polygon(&[
             b,
             Pt::new(b.x - cos * hl - sin * hw, b.y - sin * hl + cos * hw),
@@ -254,6 +300,172 @@ impl Shape {
             align: Align::Center,
         });
     }
+}
+
+/// Points sampled along a curve for its bounds.
+const CURVE_SAMPLES: usize = 16;
+/// A bend dragged closer than this (× unit) to the middle of the straight line is removed.
+const STRAIGHT_SNAP: f64 = 4.0;
+
+/// The control point of the quadratic Bézier from `a` to `b` that passes through `m`
+/// halfway along (t = ½).
+fn control_through(a: Pt, m: Pt, b: Pt) -> Pt {
+    Pt::new(2.0 * m.x - (a.x + b.x) / 2.0, 2.0 * m.y - (a.y + b.y) / 2.0)
+}
+
+fn quad_at(a: Pt, c: Pt, b: Pt, t: f64) -> Pt {
+    let s = 1.0 - t;
+    Pt::new(
+        s * s * a.x + 2.0 * s * t * c.x + t * t * b.x,
+        s * s * a.y + 2.0 * s * t * c.y + t * t * b.y,
+    )
+}
+
+/// A handle on the selected shape that reshapes it when dragged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Handle {
+    /// The ends of a line or arrow.
+    Start,
+    End,
+    /// The middle of a line or arrow: dragging it curves the line.
+    Bend,
+    /// Corners and edges of a box (rectangle, ellipse, pixelate).
+    NorthWest,
+    NorthEast,
+    SouthEast,
+    SouthWest,
+    North,
+    East,
+    South,
+    West,
+}
+
+impl Handle {
+    pub fn cursor(self) -> CursorHint {
+        match self {
+            Handle::Start | Handle::End | Handle::Bend => CursorHint::Crosshair,
+            Handle::NorthWest | Handle::SouthEast => CursorHint::ResizeDiagonalDown,
+            Handle::NorthEast | Handle::SouthWest => CursorHint::ResizeDiagonalUp,
+            Handle::North | Handle::South => CursorHint::ResizeVertical,
+            Handle::East | Handle::West => CursorHint::ResizeHorizontal,
+        }
+    }
+}
+
+impl Shape {
+    /// This shape's handles and where they are. Ends and corners come first, so they win
+    /// where handles overlap on a small shape.
+    pub fn handles(&self) -> Vec<(Handle, Pt)> {
+        let (a, b) = (self.a(), self.b());
+        match self.kind {
+            ShapeKind::Line | ShapeKind::Arrow => vec![
+                (Handle::Start, a),
+                (Handle::End, b),
+                (Handle::Bend, self.bend().unwrap_or_else(|| a.mid(b))),
+            ],
+            ShapeKind::Rect | ShapeKind::Ellipse | ShapeKind::Pixelate => {
+                let r = RectF::from_corners(a, b);
+                let (l, t, rt, bt) = (r.x, r.y, r.right(), r.bottom());
+                let (cx, cy) = (l + r.w / 2.0, t + r.h / 2.0);
+                vec![
+                    (Handle::NorthWest, Pt::new(l, t)),
+                    (Handle::NorthEast, Pt::new(rt, t)),
+                    (Handle::SouthEast, Pt::new(rt, bt)),
+                    (Handle::SouthWest, Pt::new(l, bt)),
+                    (Handle::North, Pt::new(cx, t)),
+                    (Handle::East, Pt::new(rt, cy)),
+                    (Handle::South, Pt::new(cx, bt)),
+                    (Handle::West, Pt::new(l, cy)),
+                ]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// This shape with handle `h` dragged to `p`; `self` is the shape as it was when the
+    /// drag started. `shift` snaps an end to 45°, keeps a box square from a corner and
+    /// keeps a bend symmetric.
+    pub fn with_handle(&self, h: Handle, p: Pt, shift: bool) -> Shape {
+        let mut s = self.clone();
+        let (a, b) = (self.a(), self.b());
+        match h {
+            Handle::Start | Handle::End => {
+                let (i, moved, fixed) = if h == Handle::Start {
+                    (0, a, b)
+                } else {
+                    (1, b, a)
+                };
+                let p = if shift { snap_45(fixed, p) } else { p };
+                s.points[i] = p;
+                // The bend keeps its place relative to the middle of the line.
+                if let Some(m) = self.bend() {
+                    s.points[2] = m.offset((p.x - moved.x) / 2.0, (p.y - moved.y) / 2.0);
+                }
+            }
+            Handle::Bend => {
+                let p = if shift { onto_bisector(a, b, p) } else { p };
+                s.points.truncate(2);
+                if p.dist(a.mid(b)) >= STRAIGHT_SNAP * self.unit {
+                    s.points.push(p);
+                }
+            }
+            _ => {
+                let r = RectF::from_corners(a, b);
+                let (mut l, mut t, mut rt, mut bt) = (r.x, r.y, r.right(), r.bottom());
+                // A corner moves against the opposite one, which stays put.
+                let corner = |fx: f64, fy: f64| {
+                    let q = if shift {
+                        square_from(Pt::new(fx, fy), p)
+                    } else {
+                        p
+                    };
+                    (q.x, q.y)
+                };
+                match h {
+                    Handle::NorthWest => (l, t) = corner(rt, bt),
+                    Handle::NorthEast => (rt, t) = corner(l, bt),
+                    Handle::SouthEast => (rt, bt) = corner(l, t),
+                    Handle::SouthWest => (l, bt) = corner(rt, t),
+                    Handle::North => t = p.y,
+                    Handle::South => bt = p.y,
+                    Handle::East => rt = p.x,
+                    Handle::West => l = p.x,
+                    Handle::Start | Handle::End | Handle::Bend => unreachable!(),
+                }
+                // Dragging past the opposite side flips the box.
+                let r = RectF::from_corners(Pt::new(l, t), Pt::new(rt, bt));
+                s.points = vec![Pt::new(r.x, r.y), Pt::new(r.right(), r.bottom())];
+            }
+        }
+        s
+    }
+}
+
+/// `p` turned to the nearest 45° direction from `a`, at the same distance.
+pub(crate) fn snap_45(a: Pt, p: Pt) -> Pt {
+    let step = std::f64::consts::FRAC_PI_4;
+    let ang = ((p.y - a.y).atan2(p.x - a.x) / step).round() * step;
+    let len = a.dist(p);
+    Pt::new(a.x + ang.cos() * len, a.y + ang.sin() * len)
+}
+
+/// The far corner of the square from `a` towards `p`, sized by the longer side.
+pub(crate) fn square_from(a: Pt, p: Pt) -> Pt {
+    let s = (p.x - a.x).abs().max((p.y - a.y).abs());
+    let sign = |d: f64| if d < 0.0 { -1.0 } else { 1.0 };
+    Pt::new(a.x + sign(p.x - a.x) * s, a.y + sign(p.y - a.y) * s)
+}
+
+/// `p` moved onto the line through the middle of `a`–`b` at right angles to it.
+fn onto_bisector(a: Pt, b: Pt, p: Pt) -> Pt {
+    let len = a.dist(b);
+    if len == 0.0 {
+        return p;
+    }
+    let mid = a.mid(b);
+    let (nx, ny) = (-(b.y - a.y) / len, (b.x - a.x) / len);
+    let d = (p.x - mid.x) * nx + (p.y - mid.y) * ny;
+    Pt::new(mid.x + nx * d, mid.y + ny * d)
 }
 
 /// A soft drop shadow. QPainter has no blur, so the shadow is built from a few widening,

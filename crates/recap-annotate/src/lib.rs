@@ -17,5 +17,5 @@ pub use colour::Rgba;
 pub use geom::{Pt, RectF};
 pub use painter::{Align, ApproxMeasure, Cap, DisplayList, Op, Painter, Pen, TextMeasure, TextRun};
 pub use path::{El, Path};
-pub use shape::{Shape, ShapeKind};
+pub use shape::{Handle, Shape, ShapeKind};
 pub use tool::Tool;

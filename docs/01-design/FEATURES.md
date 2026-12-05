@@ -388,7 +388,7 @@ Used by 02 Capture & annotate and 03 Image editor (`annotate.js`).
 ### Tools
 | Tool | Key | Behaviour |
 |------|-----|-----------|
-| Select / move | `V` | Click to select a shape, drag to move it, `Delete`/`Backspace` removes it |
+| Select / move | `V` | Click to select a shape, drag to move it, `Delete`/`Backspace` removes it. A selected shape shows handles (see below) |
 | Crop *(editor only)* | `C` | Drag a crop rectangle, then Apply/Cancel |
 | Pen | `P` | Freehand, smoothed curves |
 | Line | `L` | Straight line; `Shift` snaps to 45° |
@@ -403,6 +403,14 @@ Used by 02 Capture & annotate and 03 Image editor (`annotate.js`).
 - Tool keys do nothing while typing in a text box or with a modifier held.
 - Very small drags are ignored.
 
+### Handles
+With Select, the selected shape shows handles that reshape it. Handles are drawn above everything, so one on the edge of the capture region stays whole.
+- **Line, arrow:** a handle at each end and one in the middle (filled in the accent colour). Dragging an end moves only that end; `Shift` snaps it to 45° from the other end. The curve keeps its bend relative to the line.
+- **Curves:** dragging the middle handle bends a line or arrow into a smooth curve through that point; the arrowhead follows the curve. `Shift` keeps the bend symmetric. Dragging it back to the middle (within 4 units) makes the line straight again.
+- **Rectangle, ellipse, pixelate:** four corner and four edge handles. Corners move against the opposite corner (`Shift` keeps it square); edges move one side. Dragging past the opposite side flips the box.
+- Pen, highlighter, text and step counters have no handles; they are only moved.
+- The cursor shows what a handle does (resize arrows on box handles, a crosshair on line handles). A selected shape's handles win over the capture region's own resize handles.
+
 ### Style
 - **Colour palette (9):** red `#ff4d5e`, orange `#ff9f1a`, yellow `#ffd23f`, green `#3ddc97`, blue `#3fa7ff`, purple `#a66bff`, pink `#ff6fae`, white, near-black, plus a **custom colour** picker. Default: red.
 - **Stroke:** Thin (2) / Medium (4) / Thick (8). This also sets text size, step circle size and pixelate block size.
@@ -410,7 +418,7 @@ Used by 02 Capture & annotate and 03 Image editor (`annotate.js`).
 
 ### History
 - **Undo** `Ctrl+Z`, **Redo** `Ctrl+Shift+Z` / `Ctrl+Y`; buttons are disabled when there is nothing to undo/redo.
-- Moving a shape, deleting a shape and cropping can all be undone.
+- Moving, reshaping or deleting a shape and cropping can all be undone (one step per drag).
 
 ### Output
 - Exports draw annotations without selection outlines.

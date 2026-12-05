@@ -5,13 +5,14 @@
 //! the annotator (e.g. the capture tool keeps presses on its resize handles and outside the
 //! selection for itself).
 
+use recap_core::selection::CursorHint;
 use recap_core::{Frame, PxRect, PxSize};
 
 use crate::colour::Rgba;
 use crate::geom::{Pt, RectF};
 use crate::painter::{ApproxMeasure, Painter, Pen, TextMeasure};
 use crate::path::Path;
-use crate::shape::{Shape, ShapeKind};
+use crate::shape::{Handle, Shape, ShapeKind, snap_45, square_from};
 use crate::tool::Tool;
 
 /// Stroke sizes: Thin, Medium, Thick.
@@ -24,6 +25,10 @@ const MIN_DRAG: f64 = 4.0;
 const MIN_FREEHAND_STEP: f64 = 1.5;
 /// Hit-test slack around a shape's bounds (× unit).
 const HIT_PAD: f64 = 6.0;
+/// Radius of a drawn handle (× unit).
+const HANDLE_RADIUS: f64 = 4.5;
+/// How close a press must be to a handle to grab it (× unit).
+const HANDLE_HIT: f64 = 9.0;
 
 /// The tool, colour and stroke new shapes get.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -79,6 +84,15 @@ struct Moving {
     moved: bool,
 }
 
+/// A handle of the selected shape being dragged.
+#[derive(Debug, Clone)]
+struct Reshaping {
+    handle: Handle,
+    /// The shape before the drag: every motion reshapes it afresh.
+    from: Shape,
+    moved: bool,
+}
+
 pub struct Annotator {
     tool: Tool,
     colour: Rgba,
@@ -92,9 +106,12 @@ pub struct Annotator {
     draft: Option<Shape>,
     selected: Option<usize>,
     moving: Option<Moving>,
+    reshaping: Option<Reshaping>,
     crop_drag: Option<(Pt, Pt)>,
     pending_crop: Option<RectF>,
     text: Option<TextDraft>,
+    /// Whether Shift was held at the last motion, for the release point.
+    shift: bool,
     measure: Box<dyn TextMeasure>,
 }
 
@@ -120,9 +137,11 @@ impl Annotator {
             draft: None,
             selected: None,
             moving: None,
+            reshaping: None,
             crop_drag: None,
             pending_crop: None,
             text: None,
+            shift: false,
             measure: Box::new(ApproxMeasure),
         }
     }
@@ -181,9 +200,12 @@ impl Annotator {
     pub fn can_redo(&self) -> bool {
         !self.future.is_empty()
     }
-    /// A pointer drag is in progress (drawing, moving a shape or cropping).
+    /// A pointer drag is in progress (drawing, moving or reshaping a shape, or cropping).
     pub fn is_dragging(&self) -> bool {
-        self.draft.is_some() || self.moving.is_some() || self.crop_drag.is_some()
+        self.draft.is_some()
+            || self.moving.is_some()
+            || self.reshaping.is_some()
+            || self.crop_drag.is_some()
     }
 
     /// Pick a tool. Commits typed text and drops the selection. False if not offered.
@@ -283,6 +305,7 @@ impl Annotator {
         self.draft = None;
         self.selected = None;
         self.moving = None;
+        self.reshaping = None;
         self.crop_drag = None;
         self.pending_crop = None;
         self.text = None;
@@ -323,6 +346,43 @@ impl Annotator {
         s.bbox(self.measure.as_ref())
     }
 
+    /// The handle of the selected shape at `p` (Select tool only).
+    pub fn handle_at(&self, p: Pt) -> Option<Handle> {
+        if self.tool != Tool::Select {
+            return None;
+        }
+        let reach = HANDLE_HIT * self.unit;
+        let handles = self.selected()?.handles();
+        // The nearest within reach; on a tie the earlier (an end or a corner) wins.
+        handles
+            .iter()
+            .map(|&(h, at)| (h, at.dist(p)))
+            .filter(|&(_, d)| d <= reach)
+            .fold(None, |best: Option<(Handle, f64)>, (h, d)| match best {
+                Some((_, bd)) if bd <= d => best,
+                _ => Some((h, d)),
+            })
+            .map(|(h, _)| h)
+    }
+
+    /// The pointer shape over `p` with the Select tool: a handle's own cursor, or Move
+    /// over a shape. `None` elsewhere, and for other tools.
+    pub fn select_cursor(&self, p: Pt) -> Option<CursorHint> {
+        if self.tool != Tool::Select {
+            return None;
+        }
+        if let Some(r) = &self.reshaping {
+            return Some(r.handle.cursor());
+        }
+        if self.moving.is_some() {
+            return Some(CursorHint::Move);
+        }
+        if let Some(h) = self.handle_at(p) {
+            return Some(h.cursor());
+        }
+        self.hit(p).map(|_| CursorHint::Move)
+    }
+
     // ----- pointer ----------------------------------------------------------------------
 
     /// Button pressed at `p`. Returns false if the press did nothing.
@@ -350,6 +410,14 @@ impl Annotator {
                 self.shapes.push(s);
             }
             Tool::Select => {
+                if let (Some(handle), Some(i)) = (self.handle_at(p), self.selected) {
+                    self.reshaping = Some(Reshaping {
+                        handle,
+                        from: self.shapes[i].clone(),
+                        moved: false,
+                    });
+                    return true;
+                }
                 self.selected = self.hit(p);
                 match self.selected {
                     Some(i) => {
@@ -381,8 +449,21 @@ impl Annotator {
     }
 
     /// Pointer moved to `p` with the button held. `shift` snaps lines to 45° and makes
-    /// rectangles and ellipses square.
+    /// rectangles and ellipses square; on a bend handle it keeps the curve symmetric.
     pub fn motion(&mut self, p: Pt, shift: bool) {
+        self.shift = shift;
+        if let Some(r) = &mut self.reshaping {
+            let first = !r.moved;
+            r.moved = true;
+            let shape = r.from.with_handle(r.handle, p, shift);
+            if first {
+                self.snapshot();
+            }
+            if let Some(i) = self.selected {
+                self.shapes[i] = shape;
+            }
+            return;
+        }
         if let Some(m) = &mut self.moving {
             let (dx, dy) = (p.x - m.last.x, p.y - m.last.y);
             m.last = p;
@@ -414,9 +495,18 @@ impl Annotator {
         d.points[1] = p;
     }
 
+    /// Button released at `p`. A drag first follows the pointer there: the last motion
+    /// events can arrive merged into the release.
+    pub fn release_at(&mut self, p: Pt) {
+        if self.is_dragging() {
+            self.motion(p, self.shift);
+        }
+        self.release();
+    }
+
     /// Button released.
     pub fn release(&mut self) {
-        if self.moving.take().is_some() {
+        if self.moving.take().is_some() || self.reshaping.take().is_some() {
             return;
         }
         let min = MIN_DRAG * self.unit;
@@ -512,15 +602,14 @@ impl Annotator {
         if let Some(d) = &self.draft {
             d.draw(p, base);
         }
+        p.restore();
+
+        // Outside the clip: handles on the edge of the capture region stay whole.
         if !opts.clean
             && let Some(s) = self.selected()
         {
-            let u = self.unit;
-            let b = self.bbox(s).inflate(5.0 * u);
-            let pen = Pen::new(Rgba::ACCENT_2, 1.5 * u).dash(5.0 * u, 4.0 * u);
-            p.stroke(&Path::rect(b), &pen);
+            self.draw_selection(p, s);
         }
-        p.restore();
 
         if !opts.clean {
             let crop = self
@@ -530,6 +619,30 @@ impl Annotator {
             if let Some(c) = crop {
                 self.draw_crop(p, c);
             }
+        }
+    }
+
+    /// The selection: a dashed outline (except on lines, whose handles show them), then
+    /// the handles. The bend handle is filled in the accent colour to tell it apart.
+    fn draw_selection(&self, p: &mut dyn Painter, s: &Shape) {
+        let u = self.unit;
+        if !s.can_bend() {
+            let b = self.bbox(s).inflate(5.0 * u);
+            let pen = Pen::new(Rgba::ACCENT_2, 1.5 * u).dash(5.0 * u, 4.0 * u);
+            p.stroke(&Path::rect(b), &pen);
+        }
+        if self.tool != Tool::Select {
+            return;
+        }
+        for (h, at) in s.handles() {
+            let dot = Path::circle(at, HANDLE_RADIUS * u);
+            let (fill, ring) = if h == Handle::Bend {
+                (Rgba::ACCENT_2, Rgba::WHITE)
+            } else {
+                (Rgba::WHITE, Rgba::ACCENT_2)
+            };
+            p.fill(&dot, fill);
+            p.stroke(&dot, &Pen::new(ring, 1.5 * u));
         }
     }
 
@@ -578,17 +691,8 @@ impl Annotator {
 /// `Shift` while drawing: lines and arrows snap to 45°, boxes become squares.
 fn constrain(kind: ShapeKind, a: Pt, p: Pt) -> Pt {
     match kind {
-        ShapeKind::Line | ShapeKind::Arrow => {
-            let step = std::f64::consts::FRAC_PI_4;
-            let ang = ((p.y - a.y).atan2(p.x - a.x) / step).round() * step;
-            let len = a.dist(p);
-            Pt::new(a.x + ang.cos() * len, a.y + ang.sin() * len)
-        }
-        _ => {
-            let s = (p.x - a.x).abs().max((p.y - a.y).abs());
-            let sign = |d: f64| if d < 0.0 { -1.0 } else { 1.0 };
-            Pt::new(a.x + sign(p.x - a.x) * s, a.y + sign(p.y - a.y) * s)
-        }
+        ShapeKind::Line | ShapeKind::Arrow => snap_45(a, p),
+        _ => square_from(a, p),
     }
 }
 
@@ -864,37 +968,222 @@ mod tests {
         assert_eq!(a.shapes()[0].points[0], pt(60.0, 40.0));
     }
 
-    #[test]
-    fn clean_draw_has_no_selection_outline() {
-        let mut a = ann();
-        drag(&mut a, pt(10.0, 10.0), pt(50.0, 10.0));
-        a.set_tool(Tool::Select);
-        a.press(pt(30.0, 10.0));
-        a.release();
+    fn screen(a: &Annotator, clean: bool) -> DisplayList {
+        let mut dl = DisplayList::new();
+        a.draw(&mut dl, &DrawOptions { clip: None, clean });
+        dl
+    }
 
-        let dashed = |dl: &DisplayList| {
-            dl.ops
-                .iter()
-                .any(|o| matches!(o, Op::Stroke(_, pen) if pen.dash.is_some()))
-        };
-        let mut screen = DisplayList::new();
-        a.draw(
-            &mut screen,
-            &DrawOptions {
-                clip: None,
-                clean: false,
-            },
-        );
-        assert!(dashed(&screen));
-        let mut export = DisplayList::new();
-        a.draw(
-            &mut export,
-            &DrawOptions {
-                clip: None,
-                clean: true,
-            },
-        );
+    fn dashed(dl: &DisplayList) -> bool {
+        dl.ops
+            .iter()
+            .any(|o| matches!(o, Op::Stroke(_, pen) if pen.dash.is_some()))
+    }
+
+    /// Handles are white or accent dots; no shape here is drawn in those colours.
+    fn handle_dots(dl: &DisplayList) -> usize {
+        dl.ops
+            .iter()
+            .filter(|o| matches!(o, Op::Fill(_, c) if *c == Rgba::WHITE || *c == Rgba::ACCENT_2))
+            .count()
+    }
+
+    /// Draw a shape with `tool`, then select it.
+    fn drawn_and_selected(tool: Tool, from: Pt, to: Pt) -> Annotator {
+        let mut a = ann();
+        a.set_tool(tool);
+        drag(&mut a, from, to);
+        a.set_tool(Tool::Select);
+        a.press(from.mid(to));
+        a.release();
+        assert!(a.selected().is_some());
+        a
+    }
+
+    #[test]
+    fn clean_draw_has_no_selection_marks() {
+        let a = drawn_and_selected(Tool::Rect, pt(10.0, 10.0), pt(50.0, 40.0));
+        let on_screen = screen(&a, false);
+        assert!(dashed(&on_screen));
+        assert_eq!(handle_dots(&on_screen), 8, "four corners and four edges");
+        let export = screen(&a, true);
         assert!(!dashed(&export));
+        assert_eq!(handle_dots(&export), 0);
+    }
+
+    #[test]
+    fn selected_line_shows_ends_and_bend_without_outline() {
+        let a = drawn_and_selected(Tool::Line, pt(10.0, 10.0), pt(90.0, 10.0));
+        let on_screen = screen(&a, false);
+        assert!(!dashed(&on_screen));
+        assert_eq!(handle_dots(&on_screen), 3);
+    }
+
+    #[test]
+    fn handles_only_with_select_tool_and_a_selection() {
+        let mut a = ann();
+        a.set_tool(Tool::Line);
+        drag(&mut a, pt(10.0, 10.0), pt(90.0, 10.0));
+        assert_eq!(a.handle_at(pt(90.0, 10.0)), None, "nothing selected");
+        a.set_tool(Tool::Select);
+        a.press(pt(50.0, 10.0));
+        a.release();
+        assert_eq!(a.handle_at(pt(92.0, 12.0)), Some(Handle::End));
+        assert_eq!(a.handle_at(pt(10.0, 10.0)), Some(Handle::Start));
+        assert_eq!(a.handle_at(pt(50.0, 14.0)), Some(Handle::Bend));
+        assert_eq!(a.handle_at(pt(30.0, 10.0)), None);
+        assert_eq!(a.select_cursor(pt(90.0, 10.0)), Some(CursorHint::Crosshair));
+        assert_eq!(a.select_cursor(pt(30.0, 10.0)), Some(CursorHint::Move));
+    }
+
+    #[test]
+    fn dragging_an_end_moves_only_that_end_and_undoes_once() {
+        let mut a = drawn_and_selected(Tool::Arrow, pt(10.0, 10.0), pt(90.0, 10.0));
+        a.press(pt(90.0, 10.0));
+        a.motion(pt(100.0, 40.0), false);
+        a.motion(pt(120.0, 60.0), false);
+        a.release();
+        assert_eq!(a.shapes()[0].points, vec![pt(10.0, 10.0), pt(120.0, 60.0)]);
+        assert!(a.selected().is_some(), "still selected after reshaping");
+        a.undo();
+        assert_eq!(a.shapes()[0].points, vec![pt(10.0, 10.0), pt(90.0, 10.0)]);
+    }
+
+    #[test]
+    fn shift_snaps_a_dragged_end_to_45_degrees() {
+        let mut a = drawn_and_selected(Tool::Line, pt(0.0, 0.0), pt(100.0, 0.0));
+        a.press(pt(100.0, 0.0));
+        a.motion(pt(100.0, 90.0), true);
+        a.release();
+        let b = a.shapes()[0].points[1];
+        assert!((b.x - b.y).abs() < 1e-9, "on the diagonal: {b:?}");
+    }
+
+    #[test]
+    fn dragging_the_middle_curves_a_line() {
+        let mut a = drawn_and_selected(Tool::Arrow, pt(0.0, 100.0), pt(200.0, 100.0));
+        a.press(pt(100.0, 100.0));
+        a.motion(pt(100.0, 40.0), false);
+        a.release();
+        let s = &a.shapes()[0];
+        assert_eq!(s.bend(), Some(pt(100.0, 40.0)));
+        // The curve passes through the bend, so the bounds reach it.
+        assert!(a.bbox(s).y <= 40.0);
+        // Drawn as a quadratic curve.
+        let curved = screen(&a, true)
+            .ops
+            .iter()
+            .any(|o| matches!(o, Op::Stroke(path, _) if path.els.iter().any(|e| matches!(e, crate::path::El::Quad(..)))));
+        assert!(curved);
+        // The handle follows the bend, and the shape can still be hit there.
+        assert_eq!(a.handle_at(pt(100.0, 40.0)), Some(Handle::Bend));
+        a.undo();
+        assert_eq!(a.shapes()[0].bend(), None);
+    }
+
+    #[test]
+    fn a_bend_dragged_back_to_the_middle_straightens() {
+        let mut a = drawn_and_selected(Tool::Line, pt(0.0, 0.0), pt(100.0, 0.0));
+        a.press(pt(50.0, 0.0));
+        a.motion(pt(50.0, 30.0), false);
+        a.motion(pt(51.0, 2.0), false);
+        a.release();
+        assert_eq!(a.shapes()[0].bend(), None);
+        assert_eq!(a.shapes()[0].points.len(), 2);
+    }
+
+    #[test]
+    fn shift_keeps_a_bend_symmetric() {
+        let mut a = drawn_and_selected(Tool::Line, pt(0.0, 0.0), pt(100.0, 0.0));
+        a.press(pt(50.0, 0.0));
+        a.motion(pt(80.0, 30.0), true);
+        a.release();
+        assert_eq!(a.shapes()[0].bend(), Some(pt(50.0, 30.0)));
+    }
+
+    #[test]
+    fn moving_an_end_keeps_the_bend_relative_to_the_line() {
+        let mut a = drawn_and_selected(Tool::Line, pt(0.0, 0.0), pt(100.0, 0.0));
+        a.press(pt(50.0, 0.0));
+        a.motion(pt(50.0, -30.0), false);
+        a.release();
+        a.press(pt(100.0, 0.0));
+        a.motion(pt(100.0, 40.0), false);
+        a.release();
+        assert_eq!(a.shapes()[0].bend(), Some(pt(50.0, -10.0)));
+    }
+
+    #[test]
+    fn moving_and_cropping_carry_the_bend() {
+        let mut a = drawn_and_selected(Tool::Line, pt(0.0, 0.0), pt(100.0, 0.0));
+        a.press(pt(50.0, 0.0));
+        a.motion(pt(50.0, 30.0), false);
+        a.release();
+        a.press(pt(20.0, 3.0));
+        a.motion(pt(30.0, 13.0), false);
+        a.release();
+        assert_eq!(a.shapes()[0].bend(), Some(pt(60.0, 40.0)));
+    }
+
+    #[test]
+    fn box_corners_and_edges_resize_and_flip() {
+        let mut a = drawn_and_selected(Tool::Ellipse, pt(10.0, 10.0), pt(50.0, 40.0));
+        // South-east corner out.
+        a.press(pt(50.0, 40.0));
+        a.motion(pt(70.0, 60.0), false);
+        a.release();
+        assert_eq!(a.shapes()[0].points, vec![pt(10.0, 10.0), pt(70.0, 60.0)]);
+        // West edge: only x changes.
+        a.press(pt(10.0, 35.0));
+        a.motion(pt(20.0, 0.0), false);
+        a.release();
+        assert_eq!(a.shapes()[0].points, vec![pt(20.0, 10.0), pt(70.0, 60.0)]);
+        // North edge dragged past the bottom flips the box.
+        a.press(pt(45.0, 10.0));
+        a.motion(pt(45.0, 80.0), false);
+        a.release();
+        assert_eq!(a.shapes()[0].points, vec![pt(20.0, 60.0), pt(70.0, 80.0)]);
+        assert_eq!(
+            a.select_cursor(pt(20.0, 60.0)),
+            Some(CursorHint::ResizeDiagonalDown)
+        );
+    }
+
+    #[test]
+    fn shift_keeps_a_box_square_from_its_corner() {
+        let mut a = drawn_and_selected(Tool::Rect, pt(0.0, 0.0), pt(40.0, 40.0));
+        a.press(pt(40.0, 40.0));
+        a.motion(pt(100.0, 60.0), true);
+        a.release();
+        assert_eq!(a.shapes()[0].points, vec![pt(0.0, 0.0), pt(100.0, 100.0)]);
+    }
+
+    #[test]
+    fn release_point_finishes_the_drag() {
+        let mut a = drawn_and_selected(Tool::Line, pt(0.0, 0.0), pt(100.0, 0.0));
+        a.press(pt(100.0, 0.0));
+        a.motion(pt(100.0, 50.0), true);
+        // The last motion arrived merged into the release.
+        a.release_at(pt(100.0, 90.0));
+        let b = a.shapes()[0].points[1];
+        assert!((b.x - b.y).abs() < 1e-9, "still snapped with Shift: {b:?}");
+        assert!(b.y > 60.0);
+        assert!(!a.is_dragging());
+        // A release without a drag changes nothing.
+        a.release_at(pt(5.0, 5.0));
+        assert_eq!(a.shapes()[0].points[1], b);
+    }
+
+    #[test]
+    fn text_and_steps_have_no_handles() {
+        let mut a = ann();
+        a.set_tool(Tool::Step);
+        a.press(pt(50.0, 50.0));
+        a.set_tool(Tool::Select);
+        a.press(pt(50.0, 50.0));
+        a.release();
+        assert!(a.selected().is_some());
+        assert_eq!(a.handle_at(pt(50.0, 50.0)), None);
     }
 
     #[test]

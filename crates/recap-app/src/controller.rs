@@ -427,6 +427,9 @@ impl AppController {
         if a.text_draft().is_some() {
             // Clicking anywhere finishes the text being typed.
             a.press(pt);
+        } else if a.handle_at(pt).is_some() {
+            // The selected shape's handles win over the region's.
+            a.press(pt);
         } else if s.handle_at(p).is_some() {
             s.press(p);
         } else if sel.contains(p) {
@@ -453,7 +456,7 @@ impl AppController {
         } else if let Some(a) = &mut self.annotator
             && a.is_dragging()
         {
-            a.release();
+            a.release_at(Pt::from(p));
             self.bump_annotations();
         }
     }
@@ -480,19 +483,20 @@ impl AppController {
         if s.phase() != Phase::Edit || self.active_screen() != Some(screen) {
             return s.cursor();
         }
+        let pt = Pt::from(p);
         if a.is_dragging() {
-            return if a.tool() == Tool::Select {
-                CursorHint::Move
-            } else {
-                CursorHint::Crosshair
-            };
+            return a.select_cursor(pt).unwrap_or(CursorHint::Crosshair);
+        }
+        if !s.is_dragging()
+            && let Some(h) = a.handle_at(pt)
+        {
+            return h.cursor();
         }
         if s.is_dragging() || s.handle_at(p).is_some() || !sel.contains(p) {
             return s.cursor();
         }
         match a.tool() {
-            Tool::Select if a.hit(Pt::from(p)).is_some() => CursorHint::Move,
-            Tool::Select => CursorHint::Grab,
+            Tool::Select => a.select_cursor(pt).unwrap_or(CursorHint::Grab),
             Tool::Text => CursorHint::Text,
             _ => CursorHint::Crosshair,
         }
@@ -1065,6 +1069,26 @@ mod tests {
         assert_eq!(c.cursor(0), CursorHint::Text);
         c.annotate(|a| a.set_tool(Tool::Select));
         assert_eq!(c.cursor(0), CursorHint::Grab);
+    }
+
+    #[test]
+    fn shape_handles_win_over_region_handles() {
+        let mut c = editing();
+        // An arrow ending right by the region's south-east handle (90, 70).
+        drag(&mut c, (20, 20), (88, 68));
+        c.annotate(|a| a.set_tool(Tool::Select));
+        drag(&mut c, (50, 45), (50, 45));
+        assert!(c.annotator().unwrap().selected().is_some());
+        c.pointer_moved(0, PxPoint::new(88, 68), false);
+        assert_eq!(c.cursor(0), CursorHint::Crosshair, "the arrow's end handle");
+        drag(&mut c, (88, 68), (60, 30));
+        let shape = &c.annotator().unwrap().shapes()[0];
+        assert_eq!(shape.points[1], Pt::new(60.0, 30.0));
+        assert_eq!(
+            c.select(0).unwrap().selection(),
+            Some(PxRect::new(10, 10, 80, 60)),
+            "the region is unchanged"
+        );
     }
 
     #[test]

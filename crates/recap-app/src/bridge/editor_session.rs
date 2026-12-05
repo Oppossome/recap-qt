@@ -471,8 +471,10 @@ impl qobject::EditorSession {
             return;
         };
         let typing = self.ann.as_ref().is_some_and(|a| a.text_draft().is_some());
+        // A handle on the image's edge reaches a little outside it.
+        let on_handle = self.ann.as_ref().is_some_and(|a| a.handle_at(p).is_some());
         // Outside the image only finishes typing (and starts nothing).
-        if !typing && !self.inside_image(p) {
+        if !typing && !on_handle && !self.inside_image(p) {
             return;
         }
         self.as_mut().edit(|a| {
@@ -494,27 +496,26 @@ impl qobject::EditorSession {
     }
 
     fn pointer_released(mut self: Pin<&mut Self>, x: f64, y: f64) {
-        if let Some(p) = self.image_point(x, y) {
+        let at = self.image_point(x, y);
+        if let Some(p) = at {
             self.as_mut().rust_mut().pointer = Some(p);
         }
         if self.ann.as_ref().is_some_and(|a| a.is_dragging()) {
-            self.edit(|a| a.release());
+            self.edit(|a| match at {
+                Some(p) => a.release_at(p),
+                None => a.release(),
+            });
         }
     }
 
     fn sync_cursor(mut self: Pin<&mut Self>) {
         let hint = match (&self.ann, self.pointer) {
-            (Some(a), Some(p)) if self.inside_image(p) => {
+            (Some(a), Some(p)) if self.inside_image(p) || a.handle_at(p).is_some() => {
                 if a.is_dragging() {
-                    if a.tool() == Tool::Select {
-                        CursorHint::Move
-                    } else {
-                        CursorHint::Crosshair
-                    }
+                    a.select_cursor(p).unwrap_or(CursorHint::Crosshair)
                 } else {
                     match a.tool() {
-                        Tool::Select if a.hit(p).is_some() => CursorHint::Move,
-                        Tool::Select => CursorHint::Arrow,
+                        Tool::Select => a.select_cursor(p).unwrap_or(CursorHint::Arrow),
                         Tool::Text => CursorHint::Text,
                         _ => CursorHint::Crosshair,
                     }
