@@ -38,6 +38,10 @@ bool set_clipboard_image(rust::Slice<const uint8_t> rgba, int32_t width, int32_t
 // this process).
 void quit_when_idle();
 void set_cards_shown(bool shown);
+void set_history_shown(bool shown);
+// Background work that must finish before quitting (e.g. writing History). Any thread.
+void job_started();
+void job_finished();
 // Our image is on the clipboard: stay until another app takes it.
 void hold_clipboard();
 
@@ -46,6 +50,15 @@ void hold_clipboard();
 // the window is first shown. Returns false where layer shell is unavailable; the window is
 // then positioned as a plain window.
 bool setup_layer_window(const QString& object_name, bool right, int32_t margin);
+// A full-screen layer surface above everything, panels included: the capture overlay (one
+// per screen) and the History sheet (for its dim). `keyboard`: takes all keyboard input
+// while shown.
+// Returns false where layer shell is unavailable (then a plain full-screen window).
+bool setup_layer_fullscreen(const QString& object_name, bool keyboard);
+// Give or take keyboard input (the overlay screen with the menu or selection has it).
+void set_layer_keyboard(const QString& object_name, bool keyboard);
+// Let pointer input and drops through the window (drag-out from History) or not.
+void set_input_passthrough(const QString& object_name, bool passthrough);
 
 // A thumbnail: `rgba` scaled to cover (0, 0, w, h), cropped around the centre, with
 // rounded corners.

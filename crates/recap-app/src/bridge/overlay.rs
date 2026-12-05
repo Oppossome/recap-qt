@@ -4,6 +4,7 @@
 //! QML works in logical pixels of each screen; the controller in device pixels. This is the
 //! only place that converts (architecture §07).
 
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -11,9 +12,10 @@ use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QPointF, QRectF, QString};
 use recap_annotate::{Rgba, STROKE_SIZES, Style, Tool};
 use recap_capture::{CaptureError, WindowInfo};
+use recap_core::quick_access::CardId;
 use recap_core::selection::{CursorHint, Phase};
 use recap_core::settings::{AnnotationDefaults, EnterAction, Stroke};
-use recap_core::{Capture, FrozenDesktop, PxPoint, PxRect, fsutil, naming};
+use recap_core::{Capture, Frame, FrozenDesktop, PxPoint, PxRect, fsutil, naming};
 
 use crate::bridge::native;
 use crate::context;
@@ -93,6 +95,16 @@ pub mod qobject {
         /// `Esc`: one step back (see FEATURES › 02 › Esc order).
         #[qinvokable]
         fn escape(self: Pin<&mut Overlay>);
+        /// Make the overlay window named `object_name` a full-screen layer surface (above
+        /// panels). Call before it is first shown. False where layer shell is unavailable.
+        #[qinvokable]
+        fn prepare_window(self: &Overlay, object_name: &QString) -> bool;
+        /// Give that window the keyboard, or take it away.
+        #[qinvokable]
+        fn set_keyboard(self: &Overlay, object_name: &QString, keyboard: bool);
+        /// Close the overlay and unfreeze the screens without a word (H opens History).
+        #[qinvokable]
+        fn leave(self: Pin<&mut Overlay>);
         #[qinvokable]
         fn pointer_entered(self: Pin<&mut Overlay>, screen: i32);
         /// `shift` constrains shapes (45° lines, squares, circles).
@@ -332,6 +344,21 @@ impl qobject::Overlay {
                 QString::from("info"),
             );
         }
+    }
+
+    fn prepare_window(&self, object_name: &QString) -> bool {
+        // The screen with the menu takes the keyboard when it shows (set_keyboard).
+        native::setup_layer_fullscreen(object_name, false)
+    }
+
+    fn set_keyboard(&self, object_name: &QString, keyboard: bool) {
+        native::set_layer_keyboard(object_name, keyboard);
+    }
+
+    fn leave(mut self: Pin<&mut Self>) {
+        controller::with(|c| c.close());
+        self.as_mut().sync();
+        self.exit_when_idle(0);
     }
 
     fn escape(mut self: Pin<&mut Self>) {
@@ -594,25 +621,51 @@ impl qobject::Overlay {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Screenshot.png".into());
+        let frame = Arc::new(frame);
         let capture = Capture::Image {
             path: saved.map(|_| planned.clone()),
-            frame: Arc::new(frame),
+            frame: frame.clone(),
         };
-        controller::with(|c| {
+        let card = controller::with(|c| {
             let screen = c.active_screen().unwrap_or(c.menu_screen());
             c.close();
-            if settings.quick_access.show_after_capture {
-                let (id, pushed_out) = c.add_capture(capture, name, planned.clone(), screen);
-                crate::bridge::quick_access::discard_files(&pushed_out);
-                if let Some(bytes) = saved {
-                    c.quick_mut(|q| q.mark_saved(id, planned.clone(), bytes));
-                }
-                c.push_quick_toast(message, if copy { "check" } else { "save" });
-                native::set_cards_shown(true);
+            if !settings.quick_access.show_after_capture {
+                return None;
             }
+            let (id, pushed_out) = c.add_capture(capture, name.clone(), planned.clone(), screen);
+            crate::bridge::quick_access::discard_files(&pushed_out);
+            if let Some(bytes) = saved {
+                c.quick_mut(|q| q.mark_saved(id, planned.clone(), bytes));
+            }
+            c.push_quick_toast(message, if copy { "check" } else { "save" });
+            native::set_cards_shown(true);
+            Some(id)
         });
+        // Captures that were only copied are kept only if Settings says so.
+        if saved.is_some() || settings.history.keep_copied {
+            self.as_mut()
+                .add_to_history(frame, saved.map(|b| (planned, b)), name, card);
+        }
         self.as_mut().sync();
         self.exit_when_idle(0);
+    }
+
+    /// Add a finished screenshot to History and link its Quick access card to the entry.
+    fn add_to_history(
+        self: Pin<&mut Self>,
+        frame: Arc<Frame>,
+        saved: Option<(PathBuf, u64)>,
+        name: String,
+        card: Option<CardId>,
+    ) {
+        let thread = self.qt_thread();
+        crate::history_jobs::add_screenshot(frame, saved, name, move |entry| {
+            if let Some(card) = card {
+                let _ = thread.queue(move |_| {
+                    controller::with(|c| c.quick_mut(|q| q.set_history_id(card, entry)));
+                });
+            }
+        });
     }
 
     /// Recap has no resident daemon yet (milestone 10): the process ends once the overlay

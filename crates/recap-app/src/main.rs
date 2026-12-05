@@ -3,6 +3,7 @@
 mod bridge;
 mod context;
 mod controller;
+mod history_jobs;
 mod qt_painter;
 
 use bridge::native;
@@ -14,13 +15,14 @@ Usage: recap [COMMAND]
 
 Commands:
   (none)      freeze the screens and open the capture menu
+  history     show the history of past captures
   help        show this help
   version     show the version";
 
 fn main() {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
-        None => {}
+        None | Some("history") => {}
         // Dev only: render the first overlay to a PNG and quit (read by Main.qml).
         Some("--grab") if args.next().is_some() => {}
         Some("help" | "-h" | "--help") => {

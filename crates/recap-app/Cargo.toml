@@ -14,7 +14,8 @@ path = "src/main.rs"
 recap-core.workspace = true
 recap-capture.workspace = true
 recap-annotate.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+jiff.workspace = true
 cxx.workspace = true
 cxx-qt.workspace = true
 cxx-qt-lib.workspace = true

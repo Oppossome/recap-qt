@@ -19,17 +19,31 @@ Rectangle {
     property string fileUrl
     // `file://` URL of the picture shown while dragging; empty until it is written.
     property string dragImage
+    // Thumbnail from a PNG file (History); Quick access cards use `cardId`.
+    property string thumbSource
+    // History card: Show in folder, Remove (keeps the file), a pin mark when not hovered.
+    property bool history: false
+    // History: the file was moved or deleted.
+    property bool missing: false
     // Auto-dismiss countdown in ms; 0 = none.
     property int lifeMs: 0
 
     readonly property bool hovered: hover.hovered
-    readonly property bool dragging: dragHandler.active
+    // A drag-out is running.
+    property bool dragging: false
+
+    function beginDrag() {
+        // Released before the event loop came round: a click, not a drag.
+        if (dragHandler.active && !dragging)
+            dragging = true
+    }
 
     signal copyRequested()
     signal saveRequested()
     signal openRequested(string action)   // edit | trim | gif
     signal pinRequested()
-    signal dismissRequested()
+    signal dismissRequested()        // Quick access: dismiss; History: remove
+    signal folderRequested()
     signal expired()
     signal dragStarted()
     signal dragFinished()
@@ -63,12 +77,13 @@ Rectangle {
                 id: thumb
                 anchors.fill: parent
                 cardId: card.cardId
+                source: card.thumbSource
                 radius: 8
             }
 
             // Recording: play icon until hovered.
             Rectangle {
-                visible: card.kind === "rec" && !card.hovered
+                visible: card.kind === "rec" && !card.hovered && !card.missing
                 anchors.centerIn: parent
                 width: 38; height: 38; radius: 19
                 color: Qt.rgba(0, 0, 0, 0.55)
@@ -80,7 +95,7 @@ Rectangle {
                 anchors.fill: parent
                 radius: 8
                 color: Qt.rgba(8 / 255, 9 / 255, 13 / 255, 0.5)
-                opacity: card.hovered && !card.dragging ? 1 : 0
+                opacity: card.hovered && !card.dragging && !card.missing ? 1 : 0
                 visible: opacity > 0
                 Behavior on opacity { NumberAnimation { duration: 150 } }
 
@@ -129,12 +144,21 @@ Rectangle {
                             onClicked: card.openRequested("gif")
                         }
                         ToolIcon {
-                            iconName: "pin"; tip: card.pinned ? "Release (auto-dismiss again)" : "Keep (don't auto-dismiss)"
+                            visible: card.history
+                            iconName: "folder"; tip: "Show in folder"
+                            onClicked: card.folderRequested()
+                        }
+                        ToolIcon {
+                            iconName: "pin"
+                            tip: card.history ? (card.pinned ? "Unpin" : "Pin: always keep")
+                                : card.pinned ? "Release (auto-dismiss again)" : "Keep (don't auto-dismiss)"
                             on: card.pinned
                             onClicked: card.pinRequested()
                         }
                         ToolIcon {
-                            iconName: "x"; tip: "Dismiss"; danger: true
+                            iconName: card.history ? "trash" : "x"
+                            tip: card.history ? "Remove from history (keeps the file)" : "Dismiss"
+                            danger: true
                             onClicked: card.dismissRequested()
                         }
                     }
@@ -148,6 +172,48 @@ Rectangle {
                     visible: card.fileUrl !== ""
                     Icon { name: "grip"; size: 12; color: Qt.rgba(1, 1, 1, 0.8); anchors.verticalCenter: parent.verticalCenter }
                     Text { text: "Drag to an app"; color: Qt.rgba(1, 1, 1, 0.8); font.pixelSize: 11 }
+                }
+            }
+
+            // History: pinned mark top-left (the toolbar shows the state while hovered).
+            Rectangle {
+                visible: card.history && card.pinned && !card.hovered
+                x: 8; y: 8
+                width: 22; height: 22; radius: 6
+                color: Theme.accent
+                Icon { anchors.centerIn: parent; name: "pin"; size: 13; color: "white" }
+            }
+
+            // History: the file is gone.
+            Rectangle {
+                visible: card.missing
+                anchors.fill: parent
+                radius: 8
+                color: Qt.rgba(8 / 255, 9 / 255, 13 / 255, 0.8)
+                Column {
+                    anchors.centerIn: parent
+                    width: parent.width - 16
+                    spacing: 8
+                    Icon { anchors.horizontalCenter: parent.horizontalCenter; name: "warn"; size: 18; color: Theme.amber }
+                    Text {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        text: "File was moved or deleted"
+                        color: Theme.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                    AbstractButton {
+                        id: removeMissing
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        implicitWidth: removeLabel.implicitWidth + 24
+                        implicitHeight: 28
+                        hoverEnabled: true
+                        focusPolicy: Qt.NoFocus
+                        onClicked: card.dismissRequested()
+                        background: Rectangle { radius: Theme.radiusSmall; color: removeMissing.hovered ? Theme.hover2 : Theme.hover }
+                        contentItem: Text { id: removeLabel; text: "Remove"; color: Theme.text; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    }
                 }
             }
 
@@ -180,19 +246,25 @@ Rectangle {
                 }
             }
 
-            // Drag-out: an automatic (platform) drag carrying the file's URL.
+            // Drag-out: a platform drag carrying the file's URL. The order matters on Wayland:
+            // the drag must start while the pointer is still pressed over this surface, and
+            // only then may the window change (History slides away and lets drops through).
+            // So: the handler notices the gesture, the next event-loop turn starts the drag,
+            // and `dragStarted` is emitted once it is running.
             DragHandler {
                 id: dragHandler
                 target: null
-                enabled: card.fileUrl !== ""
+                enabled: card.fileUrl !== "" && !card.missing
                 cursorShape: Qt.ClosedHandCursor
-                onActiveChanged: active ? card.dragStarted() : card.dragFinished()
+                onActiveChanged: if (active) Qt.callLater(card.beginDrag)
             }
             HoverHandler { cursorShape: card.fileUrl !== "" ? Qt.OpenHandCursor : Qt.ArrowCursor }
             Item {
                 id: dragSource
                 anchors.fill: parent
-                Drag.active: dragHandler.active
+                // Ends with the drag itself, not with the handler: the platform drag takes
+                // over the pointer, which deactivates the handler straight away.
+                Drag.active: card.dragging
                 Drag.dragType: Drag.Automatic
                 Drag.supportedActions: Qt.CopyAction
                 Drag.proposedAction: Qt.CopyAction
@@ -200,6 +272,13 @@ Rectangle {
                 Drag.hotSpot: Qt.point(40, 25)
                 Drag.imageSource: card.dragImage
                 Drag.imageSourceSize: Qt.size(128, 80)
+                // Queued: on Wayland this runs inside the drag's own event loop, after the
+                // compositor was asked to start it.
+                Drag.onDragStarted: Qt.callLater(card.dragStarted)
+                Drag.onDragFinished: (dropAction) => {
+                    card.dragging = false
+                    card.dragFinished()
+                }
             }
         }
 
@@ -211,9 +290,11 @@ Rectangle {
             leftPadding: 4
             rightPadding: 4
             spacing: 8
+            // Room for both; the name keeps at least 40% and the details are shortened first.
+            readonly property real avail: width - leftPadding - rightPadding - spacing
             Text {
                 id: nameText
-                width: parent.width - 8 - parent.spacing - meta.implicitWidth
+                width: Math.max(parent.avail * 0.4, parent.avail - meta.implicitWidth)
                 text: card.name
                 color: Theme.text
                 font.pixelSize: 12
@@ -226,6 +307,8 @@ Rectangle {
                 color: Theme.dim
                 font.pixelSize: 11
                 anchors.baseline: nameText.baseline
+                width: Math.min(implicitWidth, parent.avail - nameText.width)
+                elide: Text.ElideRight
             }
         }
 

@@ -244,7 +244,7 @@ fn drag_image_path(id: CardId) -> PathBuf {
 /// Drag picture size in device pixels: 2× the 128 × 80 it is shown at, sharp on HiDPI.
 const DRAG_IMAGE_SIZE: PxSize = PxSize::new(256, 160);
 
-fn file_url(path: &Path) -> String {
+pub fn file_url(path: &Path) -> String {
     QUrl::from_local_file(&QString::from(&path.to_string_lossy().into_owned()))
         .to_qstring()
         .to_string()
@@ -535,6 +535,29 @@ impl qobject::QuickAccess {
         match written {
             Ok(bytes) => {
                 controller::with(|c| c.quick_mut(|q| q.mark_saved(id, dest.clone(), bytes)));
+                // History follows: its entry now points at the saved file (and drops
+                // Recap's copy), or the capture is added now if copies were not kept.
+                match card.history_id {
+                    Some(entry) => {
+                        context::get()
+                            .history
+                            .mark_saved(entry, dest.clone(), bytes);
+                    }
+                    None if !context::get().settings.get().history.keep_copied => {
+                        let name = dest
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        crate::history_jobs::add_screenshot(
+                            frame.clone(),
+                            Some((dest.clone(), bytes)),
+                            name,
+                            |_| {},
+                        );
+                    }
+                    // The entry is still being written; it keeps Recap's copy.
+                    None => {}
+                }
                 let msg = format!("Saved to {}", naming::contract_tilde(&dest));
                 println!("{msg}");
                 self.as_mut().sync();

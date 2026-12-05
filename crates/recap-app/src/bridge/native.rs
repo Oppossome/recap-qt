@@ -38,6 +38,18 @@ pub mod ffi {
         fn hold_clipboard();
         #[namespace = "recap"]
         fn setup_layer_window(object_name: &QString, right: bool, margin: i32) -> bool;
+        #[namespace = "recap"]
+        fn setup_layer_fullscreen(object_name: &QString, keyboard: bool) -> bool;
+        #[namespace = "recap"]
+        fn set_layer_keyboard(object_name: &QString, keyboard: bool);
+        #[namespace = "recap"]
+        fn set_input_passthrough(object_name: &QString, passthrough: bool);
+        #[namespace = "recap"]
+        fn set_history_shown(shown: bool);
+        #[namespace = "recap"]
+        fn job_started();
+        #[namespace = "recap"]
+        fn job_finished();
 
         include!("cxx-qt-lib/qpainter.h");
         type QPainter = cxx_qt_lib::QPainter;
@@ -111,8 +123,9 @@ pub mod ffi {
 }
 
 pub use ffi::{
-    hold_clipboard, init_application, quit_application, quit_when_idle, set_cards_shown,
-    setup_layer_window,
+    hold_clipboard, init_application, job_finished, job_started, quit_application, quit_when_idle,
+    set_cards_shown, set_history_shown, set_input_passthrough, set_layer_keyboard,
+    setup_layer_fullscreen, setup_layer_window,
 };
 
 use recap_capture::ScreenLayout;

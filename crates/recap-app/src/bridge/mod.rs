@@ -4,6 +4,7 @@
 pub mod annotation_canvas;
 pub mod capture_thumb;
 pub mod frozen_screen;
+pub mod history;
 pub mod native;
 pub mod overlay;
 pub mod quick_access;

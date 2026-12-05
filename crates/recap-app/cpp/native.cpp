@@ -1,6 +1,7 @@
 #include "native.h"
 
 #include <algorithm>
+#include <atomic>
 
 #include <QtCore/QMetaObject>
 #include <QtGui/QClipboard>
@@ -9,6 +10,7 @@
 #include <QtGui/QGuiApplication>
 #include <QtGui/QPainterPath>
 #include <QtGui/QPen>
+#include <QtGui/QRegion>
 #include <QtGui/QImage>
 #include <QtGui/QScreen>
 #include <QtGui/QWindow>
@@ -143,6 +145,9 @@ namespace {
 struct Lifetime {
     bool quit_requested = false;
     bool cards_shown = false;
+    bool history_shown = false;
+    // Background work that must finish first (e.g. writing History).
+    std::atomic<int> jobs = 0;
     bool clipboard_held = false;
     bool watching_clipboard = false;
 };
@@ -160,7 +165,8 @@ void quit_if_idle()
         qApp,
         [] {
             const auto& l = lifetime();
-            if (l.quit_requested && !l.cards_shown && !l.clipboard_held) {
+            if (l.quit_requested && !l.cards_shown && !l.history_shown && !l.clipboard_held
+                && l.jobs == 0) {
                 QCoreApplication::exit(0);
             }
         },
@@ -171,6 +177,26 @@ void quit_if_idle()
 void quit_when_idle()
 {
     lifetime().quit_requested = true;
+    quit_if_idle();
+}
+
+void set_history_shown(bool shown)
+{
+    lifetime().history_shown = shown;
+    quit_if_idle();
+}
+
+void job_started()
+{
+    ++lifetime().jobs;
+}
+
+void job_finished()
+{
+    // Any thread: the counter is atomic and the quit check is queued to the GUI thread.
+    if (lifetime().jobs.fetch_sub(1) <= 0) {
+        lifetime().jobs = 0;
+    }
     quit_if_idle();
 }
 
@@ -210,6 +236,10 @@ bool setup_layer_window(const QString& object_name, bool right, int32_t margin)
         return false;
     }
 #ifdef RECAP_LAYER_SHELL
+    if (window->handle()) {
+        // Already shown once: Wayland cannot turn it into a layer surface any more.
+        qWarning("recap: %s was shown before it became a layer surface", qPrintable(object_name));
+    }
     if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
         using LayerShellQt::Window;
         auto* layer = Window::get(window);
@@ -236,6 +266,83 @@ bool setup_layer_window(const QString& object_name, bool right, int32_t margin)
         window->setPosition(x, g.bottom() - margin - window->height());
     }
     return false;
+}
+
+namespace {
+QWindow* window_named(const QString& object_name)
+{
+    for (auto* w : QGuiApplication::allWindows()) {
+        if (w->objectName() == object_name) {
+            return w;
+        }
+    }
+    return nullptr;
+}
+} // namespace
+
+bool setup_layer_fullscreen(const QString& object_name, bool keyboard)
+{
+    QWindow* window = window_named(object_name);
+    if (!window) {
+        return false;
+    }
+#ifdef RECAP_LAYER_SHELL
+    if (window->handle()) {
+        // Already shown once: Wayland cannot turn it into a layer surface any more.
+        qWarning("recap: %s was shown before it became a layer surface", qPrintable(object_name));
+    }
+    if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
+        using LayerShellQt::Window;
+        if (auto* layer = Window::get(window)) {
+            layer->setLayer(Window::LayerOverlay);
+            layer->setAnchors(Window::Anchors(Window::AnchorTop) | Window::AnchorBottom
+                | Window::AnchorLeft | Window::AnchorRight);
+            layer->setKeyboardInteractivity(keyboard ? Window::KeyboardInteractivityExclusive
+                                                     : Window::KeyboardInteractivityNone);
+            // Cover panels too: the dim spans the whole screen.
+            layer->setExclusiveZone(-1);
+            layer->setScope(object_name);
+            if (window->screen()) {
+                layer->setScreen(window->screen());
+            }
+            return true;
+        }
+    }
+#endif
+    // No layer shell: a plain full-screen window.
+    if (auto* screen = window->screen()) {
+        window->setGeometry(screen->geometry());
+    }
+    return false;
+}
+
+void set_layer_keyboard(const QString& object_name, bool keyboard)
+{
+#ifdef RECAP_LAYER_SHELL
+    QWindow* window = window_named(object_name);
+    if (!window || !QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
+        return;
+    }
+    using LayerShellQt::Window;
+    if (auto* layer = Window::get(window)) {
+        layer->setKeyboardInteractivity(keyboard ? Window::KeyboardInteractivityExclusive
+                                                 : Window::KeyboardInteractivityNone);
+    }
+#else
+    Q_UNUSED(object_name);
+    Q_UNUSED(keyboard);
+#endif
+}
+
+void set_input_passthrough(const QString& object_name, bool passthrough)
+{
+    QWindow* window = window_named(object_name);
+    if (!window) {
+        return;
+    }
+    // On Wayland the mask is the input region. An empty region means "everything", so
+    // keep a single corner pixel: pointer events and drops go to the windows underneath.
+    window->setMask(passthrough ? QRegion(0, 0, 1, 1) : QRegion());
 }
 
 void paint_image_cover(QPainter& painter, double w, double h, double radius,

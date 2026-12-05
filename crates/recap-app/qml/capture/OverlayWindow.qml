@@ -22,15 +22,30 @@ ApplicationWindow {
     width: modelData.width
     height: modelData.height
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
-    visibility: shown ? Window.FullScreen : Window.Hidden
+    objectName: "recap-overlay-" + index
     title: "Recap"
     color: "black"
+
+    // A full-screen layer surface above everything, panels included (made in onCompleted,
+    // which must happen before the first show). Without layer shell: a full-screen window.
+    property bool ready: false
+    property bool layered: false
+    visibility: !ready || !shown ? Window.Hidden : layered ? Window.Windowed : Window.FullScreen
+
+    Component.onCompleted: {
+        layered = Overlay.prepareWindow(objectName)
+        ready = true
+    }
 
     font.family: Theme.sans
     font.pixelSize: Theme.fontSize
 
+    // Keyboard input goes to the screen with the menu or the selection.
     function activate() {
-        if (shown && isFocusScreen) {
+        const focused = shown && isFocusScreen
+        if (layered) {
+            Overlay.setKeyboard(objectName, focused)
+        } else if (focused) {
             raise()
             requestActivate()
         }
@@ -66,7 +81,8 @@ ApplicationWindow {
             onVisibleChanged: if (visible) forceActiveFocus()
             onStartMode: (mode) => Overlay.chooseMode(mode)
             onCancelled: Overlay.escape()
-            onHistoryRequested: win.notBuilt("History")
+            // Leave the capture first (screens unfreeze), then show History.
+            onHistoryRequested: { History.show(); Overlay.leave() }
             onSettingsRequested: win.notBuilt("The Settings window")
         }
 

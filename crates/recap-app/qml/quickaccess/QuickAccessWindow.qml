@@ -17,7 +17,9 @@ Window {
     color: "transparent"
     screen: Qt.application.screens[Math.min(QuickAccess.screen, Qt.application.screens.length - 1)]
     // Hidden while an overlay is up (it would be in the frozen image).
-    visible: QuickAccess.count > 0 && Overlay.state === "idle"
+    // Becomes a layer surface in onCompleted; must not be shown before that.
+    property bool ready: false
+    visible: ready && QuickAccess.count > 0 && Overlay.state === "idle"
 
     width: cardWidth
     height: Math.max(1, toastArea.height + list.contentHeight)
@@ -25,7 +27,10 @@ Window {
     // Everything is inside `page` so the dev grab (Main.qml) can render it.
     readonly property Item page: page
 
-    Component.onCompleted: QuickAccess.prepareWindow(objectName)
+    Component.onCompleted: {
+        QuickAccess.prepareWindow(objectName)
+        ready = true
+    }
     onRightChanged: QuickAccess.prepareWindow(objectName)
 
     // "Time ago" in the info lines.

@@ -37,6 +37,8 @@ pub struct Card {
     /// The session copy Recap wrote itself; deleted when the card leaves.
     pub temp_file: Option<PathBuf>,
     pub thumb: Option<Arc<Frame>>,
+    /// The History entry made for this capture, once it is written.
+    pub history_id: Option<crate::history::EntryId>,
 }
 
 impl Card {
@@ -139,6 +141,7 @@ impl QuickAccessList {
             file,
             temp_file: None,
             thumb,
+            history_id: None,
         });
         let mut removed = Vec::new();
         while self.cards.len() > self.limit {
@@ -186,6 +189,15 @@ impl QuickAccessList {
         }
         c.file = Some(path);
         c.bytes = Some(bytes);
+        true
+    }
+
+    /// The capture got its History entry.
+    pub fn set_history_id(&mut self, id: CardId, entry: crate::history::EntryId) -> bool {
+        let Some(c) = self.get_mut(id) else {
+            return false;
+        };
+        c.history_id = Some(entry);
         true
     }
 

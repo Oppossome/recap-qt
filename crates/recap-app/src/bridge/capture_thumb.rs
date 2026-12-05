@@ -1,14 +1,14 @@
 //! `CaptureThumb`: a QML item that draws a Quick access card's thumbnail, scaled to cover
 //! the item with rounded corners (`.cap .thumb` in shared.css).
 //!
-//! The thumbnail is fetched on the GUI thread when `card_id` changes; `paint` (possibly on
+//! The thumbnail is loaded on the GUI thread when `card_id` or `source` changes; `paint` (possibly on
 //! the render thread) only draws the frame it holds.
 
 use std::pin::Pin;
 use std::sync::Arc;
 
 use cxx_qt::CxxQtType;
-use cxx_qt_lib::QPainter;
+use cxx_qt_lib::{QPainter, QString, QUrl};
 use recap_core::Frame;
 
 use crate::bridge::native::ffi;
@@ -22,6 +22,8 @@ pub mod qobject {
 
         include!("cxx-qt-lib/qpainter.h");
         type QPainter = cxx_qt_lib::QPainter;
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
         include!("cxx-qt-lib/qsizef.h");
         type QSizeF = cxx_qt_lib::QSizeF;
     }
@@ -33,12 +35,15 @@ pub mod qobject {
         #[base = QQuickPaintedItem]
         /// The Quick access card to show.
         #[qproperty(i32, card_id, READ, WRITE = set_card_id, NOTIFY)]
+        /// Or a PNG file (`file://` URL), e.g. a History thumbnail.
+        #[qproperty(QString, source, READ, WRITE = set_source, NOTIFY)]
         #[qproperty(f64, radius)]
         /// The card has a thumbnail (videos get theirs with recording).
         #[qproperty(bool, has_image, READ, NOTIFY)]
         type CaptureThumb = super::CaptureThumbRust;
 
         fn set_card_id(self: Pin<&mut CaptureThumb>, value: i32);
+        fn set_source(self: Pin<&mut CaptureThumb>, value: QString);
 
         #[cxx_override]
         unsafe fn paint(self: Pin<&mut CaptureThumb>, painter: *mut QPainter);
@@ -59,6 +64,7 @@ pub mod qobject {
 
 pub struct CaptureThumbRust {
     card_id: i32,
+    source: QString,
     radius: f64,
     has_image: bool,
     frame: Option<Arc<Frame>>,
@@ -76,6 +82,7 @@ impl cxx_qt::Constructor<()> for qobject::CaptureThumb {
     fn new(_: ()) -> CaptureThumbRust {
         CaptureThumbRust {
             card_id: -1,
+            source: QString::default(),
             radius: 8.0,
             has_image: false,
             frame: None,
@@ -90,9 +97,33 @@ impl qobject::CaptureThumb {
         }
         self.as_mut().rust_mut().card_id = value;
         self.as_mut().card_id_changed();
-        let frame = u64::try_from(value)
+        self.reload();
+    }
+
+    fn set_source(mut self: Pin<&mut Self>, value: QString) {
+        if self.source == value {
+            return;
+        }
+        self.as_mut().rust_mut().source = value;
+        self.as_mut().source_changed();
+        self.reload();
+    }
+
+    /// The Quick access card's thumbnail, else the PNG at `source`.
+    fn reload(mut self: Pin<&mut Self>) {
+        let from_card = u64::try_from(self.card_id)
             .ok()
             .and_then(|id| controller::with(|c| c.quick().get(id)?.thumb.clone()));
+        let frame = from_card.or_else(|| {
+            if self.source.is_empty() {
+                return None;
+            }
+            let path = QUrl::from(&self.source)
+                .to_local_file_or_default()
+                .to_string();
+            let png = std::fs::read(&path).ok()?;
+            Frame::from_png(&png).ok().map(Arc::new)
+        });
         let has = frame.is_some();
         self.as_mut().rust_mut().frame = frame;
         if self.has_image != has {
