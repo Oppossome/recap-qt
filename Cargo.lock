@@ -963,8 +963,10 @@ dependencies = [
  "ashpd",
  "pipewire",
  "recap-core",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "zbus",
 ]
 
 [[package]]

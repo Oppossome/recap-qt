@@ -9,12 +9,13 @@
 //!
 //! Recording reads live frames through [`CaptureBackend::screencast`]: the ScreenCast portal
 //! and PipeWire, or a moving test pattern. The wlroots backend (wlr-screencopy, compositor
-//! IPC for windows) comes later.
+//! IPC for windows) comes later. Window lists for snapping come from [`windows`], per desktop.
 
 pub mod portal;
 mod portal_cast;
 pub mod screencast;
 pub mod test_pattern;
+pub mod windows;
 
 use std::sync::Arc;
 
@@ -50,6 +51,8 @@ pub enum CaptureError {
     Unsupported,
     #[error("screenshot portal: {0}")]
     Portal(String),
+    #[error("window list: {0}")]
+    Windows(String),
     #[error("could not read the screenshot: {0}")]
     Io(#[from] std::io::Error),
     #[error(transparent)]

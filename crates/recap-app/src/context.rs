@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use recap_capture::CaptureBackend;
+use recap_capture::windows::WindowSource;
 use recap_core::SettingsStore;
 use recap_core::history::{HistoryLoad, HistoryStore};
 use recap_core::settings::LoadOutcome;
@@ -13,6 +14,9 @@ pub struct AppContext {
     pub settings: SettingsStore,
     pub history: Arc<HistoryStore>,
     pub capture: Arc<dyn CaptureBackend>,
+    /// Where snapping gets the window list (architecture §04 › Window snapping); `None`
+    /// on desktops without one, and with the test backend, which lists its own.
+    pub windows: Option<Arc<dyn WindowSource>>,
     /// Portal calls and other async work (architecture §06: two workers).
     pub runtime: tokio::runtime::Runtime,
     /// A problem found at start-up that the first window shows as a toast (a broken
@@ -34,6 +38,15 @@ impl AppContext {
             .build()
             .expect("tokio runtime");
         let capture = recap_capture::probe(runtime.handle().clone());
+        let windows = if capture.name() == "test" {
+            None
+        } else {
+            recap_capture::windows::probe(runtime.handle().clone())
+        };
+        if std::env::var_os("RECAP_DEBUG").is_some() {
+            let name = windows.as_ref().map_or("none", |w| w.name());
+            eprintln!("recap: window list for snapping: {name}");
+        }
         let (history, load) = HistoryStore::open(recap_core::naming::history_dir());
         if let HistoryLoad::Broken { reason, backup } = load {
             eprintln!(
@@ -58,6 +71,7 @@ impl AppContext {
             settings,
             history: Arc::new(history),
             capture,
+            windows,
             runtime,
             startup_warning: Mutex::new(startup_warning),
         }

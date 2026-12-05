@@ -453,30 +453,47 @@
     <p class="muted">When <code>windows()</code> is empty the UI skips snapping; a click selects the full screen, as FEATURES already specifies.</p>
 
     <h3 id="snapping">Window snapping</h3>
-    <p>Wayland has no generic way to list windows, so each desktop gets its own <b>window source</b>. Where none exists (stock GNOME), snapping stays off. Decided in §10.</p>
+    <p>Wayland has no generic way to list windows, so each desktop gets its own <b>window source</b>. Where there is none (stock GNOME), snapping stays off. Decided in §10; Sway, Hyprland and KWin are built (milestone 12), EWMH comes with X11 (milestone 13).</p>
 <pre><span class="c">// recap-capture/src/windows/: separate from CaptureBackend, because the capture and the</span>
 <span class="c">// window list come from different places (the portal captures on KDE, KWin lists windows).</span>
 <span class="k">pub trait</span> <span class="t">WindowSource</span>: <span class="t">Send</span> + <span class="t">Sync</span> {
     <span class="k">fn</span> name(&amp;self) -&gt; &amp;<span class="k">'static</span> <span class="t">str</span>;
-    <span class="c">/// Visible top-level windows, topmost first, in global device pixels.</span>
-    <span class="k">fn</span> windows(&amp;self, screens: &amp;[<span class="t">ScreenLayout</span>], deadline: <span class="t">Instant</span>) -&gt; <span class="t">Result</span>&lt;<span class="t">Vec</span>&lt;<span class="t">WindowInfo</span>&gt;&gt;;
-}</pre>
+    <span class="c">/// Visible top-level windows, topmost first, in global logical coordinates.</span>
+    <span class="k">fn</span> windows(&amp;self, deadline: <span class="t">Instant</span>) -&gt; <span class="t">Result</span>&lt;<span class="t">Vec</span>&lt;<span class="t">ListedWindow</span>&gt;&gt;;
+}
+<span class="c">// Then, once the screens are frozen: logical → the backend's global device pixels.</span>
+<span class="k">pub fn</span> to_device(windows: &amp;[<span class="t">ListedWindow</span>], screens: &amp;[<span class="t">ScreenLayout</span>], desktop: &amp;<span class="t">FrozenDesktop</span>) -&gt; <span class="t">Vec</span>&lt;<span class="t">WindowInfo</span>&gt;;</pre>
     <div class="tbl"><table>
       <tr><th>Desktop</th><th>Detected by</th><th>Source</th><th>Stacking order</th></tr>
-      <tr><td><b>Sway</b></td><td><code>$SWAYSOCK</code></td><td>IPC socket, <code>GET_TREE</code>: tiled and floating nodes with <code>visible: true</code>; <code>rect</code> plus <code>deco_rect</code> to include title bars</td><td>Floating above tiled, then focus order</td></tr>
-      <tr><td><b>Hyprland</b></td><td><code>$HYPRLAND_INSTANCE_SIGNATURE</code></td><td>Socket <code>$XDG_RUNTIME_DIR/hypr/&lt;sig&gt;/.socket.sock</code>, <code>j/clients</code> and <code>j/monitors</code>: mapped clients on each monitor's active workspace</td><td>Floating above tiled, then <code>focusHistoryID</code></td></tr>
-      <tr><td><b>KDE</b> (KWin)</td><td><code>org.kde.KWin</code> on the session bus</td><td>A KWin script (below)</td><td><code>workspace.stackingOrder</code>, reversed</td></tr>
-      <tr><td><b>X11</b>, any EWMH window manager</td><td>X11 session (§04 › X11)</td><td><code>_NET_CLIENT_LIST_STACKING</code> (below)</td><td>The list, reversed</td></tr>
+      <tr><td><b>Sway</b></td><td><code>$SWAYSOCK</code></td><td>IPC socket, <code>GET_TREE</code>: leaf containers with <code>visible: true</code>; <code>rect</code> grown by the <code>deco_rect</code> height to include the title bar</td><td>Fullscreen, then floating (top of <code>floating_nodes</code> first), then tiled</td></tr>
+      <tr><td><b>Hyprland</b></td><td><code>$HYPRLAND_INSTANCE_SIGNATURE</code></td><td>Socket <code>$XDG_RUNTIME_DIR/hypr/&lt;sig&gt;/.socket.sock</code> (or the old <code>/tmp/hypr</code> one), <code>j/monitors</code> and <code>j/clients</code>: mapped, unhidden clients on a workspace some monitor shows (active or special), or pinned</td><td>Fullscreen, then floating and pinned, then tiled; <code>focusHistoryID</code> within each</td></tr>
+      <tr><td><b>KDE</b> (KWin)</td><td><code>KDE</code> in <code>$XDG_CURRENT_DESKTOP</code></td><td>A KWin script (below)</td><td><code>workspace.stackingOrder</code>, reversed</td></tr>
+      <tr><td><b>X11</b>, any EWMH window manager</td><td>X11 session (§04 › X11)</td><td><code>_NET_CLIENT_LIST_STACKING</code> (below) · <i>milestone 13</i></td><td>The list, reversed</td></tr>
       <tr><td>GNOME, others</td><td>none of the above</td><td>none: snapping off</td><td></td></tr>
     </table></div>
     <ul>
-      <li><b>Sockets, not CLIs.</b> The list is read on every freeze, so Recap speaks the Sway and Hyprland IPC protocols itself instead of spawning <code>swaymsg</code> or <code>hyprctl</code>. <code>shortcuts.rs</code> keeps spawning them, because binding is rare. Detection moves to one place, <code>recap_capture::windows::detect()</code>, which <code>shortcuts.rs</code> uses too.</li>
-      <li><b>KWin script.</b> KWin has no window-list call, but it runs scripts. On each freeze Recap writes <code>$XDG_RUNTIME_DIR/recap/snap.js</code>, loads it with <code>org.kde.kwin.Scripting.loadScript</code> and runs it. The script walks <code>workspace.stackingOrder</code>, keeps normal, non-minimised windows on the current desktop, and calls <code>callDBus</code> back to a new internal method on the daemon, <code>org.recap.Recap1.SnapWindows(json)</code>, with each window's caption and <code>frameGeometry</code>. Recap then unloads the script. <code>SnapWindows</code> has no CLI command and accepts only one answer, to the request in progress.</li>
-      <li><b>Same instant as the freeze.</b> The list is read alongside <code>freeze()</code> in the existing worker (<code>overlay.rs</code> › <code>frozen</code>), with a 150 ms deadline. A late or failing source returns nothing, so snapping is off for that capture only and the failure is logged with <code>RECAP_DEBUG</code>.</li>
-      <li><b>Coordinates.</b> All sources report logical, global coordinates. Each rect is converted to device pixels with the scale of the screen that holds its centre, the same mapping <code>split_desktop</code> uses. The capture tool clips it to the screen being selected on, because selections never span monitors (§10).</li>
+      <li><b>One place for detection.</b> <code>recap_capture::windows::detect()</code> names the desktop; <code>shortcuts.rs</code> uses it too, to decide whether to bind keys in Sway or Hyprland.</li>
+      <li><b>Sockets, not CLIs.</b> The list is read on every freeze, so Recap speaks the Sway and Hyprland IPC protocols itself instead of spawning <code>swaymsg</code> or <code>hyprctl</code>. <code>shortcuts.rs</code> keeps spawning them, because binding is rare.</li>
+      <li><b>KWin script.</b> KWin has no window-list call, but it runs scripts. On each freeze the source:
+        <ol>
+          <li>writes <code>$XDG_RUNTIME_DIR/recap/snap-&lt;pid&gt;.js</code>;</li>
+          <li>loads it with <code>org.kde.kwin.Scripting.loadScript</code> and runs it, at <code>/Scripting/Script&lt;id&gt;</code> on KWin 6, <code>/&lt;id&gt;</code> on KWin 5, or with <code>start()</code> as a last resort;</li>
+          <li>waits for the script's <code>callDBus</code> answer, a JSON list of each normal or dialog window's caption and <code>frameGeometry</code> that is on the current desktop and activity and not minimised;</li>
+          <li>unloads the script and deletes the file, also after a timeout.</li>
+        </ol>
+        The answer goes to a receiver (<code>org.recap.SnapWindows</code>) that the source serves on <b>its own session-bus connection, addressed by unique name</b>. So it needs no well-known name and nothing on the daemon's interface. A per-request token makes a late answer to an earlier request harmless. Measured on Plasma 6: about 5 ms.</li>
+      <li><b>Same instant as the freeze.</b> The list is read on a thread of its own while <code>freeze()</code> runs (<code>overlay.rs</code> › <code>start</code>), with a 250 ms deadline. A late or failing source logs one line and returns nothing, so snapping is off for that capture only.</li>
+      <li><b>Coordinates.</b> Sources report logical, global coordinates. <code>to_device</code> maps each rect with the screen that holds its centre, from that screen's logical rect onto the device rect <em>the backend produced</em> (<code>Output::geometry</code>). That space differs per backend: the portal's is the screenshot image. Windows on no screen are dropped. The capture tool clips the rest to the screen being selected on, because selections never span monitors (§10).</li>
+      <li><b>The test backend lists its own windows</b> (<code>CaptureBackend::windows</code>), and those win. With it, no desktop source is probed at all, so an offscreen run inside a KDE session never asks KWin.</li>
       <li><b>What is listed.</b> Recap's Editor, Trimmer, Settings and pinned windows are listed like any app (§05 › Capturing the Editor and Trimmer). Overlays, Quick access and History are layer surfaces, or on X11 override-redirect or hidden during the freeze, so no source reports them and nothing needs filtering.</li>
-      <li><b>Setting:</b> the existing <code>capture.window_snapping</code> still turns it off everywhere.</li>
-      <li><b>Tests:</b> each parser is a pure function from recorded output (a Sway tree, Hyprland clients, the KWin script's JSON, EWMH property values) to <code>Vec&lt;WindowInfo&gt;</code>, unit-tested in <code>recap-capture</code> with no compositor. The Sway source also gets an integration test against a headless Sway started inside the test's scratch <code>HOME</code> and private bus.</li>
+      <li><b>Setting:</b> the existing <code>capture.window_snapping</code> still turns it off everywhere; the source is then not even asked.</li>
+      <li><b>Tests:</b>
+        <ul>
+          <li>Each parser is a pure function from recorded output (a Sway tree, Hyprland clients and monitors, the KWin script's JSON) to <code>Vec&lt;ListedWindow&gt;</code>, unit-tested in <code>recap-capture</code>. So is <code>to_device</code>, across mixed scales.</li>
+          <li><code>kwin_live</code> (ignored by default) runs the real round trip against the session's KWin: <code>cargo test -p recap-capture kwin_live -- --ignored --nocapture</code>.</li>
+          <li>Not done yet: an integration test against a headless Sway started inside the test's scratch <code>HOME</code> and private bus. Sway is not in <code>shell.nix</code>.</li>
+        </ul>
+      </li>
     </ul>
 
     <h3 id="x11">X11</h3>
@@ -754,7 +771,7 @@
       <li><div><b>Trimmer + GIF</b><span><code>TrimmerSession</code> window: probe, timeline, export dialog; GIF popover on Quick access and History cards. Done when two Trimmers export at once.</span></div></li>
       <li><div><b>Settings + daemon</b><span>07 Settings window, <code>settings.toml</code> persistence, global shortcuts, autostart, D-Bus API, pinned windows.</span></div></li>
       <li><div><b>Tray icon</b><span><code>tray/</code>: StatusNotifierItem + dbusmenu, logo pixmaps, recording state, <code>general.tray_icon</code> setting, re-registration when the panel restarts.</span></div></li>
-      <li><div><b>Window snapping</b><span><code>WindowSource</code> with Sway and Hyprland IPC, the KWin script and <code>SnapWindows</code>; parsers tested from recorded output.</span></div></li>
+      <li><div><b>Window snapping</b><span><code>WindowSource</code> with Sway and Hyprland IPC and the KWin script, mapped onto the frozen screens by <code>to_device</code>; parsers tested from recorded output, KWin checked live.</span></div></li>
       <li><div><b>X11</b><span><code>X11Backend</code> (freeze, EWMH windows, screencast), override-redirect overlays with keyboard grab, <code>XGrabKey</code> shortcuts, Xvfb in CI.</span></div></li>
     </ol>
   </section>
@@ -769,7 +786,7 @@
 
     <h3>Decided</h3>
     <ol class="q done">
-      <li><b>Window snapping on Wayland.</b> Accepted as proposed: Sway and Hyprland IPC, a KWin script on KDE, EWMH on X11, and off elsewhere (stock GNOME). Not built yet; today only the test backend lists windows. <span class="where">§04 › <a href="#snapping">Window snapping</a></span></li>
+      <li><b>Window snapping on Wayland.</b> Accepted as proposed: Sway and Hyprland IPC, a KWin script on KDE, EWMH on X11, and off elsewhere (stock GNOME). Built for Sway, Hyprland and KDE in milestone 12; EWMH comes with X11. <span class="where">§04 › <a href="#snapping">Window snapping</a></span></li>
       <li><b>X11 support.</b> In scope: an X11 capture backend, override-redirect overlays, and <code>XGrabKey</code> shortcuts when there is no portal. Wayland stays first. Not built yet. <span class="where">§04 › <a href="#x11">X11</a></span></li>
       <li><b>Layer shell on GNOME.</b> Fallback as proposed: without layer shell, overlays are plain full-screen windows, which may not cover the top bar. <span class="where"><code>native.cpp</code> › <code>setup_layer_fullscreen</code></span></li>
       <li><b>LayerShellQt.</b> In <code>shell.nix</code> (<code>kdePackages.layer-shell-qt</code>). Optional at build time: <code>build.rs</code> links it when <code>LAYER_SHELL_QT_*</code> are set, and otherwise warns and builds without it.</li>

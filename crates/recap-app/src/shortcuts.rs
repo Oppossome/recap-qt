@@ -287,13 +287,13 @@ enum Compositor {
     Hyprland,
 }
 
+/// Sway and Hyprland take bindings at runtime; others (KDE) go through the portal only.
 fn detect() -> Option<Compositor> {
-    if std::env::var_os("SWAYSOCK").is_some() {
-        Some(Compositor::Sway)
-    } else if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-        Some(Compositor::Hyprland)
-    } else {
-        None
+    use recap_capture::windows::Desktop;
+    match recap_capture::windows::detect()? {
+        Desktop::Sway => Some(Compositor::Sway),
+        Desktop::Hyprland => Some(Compositor::Hyprland),
+        Desktop::Kde => None,
     }
 }
 

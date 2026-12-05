@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QList, QPointF, QRectF, QString, QStringList};
@@ -434,7 +435,51 @@ fn screen_index(screen: i32) -> Option<usize> {
     usize::try_from(screen).ok()
 }
 
+/// How long the desktop may take to list its windows. Later, snapping is off for that
+/// capture only.
+const WINDOW_LIST_DEADLINE: Duration = Duration::from_millis(250);
+
+type Listing = std::thread::JoinHandle<(
+    &'static str,
+    Result<Vec<recap_capture::windows::ListedWindow>, CaptureError>,
+)>;
+
 impl qobject::Overlay {
+    /// Windows to snap to, in global device pixels. The backend's own list wins (the test
+    /// backend has one); otherwise the desktop's, placed on the frozen screens. Snapping is
+    /// optional: any failure only turns it off.
+    fn snap_windows(
+        ctx: &context::AppContext,
+        listing: Option<Listing>,
+        screens: &[recap_capture::ScreenLayout],
+        frozen: &Result<FrozenDesktop, CaptureError>,
+    ) -> Vec<WindowInfo> {
+        let own = ctx.capture.windows().unwrap_or_else(|e| {
+            eprintln!("recap: window list unavailable: {e}");
+            Vec::new()
+        });
+        if !own.is_empty() {
+            return own;
+        }
+        let (Some(listing), Ok(desktop)) = (listing, frozen) else {
+            return Vec::new();
+        };
+        match listing.join() {
+            Ok((name, Ok(list))) => {
+                let windows = recap_capture::windows::to_device(&list, screens, desktop);
+                if std::env::var_os("RECAP_DEBUG").is_some() {
+                    eprintln!("recap: {name} listed {} windows", windows.len());
+                }
+                windows
+            }
+            Ok((name, Err(e))) => {
+                eprintln!("recap: no window snapping this time ({name}: {e})");
+                Vec::new()
+            }
+            Err(_) => Vec::new(),
+        }
+    }
+
     fn start(mut self: Pin<&mut Self>, mode: QString) {
         if !controller::with(|c| c.begin_freeze()) {
             return;
@@ -447,13 +492,19 @@ impl qobject::Overlay {
         let thread = self.qt_thread();
         let runtime = ctx.runtime.handle().clone();
         runtime.spawn_blocking(move || {
+            // The window list is read while the screens freeze, so both show the same
+            // moment (architecture §04 › Window snapping).
+            let snapping = ctx.settings.get().capture.window_snapping;
+            let listing = snapping
+                .then(|| ctx.windows.clone())
+                .flatten()
+                .map(|source| {
+                    let deadline = Instant::now() + WINDOW_LIST_DEADLINE;
+                    std::thread::spawn(move || (source.name(), source.windows(deadline)))
+                });
             let result = ctx.capture.freeze(&screens);
-            // Snapping is optional: a failing window list only disables it.
-            let windows = if ctx.settings.get().capture.window_snapping {
-                ctx.capture.windows().unwrap_or_else(|e| {
-                    eprintln!("recap: window list unavailable: {e}");
-                    Vec::new()
-                })
+            let windows = if snapping {
+                Self::snap_windows(&ctx, listing, &screens, &result)
             } else {
                 Vec::new()
             };
