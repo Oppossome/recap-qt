@@ -1,0 +1,12 @@
+[package]
+name = "recap-ocr"
+description = "Grab text for Recap: a small wrapper around Tesseract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+links = "tesseract"
+
+[dependencies]
+recap-core.workspace = true
+thiserror.workspace = true

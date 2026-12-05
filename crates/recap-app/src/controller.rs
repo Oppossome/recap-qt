@@ -24,6 +24,7 @@ use recap_capture::WindowInfo;
 use recap_core::quick_access::{Card, CardId, QuickAccessList};
 use recap_core::selection::{CursorHint, Phase, RegionSelect, SnapWindow};
 use recap_core::{Capture, Frame, FrozenDesktop, PxPoint, PxRect};
+use recap_ocr::OcrResult;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayState {
@@ -31,6 +32,10 @@ pub enum OverlayState {
     Freezing,
     Menu,
     Screenshot,
+    /// Grab text, in place over the frozen screens.
+    Ocr,
+    /// Pick colour, in place over the frozen screens.
+    Colour,
 }
 
 impl OverlayState {
@@ -40,6 +45,8 @@ impl OverlayState {
             OverlayState::Freezing => "freezing",
             OverlayState::Menu => "menu",
             OverlayState::Screenshot => "screenshot",
+            OverlayState::Ocr => "ocr",
+            OverlayState::Colour => "colour",
         }
     }
 }
@@ -74,6 +81,28 @@ impl Mode {
     }
 }
 
+/// Grab text: the region being read (FEATURES › 01 › Grab text), in local device pixels of
+/// `screen`.
+#[derive(Debug, Clone, Default)]
+pub struct OcrSelect {
+    pub screen: usize,
+    start: Option<PxPoint>,
+    pub rect: Option<PxRect>,
+    /// Bumped per region, so a late result for an abandoned one is ignored.
+    pub job: u32,
+    /// Tesseract is reading `rect`.
+    pub busy: bool,
+    pub result: Option<OcrResult>,
+}
+
+impl OcrSelect {
+    pub fn is_dragging(&self) -> bool {
+        self.start.is_some()
+    }
+}
+
+/// Regions smaller than this (logical px, either side) are ignored.
+pub const OCR_MIN: f64 = 8.0;
 /// What `Esc` did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EscapeOutcome {
@@ -108,6 +137,7 @@ pub struct AppController {
     quick: QuickAccessList,
     quick_screen: usize,
     quick_toast: Option<(String, &'static str)>,
+    ocr: OcrSelect,
 }
 
 impl Default for AppController {
@@ -127,6 +157,7 @@ impl Default for AppController {
             quick: QuickAccessList::default(),
             quick_screen: 0,
             quick_toast: None,
+            ocr: OcrSelect::default(),
         }
     }
 }
@@ -169,6 +200,10 @@ impl AppController {
                 .active_screen()
                 .or(self.pointer_screen)
                 .unwrap_or(self.menu_screen),
+            OverlayState::Ocr if self.ocr.rect.is_some() => self.ocr.screen,
+            OverlayState::Ocr | OverlayState::Colour => {
+                self.pointer_screen.unwrap_or(self.menu_screen)
+            }
             _ => self.menu_screen,
         }
     }
@@ -243,7 +278,19 @@ impl AppController {
                 self.state = OverlayState::Screenshot;
                 true
             }
-            Mode::Record | Mode::Ocr | Mode::Colour => false,
+            Mode::Ocr => {
+                self.ocr = OcrSelect {
+                    job: self.ocr.job.wrapping_add(1),
+                    ..OcrSelect::default()
+                };
+                self.state = OverlayState::Ocr;
+                true
+            }
+            Mode::Colour => {
+                self.state = OverlayState::Colour;
+                true
+            }
+            Mode::Record => false,
         }
     }
 
@@ -267,6 +314,11 @@ impl AppController {
                     self.state = OverlayState::Menu;
                     EscapeOutcome::BackToMenu
                 }
+            }
+            OverlayState::Ocr | OverlayState::Colour => {
+                self.ocr_new_area();
+                self.state = OverlayState::Menu;
+                EscapeOutcome::BackToMenu
             }
             OverlayState::Idle | OverlayState::Freezing => EscapeOutcome::Ignored,
         }
@@ -441,6 +493,93 @@ impl AppController {
             a.draw(&mut ops, &opts);
         }
         Some((frame, sel, ops))
+    }
+
+    // ----- Grab text and Pick colour --------------------------------------------------------
+
+    pub fn ocr(&self) -> &OcrSelect {
+        &self.ocr
+    }
+
+    /// Start dragging a region to read (a new one replaces the last).
+    pub fn ocr_press(&mut self, screen: usize, p: PxPoint) {
+        if self.state != OverlayState::Ocr || screen >= self.selects.len() {
+            return;
+        }
+        let p = self.clamp_to_screen(screen, p);
+        self.ocr = OcrSelect {
+            screen,
+            start: Some(p),
+            rect: Some(PxRect::from_corners(p, p)),
+            job: self.ocr.job.wrapping_add(1),
+            busy: false,
+            result: None,
+        };
+    }
+
+    pub fn ocr_motion(&mut self, screen: usize, p: PxPoint) {
+        let Some(start) = self.ocr.start.filter(|_| screen == self.ocr.screen) else {
+            return;
+        };
+        let p = self.clamp_to_screen(screen, p);
+        self.ocr.rect = Some(PxRect::from_corners(start, p));
+    }
+
+    /// Done dragging. Returns what to read (job id, the screen's frame, the region) unless
+    /// the region is too small, in which case it is dropped.
+    pub fn ocr_release(&mut self, screen: usize, p: PxPoint) -> Option<(u32, Frame, PxRect)> {
+        if !self.ocr.is_dragging() {
+            return None;
+        }
+        self.ocr_motion(screen, p);
+        self.ocr.start = None;
+        let rect = self.ocr.rect?;
+        let min = (OCR_MIN * self.scale(self.ocr.screen)).round() as u32;
+        if rect.width <= min || rect.height <= min {
+            self.ocr.rect = None;
+            return None;
+        }
+        let frame = self
+            .desktop
+            .as_ref()?
+            .screens
+            .get(self.ocr.screen)?
+            .frame
+            .clone();
+        self.ocr.busy = true;
+        Some((self.ocr.job, frame, rect))
+    }
+
+    /// Tesseract finished `job`. False if that region is no longer shown.
+    pub fn ocr_finished(&mut self, job: u32, result: OcrResult) -> bool {
+        if self.state != OverlayState::Ocr || job != self.ocr.job {
+            return false;
+        }
+        self.ocr.busy = false;
+        self.ocr.result = Some(result);
+        true
+    }
+
+    /// "New area": drop the region and its result.
+    pub fn ocr_new_area(&mut self) {
+        self.ocr = OcrSelect {
+            job: self.ocr.job.wrapping_add(1),
+            ..OcrSelect::default()
+        };
+    }
+
+    /// The colour of one pixel of the frozen `screen` (Pick colour).
+    pub fn pixel(&self, screen: usize, p: PxPoint) -> Option<[u8; 4]> {
+        self.desktop.as_ref()?.screens.get(screen)?.frame.pixel(p)
+    }
+
+    fn clamp_to_screen(&self, screen: usize, p: PxPoint) -> PxPoint {
+        let b = self
+            .selects
+            .get(screen)
+            .map(RegionSelect::bounds)
+            .unwrap_or_default();
+        PxPoint::new(p.x.clamp(b.x, b.right()), p.y.clamp(b.y, b.bottom()))
     }
 
     // ----- Quick access -----------------------------------------------------------------
@@ -630,7 +769,7 @@ mod tests {
         let mut c = AppController::default();
         c.begin_freeze();
         c.frozen(desktop(), &[], 0);
-        assert!(!c.choose_mode(Mode::Ocr));
+        assert!(!c.choose_mode(Mode::Record));
         assert_eq!(c.state(), OverlayState::Menu);
     }
 
@@ -871,5 +1010,72 @@ mod tests {
         c.add_capture(capture, "A.png".into(), "/tmp/A.png".into(), 0);
         c.close();
         assert_eq!(c.quick().len(), 1);
+    }
+
+    fn in_mode(mode: Mode) -> AppController {
+        let mut c = AppController::default();
+        c.begin_freeze();
+        c.frozen(desktop(), &[], 0);
+        assert!(c.choose_mode(mode));
+        c
+    }
+
+    #[test]
+    fn grab_text_reads_a_dragged_region() {
+        let mut c = in_mode(Mode::Ocr);
+        assert_eq!(c.state(), OverlayState::Ocr);
+        c.ocr_press(1, PxPoint::new(10, 10));
+        c.ocr_motion(1, PxPoint::new(60, 40));
+        assert!(c.ocr().is_dragging());
+        let (job, frame, rect) = c.ocr_release(1, PxPoint::new(60, 40)).unwrap();
+        assert_eq!(rect, PxRect::new(10, 10, 50, 30));
+        assert_eq!(frame.size(), PxSize::new(100, 80));
+        assert!(c.ocr().busy);
+        assert!(c.ocr_finished(job, OcrResult::default()));
+        assert!(!c.ocr().busy && c.ocr().result.is_some());
+        assert_eq!(c.focus_screen(), 1, "focus stays with the region");
+    }
+
+    #[test]
+    fn tiny_regions_and_stale_results_are_dropped() {
+        let mut c = in_mode(Mode::Ocr);
+        c.ocr_press(0, PxPoint::new(10, 10));
+        assert!(
+            c.ocr_release(0, PxPoint::new(15, 40)).is_none(),
+            "5 px wide"
+        );
+        assert!(c.ocr().rect.is_none());
+        c.ocr_press(0, PxPoint::new(10, 10));
+        let (old, ..) = c.ocr_release(0, PxPoint::new(50, 50)).unwrap();
+        c.ocr_new_area();
+        assert!(
+            !c.ocr_finished(old, OcrResult::default()),
+            "that region is gone"
+        );
+        assert!(c.ocr().result.is_none());
+    }
+
+    #[test]
+    fn regions_stay_on_the_screen() {
+        let mut c = in_mode(Mode::Ocr);
+        c.ocr_press(0, PxPoint::new(50, 50));
+        let (_, _, rect) = c.ocr_release(0, PxPoint::new(500, -20)).unwrap();
+        assert_eq!(rect, PxRect::new(50, 0, 50, 50));
+    }
+
+    #[test]
+    fn escape_from_either_mode_returns_to_the_menu() {
+        for mode in [Mode::Ocr, Mode::Colour] {
+            let mut c = in_mode(mode);
+            assert_eq!(c.escape(), EscapeOutcome::BackToMenu);
+            assert_eq!(c.state(), OverlayState::Menu);
+        }
+    }
+
+    #[test]
+    fn colour_reads_frozen_pixels() {
+        let c = in_mode(Mode::Colour);
+        assert_eq!(c.pixel(0, PxPoint::new(5, 5)), Some([1, 2, 3, 255]));
+        assert_eq!(c.pixel(0, PxPoint::new(500, 5)), None);
     }
 }

@@ -10,7 +10,7 @@ ApplicationWindow {
     required property var modelData
     required property int index
 
-    readonly property bool shown: Overlay.state === "menu" || Overlay.state === "screenshot"
+    readonly property bool shown: ["menu", "screenshot", "ocr", "colour"].indexOf(Overlay.state) >= 0
     readonly property bool isFocusScreen: Overlay.focusScreen === index
     // Everything is inside `page` so the dev grab (Main.qml) can render it.
     readonly property Item page: page
@@ -86,6 +86,22 @@ ApplicationWindow {
             onSettingsRequested: win.notBuilt("The Settings window")
         }
 
+        OcrMode {
+            anchors.fill: parent
+            screenIndex: win.index
+            visible: Overlay.state === "ocr"
+            enabled: visible
+            onVisibleChanged: if (visible) forceActiveFocus()
+        }
+
+        ColourPickMode {
+            anchors.fill: parent
+            screenIndex: win.index
+            visible: Overlay.state === "colour"
+            enabled: visible
+            onVisibleChanged: if (visible) forceActiveFocus()
+        }
+
         CaptureTool {
             anchors.fill: parent
             screenIndex: win.index
@@ -100,7 +116,11 @@ ApplicationWindow {
             onHoveredChanged: if (hovered) Overlay.pointerEntered(win.index)
         }
 
-        Toast { id: toast }
+        // Above the recent picks bar while Pick colour is open.
+        Toast {
+            id: toast
+            y: parent.height - height - (Overlay.state === "colour" ? 92 : 28)
+        }
     }
 
     Connections {

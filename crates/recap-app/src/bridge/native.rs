@@ -31,6 +31,8 @@ pub mod ffi {
         #[namespace = "recap"]
         fn set_clipboard_image(rgba: &[u8], width: i32, height: i32) -> bool;
         #[namespace = "recap"]
+        fn set_clipboard_text(text: &QString) -> bool;
+        #[namespace = "recap"]
         fn quit_when_idle();
         #[namespace = "recap"]
         fn set_cards_shown(shown: bool);
@@ -171,8 +173,8 @@ pub mod ffi {
 
 pub use ffi::{
     hold_clipboard, init_application, job_finished, job_started, quit_application, quit_when_idle,
-    set_cards_shown, set_history_shown, set_input_passthrough, set_layer_keyboard,
-    setup_layer_fullscreen, setup_layer_window,
+    set_cards_shown, set_clipboard_text, set_history_shown, set_input_passthrough,
+    set_layer_keyboard, setup_layer_fullscreen, setup_layer_window,
 };
 
 use recap_capture::ScreenLayout;

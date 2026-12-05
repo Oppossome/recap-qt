@@ -3,6 +3,7 @@
 //! See `docs/02-architecture/index.html` §04 › recap-core.
 
 pub mod capture;
+pub mod colour;
 pub mod frame;
 pub mod fsutil;
 pub mod geometry;

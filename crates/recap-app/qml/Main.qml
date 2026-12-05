@@ -42,8 +42,9 @@ QtObject {
         else Overlay.start()
     }
 
-    // Dev only: `recap --grab out.png [screenshot|annotate|quick|history|editor]` renders the first
-    // screen's overlay to a PNG and quits. `screenshot` first opens the capture tool and
+    // Dev only: `recap --grab out.png MODE` renders a screen and quits. MODE is one of
+    // screenshot, annotate, quick, history, editor, ocr ["x0 y0 x1 y1"] or colour.
+    // `screenshot` first opens the capture tool and
     // selects a region; `annotate` also draws one of each kind of annotation on it; `quick`
     // then copies it and renders the Quick access stack instead; `history` then opens and
     // renders History; `editor` opens the annotated region in an Editor and renders that.
@@ -60,6 +61,27 @@ QtObject {
     }
 
     function grabSetup() {
+        const w = root.overlays.objectAt(0)
+        if (root.grabMode === "ocr") {
+            // The region to read, as fractions of the screen (an argument after the mode).
+            const f = (Qt.application.arguments[root.grabArg + 3] || "0.1 0.1 0.9 0.5").split(" ").map(Number)
+            Overlay.chooseMode("ocr")
+            Overlay.pointerPressed(0, w.width * f[0], w.height * f[1])
+            Overlay.pointerMoved(0, w.width * f[2], w.height * f[3], false)
+            Overlay.pointerReleased(0, w.width * f[2], w.height * f[3])
+            root.grabTimer.interval = 4000
+            root.grabTimer.start()
+            return
+        }
+        if (root.grabMode === "colour") {
+            Overlay.chooseMode("colour")
+            for (const p of [[0.82, 0.55], [0.1, 0.32]]) {
+                Overlay.pickAim(0, w.width * p[0], w.height * p[1])
+                Overlay.pick()
+            }
+            root.grabTimer.start()
+            return
+        }
         if (root.grabMode !== "menu") {
             Overlay.chooseMode("screenshot")
             root.grabDrag("arrow", 0.25, 0.3, 0.6, 0.62)

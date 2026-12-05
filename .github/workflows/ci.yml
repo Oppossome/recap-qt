@@ -47,3 +47,9 @@ jobs:
           nix-shell --run 'XDG_DATA_HOME=/tmp/recap-data QT_QPA_PLATFORM=offscreen \
             QT_QUICK_BACKEND=software timeout 30 ./target/debug/recap --grab /tmp/recap-editor.png editor'
           test -s /tmp/recap-editor.png
+          nix-shell --run 'QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            timeout 30 ./target/debug/recap --grab /tmp/recap-ocr.png ocr'
+          test -s /tmp/recap-ocr.png
+          nix-shell --run 'QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            timeout 30 ./target/debug/recap --grab /tmp/recap-colour.png colour'
+          test -s /tmp/recap-colour.png

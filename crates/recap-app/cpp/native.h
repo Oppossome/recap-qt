@@ -33,6 +33,8 @@ double screen_scale(int32_t index);
 // Put an RGBA8 image on the clipboard. Qt converts it to PNG (and other formats) when an
 // app pastes. Must be called while one of our windows has focus (Wayland needs the serial).
 bool set_clipboard_image(rust::Slice<const uint8_t> rgba, int32_t width, int32_t height);
+// Put plain text on the clipboard (Grab text, Pick colour).
+bool set_clipboard_text(const QString& text);
 
 // Process lifetime until the daemon exists: quit once the overlay is done, no Quick access
 // card is shown and no image of ours is on the clipboard (on Wayland the data lives in

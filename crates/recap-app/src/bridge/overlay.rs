@@ -9,12 +9,13 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::{QPointF, QRectF, QString};
+use cxx_qt_lib::{QList, QPointF, QRectF, QString, QStringList};
 use recap_annotate::{Rgba, STROKE_SIZES, Style, Tool};
 use recap_capture::{CaptureError, WindowInfo};
+use recap_core::colour::format_colour;
 use recap_core::quick_access::CardId;
 use recap_core::selection::{CursorHint, Phase};
-use recap_core::settings::{AnnotationDefaults, EnterAction, Stroke};
+use recap_core::settings::{AnnotationDefaults, ColourFormat, EnterAction, Stroke};
 use recap_core::{Capture, Frame, FrozenDesktop, PxPoint, PxRect, fsutil, naming};
 
 use crate::bridge::native;
@@ -28,6 +29,10 @@ pub mod qobject {
         type QString = cxx_qt_lib::QString;
         include!("cxx-qt-lib/qrectf.h");
         type QRectF = cxx_qt_lib::QRectF;
+        include!("cxx-qt-lib/qlist.h");
+        type QList_QRectF = cxx_qt_lib::QList<cxx_qt_lib::QRectF>;
+        include!("cxx-qt-lib/qstringlist.h");
+        type QStringList = cxx_qt_lib::QStringList;
         include!("cxx-qt-lib/qpointf.h");
         type QPointF = cxx_qt_lib::QPointF;
     }
@@ -84,6 +89,29 @@ pub mod qobject {
         /// Font size of the text being typed, logical px.
         #[qproperty(f64, text_font_px, READ, NOTIFY)]
         #[qproperty(QString, text_colour, READ, NOTIFY)]
+        // --- Grab text
+        /// The screen with the region being read.
+        #[qproperty(i32, ocr_screen, READ, NOTIFY)]
+        /// The region, logical px on `ocr_screen`; empty when there is none.
+        #[qproperty(QRectF, ocr_rect, READ, NOTIFY)]
+        /// `W × H` of the region in device pixels.
+        #[qproperty(QString, ocr_size_label, READ, NOTIFY)]
+        /// `""` (no region), `dragging`, `scanning` or `done`.
+        #[qproperty(QString, ocr_state, READ, NOTIFY)]
+        #[qproperty(QString, ocr_text, READ, NOTIFY)]
+        #[qproperty(i32, ocr_words, READ, NOTIFY)]
+        #[qproperty(i32, ocr_line_count, READ, NOTIFY)]
+        /// Language badge, e.g. `EN`.
+        #[qproperty(QString, ocr_language, READ, NOTIFY)]
+        /// One box per recognised line, logical px on `ocr_screen`.
+        #[qproperty(QList_QRectF, ocr_boxes, READ, NOTIFY)]
+        // --- Pick colour
+        /// The pixel under the loupe, `#rrggbb`, and as it would be copied.
+        #[qproperty(QString, pick_colour, READ, NOTIFY)]
+        #[qproperty(QString, pick_label, READ, NOTIFY)]
+        /// Recent picks, newest first: swatch colours and their copied values.
+        #[qproperty(QStringList, picks, READ, NOTIFY)]
+        #[qproperty(QStringList, pick_labels, READ, NOTIFY)]
         type Overlay = super::OverlayRust;
 
         /// Freeze the screens and open the Capture menu.
@@ -158,6 +186,25 @@ pub mod qobject {
         #[qinvokable]
         fn cancel_text(self: Pin<&mut Overlay>);
 
+        /// Grab text: drop the region and read another.
+        #[qinvokable]
+        fn ocr_new_area(self: Pin<&mut Overlay>);
+        /// Copy (edited) text; `one_line` joins the lines with spaces.
+        #[qinvokable]
+        fn copy_text(self: Pin<&mut Overlay>, text: QString, one_line: bool);
+        /// Pick colour: the loupe aims at (`x`, `y`), logical px on `screen`.
+        #[qinvokable]
+        fn pick_aim(self: Pin<&mut Overlay>, screen: i32, x: f64, y: f64);
+        /// Click: copy the aimed colour and add it to the recent picks.
+        #[qinvokable]
+        fn pick(self: Pin<&mut Overlay>);
+        /// Copy recent pick `index` again.
+        #[qinvokable]
+        fn copy_pick(self: Pin<&mut Overlay>, index: i32);
+        /// The colour format changed (Settings or the switch): relabel.
+        #[qinvokable]
+        fn refresh_picks(self: Pin<&mut Overlay>);
+
         /// Show a toast with `icon`; `tone` is `ok`, `info` or `error`.
         #[qsignal]
         fn toast(self: Pin<&mut Overlay>, text: QString, icon: QString, tone: QString);
@@ -194,6 +241,23 @@ pub struct OverlayRust {
     text_pos: QPointF,
     text_font_px: f64,
     text_colour: QString,
+    ocr_screen: i32,
+    ocr_rect: QRectF,
+    ocr_size_label: QString,
+    ocr_state: QString,
+    ocr_text: QString,
+    ocr_words: i32,
+    ocr_line_count: i32,
+    ocr_language: QString,
+    ocr_boxes: QList<QRectF>,
+    pick_colour: QString,
+    pick_label: QString,
+    picks: QStringList,
+    pick_labels: QStringList,
+    /// The pixel under the loupe.
+    aimed: Option<[u8; 3]>,
+    /// Recent picks, newest first (at most 8).
+    recent: Vec<[u8; 3]>,
 }
 
 impl Default for OverlayRust {
@@ -226,6 +290,21 @@ impl Default for OverlayRust {
             text_pos: QPointF::default(),
             text_font_px: 16.0,
             text_colour: QString::from("#ff4d5e"),
+            ocr_screen: 0,
+            ocr_rect: QRectF::default(),
+            ocr_size_label: QString::default(),
+            ocr_state: QString::default(),
+            ocr_text: QString::default(),
+            ocr_words: 0,
+            ocr_line_count: 0,
+            ocr_language: QString::default(),
+            ocr_boxes: QList::default(),
+            pick_colour: QString::default(),
+            pick_label: QString::default(),
+            picks: QStringList::default(),
+            pick_labels: QStringList::default(),
+            aimed: None,
+            recent: Vec::new(),
         }
     }
 }
@@ -429,7 +508,8 @@ impl qobject::Overlay {
         };
         controller::with(|c| {
             let p = Self::device_point(c, screen, x, y);
-            c.pointer_moved(screen, p, shift)
+            c.pointer_moved(screen, p, shift);
+            c.ocr_motion(screen, p);
         });
         self.as_mut().rust_mut().pointer = QPointF::new(x, y);
         self.as_mut().pointer_changed();
@@ -442,7 +522,8 @@ impl qobject::Overlay {
         };
         controller::with(|c| {
             let p = Self::device_point(c, screen, x, y);
-            c.pointer_pressed(screen, p)
+            c.pointer_pressed(screen, p);
+            c.ocr_press(screen, p);
         });
         self.as_mut().sync();
     }
@@ -451,11 +532,152 @@ impl qobject::Overlay {
         let Some(screen) = screen_index(screen) else {
             return;
         };
-        controller::with(|c| {
+        let read = controller::with(|c| {
             let p = Self::device_point(c, screen, x, y);
-            c.pointer_released(screen, p)
+            c.pointer_released(screen, p);
+            c.ocr_release(screen, p)
         });
+        if let Some((job, frame, region)) = read {
+            self.as_mut().read_text(job, frame, region);
+        }
         self.as_mut().sync();
+    }
+
+    /// Grab text: run Tesseract on a worker thread.
+    fn read_text(self: Pin<&mut Self>, job: u32, frame: Frame, region: PxRect) {
+        let ctx = context::get().clone();
+        let languages = ctx.settings.get().text_colour.ocr_languages.clone();
+        let thread = self.qt_thread();
+        ctx.runtime.spawn_blocking(move || {
+            let result = recap_ocr::recognise(&frame, region, &languages);
+            let _ = thread.queue(move |mut o| {
+                let result = match result {
+                    Ok(r) => r,
+                    Err(e) => {
+                        eprintln!("recap: could not read text: {e}");
+                        o.as_mut().toast(
+                            QString::from(&format!("Could not read text: {e}")),
+                            QString::from("warn"),
+                            QString::from("error"),
+                        );
+                        recap_ocr::OcrResult::default()
+                    }
+                };
+                if std::env::var_os("RECAP_DEBUG").is_some() {
+                    eprintln!(
+                        "recap: read {} lines: {:?}",
+                        result.lines.len(),
+                        result.text
+                    );
+                    for l in &result.lines {
+                        eprintln!("recap:   {:?} {:?}", l.rect, l.text);
+                    }
+                }
+                controller::with(|c| c.ocr_finished(job, result));
+                o.sync();
+            });
+        });
+    }
+
+    fn ocr_new_area(mut self: Pin<&mut Self>) {
+        controller::with(|c| c.ocr_new_area());
+        self.as_mut().sync();
+    }
+
+    fn copy_text(mut self: Pin<&mut Self>, text: QString, one_line: bool) {
+        let mut s = text.to_string();
+        if one_line {
+            s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+        }
+        native::set_clipboard_text(&QString::from(&s));
+        native::hold_clipboard();
+        self.as_mut().toast(
+            QString::from("Text copied to clipboard"),
+            QString::from("copy"),
+            QString::from("ok"),
+        );
+    }
+
+    fn colour_format() -> ColourFormat {
+        context::get().settings.get().text_colour.colour_format
+    }
+
+    fn pick_aim(mut self: Pin<&mut Self>, screen: i32, x: f64, y: f64) {
+        let Some(screen) = screen_index(screen) else {
+            return;
+        };
+        let px = controller::with(|c| {
+            let p = Self::device_point(c, screen, x, y);
+            c.pixel(screen, p)
+        });
+        let aimed = px.map(|[r, g, b, _]| [r, g, b]);
+        if aimed == self.aimed {
+            return;
+        }
+        self.as_mut().rust_mut().aimed = aimed;
+        let (hex, label) = aimed.map_or((String::new(), String::new()), |c| {
+            (
+                format_colour(c, ColourFormat::Hex),
+                format_colour(c, Self::colour_format()),
+            )
+        });
+        self.as_mut().rust_mut().pick_colour = QString::from(&hex);
+        self.as_mut().pick_colour_changed();
+        self.as_mut().rust_mut().pick_label = QString::from(&label);
+        self.as_mut().pick_label_changed();
+    }
+
+    fn pick(mut self: Pin<&mut Self>) {
+        let Some(c) = self.aimed else { return };
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.recent.insert(0, c);
+            r.recent.truncate(8);
+        }
+        self.as_mut().copy_colour(c);
+        self.refresh_picks();
+    }
+
+    fn copy_pick(mut self: Pin<&mut Self>, index: i32) {
+        if let Some(c) = usize::try_from(index)
+            .ok()
+            .and_then(|i| self.recent.get(i).copied())
+        {
+            self.as_mut().copy_colour(c);
+        }
+    }
+
+    fn copy_colour(mut self: Pin<&mut Self>, c: [u8; 3]) {
+        let text = format_colour(c, Self::colour_format());
+        native::set_clipboard_text(&QString::from(&text));
+        native::hold_clipboard();
+        self.as_mut().toast(
+            QString::from(&format!("Copied {text}")),
+            QString::from("copy"),
+            QString::from("ok"),
+        );
+    }
+
+    fn refresh_picks(mut self: Pin<&mut Self>) {
+        let format = Self::colour_format();
+        let list = |f: &dyn Fn([u8; 3]) -> String, recent: &[[u8; 3]]| {
+            let mut l = QList::<QString>::default();
+            for c in recent {
+                l.append(QString::from(&f(*c)));
+            }
+            QStringList::from(&l)
+        };
+        let recent = self.recent.clone();
+        let picks = list(&|c| format_colour(c, ColourFormat::Hex), &recent);
+        let labels = list(&|c| format_colour(c, format), &recent);
+        self.as_mut().rust_mut().picks = picks;
+        self.as_mut().picks_changed();
+        self.as_mut().rust_mut().pick_labels = labels;
+        self.as_mut().pick_labels_changed();
+        if let Some(c) = self.aimed {
+            self.as_mut().rust_mut().pick_label = QString::from(&format_colour(c, format));
+            self.as_mut().pick_label_changed();
+        }
     }
 
     fn select_full(mut self: Pin<&mut Self>, screen: i32) {
@@ -862,5 +1084,63 @@ impl qobject::Overlay {
 
         let guides = context::get().settings.get().capture.crosshair_guides;
         set!(crosshair_guides, guides, crosshair_guides_changed);
+
+        // Grab text.
+        struct Ocr {
+            screen: i32,
+            rect: QRectF,
+            size_label: String,
+            state: &'static str,
+            text: String,
+            words: i32,
+            lines: i32,
+            language: String,
+            boxes: Vec<QRectF>,
+        }
+        let o = controller::with(|c| {
+            let sel = c.ocr();
+            let scale = c.scale(sel.screen);
+            let result = sel.result.as_ref();
+            Ocr {
+                screen: sel.screen as i32,
+                rect: sel.rect.map_or(QRectF::default(), |r| to_logical(r, scale)),
+                size_label: sel.rect.map(|r| r.size().label()).unwrap_or_default(),
+                state: match (&sel.rect, sel.is_dragging(), sel.busy, result) {
+                    (None, ..) => "",
+                    (_, true, ..) => "dragging",
+                    (_, _, true, _) => "scanning",
+                    (_, _, _, Some(_)) => "done",
+                    _ => "",
+                },
+                text: result.map(|r| r.text.clone()).unwrap_or_default(),
+                words: result.map_or(0, |r| r.words as i32),
+                lines: result.map_or(0, |r| r.lines.len() as i32),
+                language: result.map(|r| r.language.clone()).unwrap_or_default(),
+                boxes: result.map_or(Vec::new(), |r| {
+                    r.lines.iter().map(|l| to_logical(l.rect, scale)).collect()
+                }),
+            }
+        });
+        set!(ocr_screen, o.screen, ocr_screen_changed);
+        set!(ocr_rect, o.rect, ocr_rect_changed);
+        set!(
+            ocr_size_label,
+            QString::from(&o.size_label),
+            ocr_size_label_changed
+        );
+        set!(ocr_state, QString::from(o.state), ocr_state_changed);
+        set!(ocr_text, QString::from(&o.text), ocr_text_changed);
+        set!(ocr_words, o.words, ocr_words_changed);
+        set!(ocr_line_count, o.lines, ocr_line_count_changed);
+        set!(
+            ocr_language,
+            QString::from(&o.language),
+            ocr_language_changed
+        );
+        let mut boxes = QList::<QRectF>::default();
+        for b in &o.boxes {
+            boxes.append(b.clone());
+        }
+        set!(ocr_boxes, boxes, ocr_boxes_changed);
     }
 }

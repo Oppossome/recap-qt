@@ -705,6 +705,7 @@ dependencies = [
  "recap-beautify",
  "recap-capture",
  "recap-core",
+ "recap-ocr",
  "tokio",
 ]
 
@@ -744,6 +745,14 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "recap-ocr"
+version = "0.1.0"
+dependencies = [
+ "recap-core",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

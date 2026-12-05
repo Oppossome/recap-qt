@@ -6,6 +6,7 @@ pub mod capture_thumb;
 pub mod editor_session;
 pub mod frozen_screen;
 pub mod history;
+pub mod loupe;
 pub mod native;
 pub mod overlay;
 pub mod quick_access;

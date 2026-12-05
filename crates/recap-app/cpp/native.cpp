@@ -551,4 +551,10 @@ void set_editors_open(int32_t count)
     quit_if_idle();
 }
 
+bool set_clipboard_text(const QString& text)
+{
+    QGuiApplication::clipboard()->setText(text);
+    return true;
+}
+
 } // namespace recap
