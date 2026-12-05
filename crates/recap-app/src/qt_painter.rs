@@ -7,6 +7,7 @@ use cxx_qt_lib::QPainter;
 use recap_annotate::{
     Align, Cap, DisplayList, Painter, Path, Pen, RectF, Rgba, TextMeasure, TextRun,
 };
+use recap_beautify::{Beautify, Layout};
 use recap_core::{Frame, PxRect, PxSize};
 
 use crate::bridge::native::ffi;
@@ -26,6 +27,80 @@ impl<'a> QtPainter<'a> {
 
     pub fn translate(&mut self, dx: f64, dy: f64) {
         ffi::paint_translate(self.p.as_mut(), dx, dy);
+    }
+
+    /// Fill `r` with a two-colour linear gradient from `a` to `b`.
+    pub fn gradient(&mut self, r: RectF, a: (f64, f64), b: (f64, f64), colours: [Rgba; 2]) {
+        ffi::paint_linear_gradient(
+            self.p.as_mut(),
+            r.x,
+            r.y,
+            r.w,
+            r.h,
+            a.0,
+            a.1,
+            b.0,
+            b.1,
+            colours[0].argb(),
+            colours[1].argb(),
+        );
+    }
+
+    /// Intersect the clip with `path`.
+    pub fn clip_path(&mut self, path: &Path) {
+        ffi::paint_clip_path(self.p.as_mut(), &path.encode());
+    }
+
+    /// Draw `frame` scaled smoothly over `target`.
+    pub fn image_smooth(&mut self, target: RectF, frame: &Frame) {
+        ffi::paint_image_smooth(
+            self.p.as_mut(),
+            target.x,
+            target.y,
+            target.w,
+            target.h,
+            frame.data(),
+            frame.width() as i32,
+            frame.height() as i32,
+        );
+    }
+
+    /// The Beautify frame: gradient background, shadow, then `image` with rounded
+    /// corners, all at `scale` from the origin. Without Beautify, just the image.
+    pub fn beautified(
+        &mut self,
+        image: &Frame,
+        l: &Layout,
+        colours: [Rgba; 2],
+        shadow: Option<&(Frame, (f64, f64))>,
+        scale: f64,
+    ) {
+        let canvas = RectF::new(
+            0.0,
+            0.0,
+            l.canvas.width as f64 * scale,
+            l.canvas.height as f64 * scale,
+        );
+        if let Some((a, b)) = l.gradient {
+            let s = |p: (f64, f64)| (p.0 * scale, p.1 * scale);
+            self.gradient(canvas, s(a), s(b), colours);
+        }
+        if let Some((frame, (x, y))) = shadow {
+            let r = RectF::new(*x, *y, frame.width() as f64, frame.height() as f64);
+            self.image_smooth(r, frame);
+        }
+        let target = RectF::new(
+            l.image.x * scale,
+            l.image.y * scale,
+            l.image.w * scale,
+            l.image.h * scale,
+        );
+        self.save();
+        if l.radius > 0.0 {
+            self.clip_path(&Path::rounded_rect(target, l.radius * scale));
+        }
+        self.image_smooth(target, image);
+        self.restore();
     }
 }
 
@@ -118,6 +193,27 @@ pub fn render_over(frame: &Frame, region: PxRect, ops: &DisplayList) -> Option<F
     Frame::new(PxSize::new(w, h), pixels).ok()
 }
 
+/// The editor's export: `flat` (the image with its annotations) in its Beautify frame, at
+/// `scale` (1× or 2×). Without Beautify it is `flat` scaled.
+pub fn compose(flat: &Frame, b: &Beautify, scale: f64) -> Option<Frame> {
+    let l = recap_beautify::layout(flat.size(), b);
+    let w = (l.canvas.width as f64 * scale).round().max(1.0) as u32;
+    let h = (l.canvas.height as f64 * scale).round().max(1.0) as u32;
+    let colours = [
+        Rgba::parse_hex(&b.colours[0]).unwrap_or(Rgba::BLACK),
+        Rgba::parse_hex(&b.colours[1]).unwrap_or(Rgba::BLACK),
+    ];
+    let shadow = recap_beautify::shadow_image(&l, scale);
+    let mut pixels = vec![0u8; w as usize * h as usize * 4];
+    {
+        let mut canvas = ffi::image_canvas_new(&mut pixels, w as i32, h as i32);
+        let canvas = canvas.as_mut()?;
+        let mut painter = QtPainter::new(ffi::image_canvas_painter(canvas));
+        painter.beautified(flat, &l, colours, shadow.as_ref(), scale);
+    }
+    Frame::new(PxSize::new(w, h), pixels).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,5 +259,30 @@ mod tests {
         let out = render_over(&frame, PxRect::new(0, 0, 8, 4), &ops).unwrap();
         assert_eq!(out.pixel(PxPoint::new(3, 2)), Some([255, 255, 255, 255]));
         assert_eq!(out.pixel(PxPoint::new(4, 2)), Some([0, 0, 255, 255]));
+    }
+
+    #[test]
+    fn compose_frames_the_image() {
+        let flat = Frame::filled(PxSize::new(100, 50), [255, 0, 0, 255]);
+        let b = Beautify::default();
+        let out = compose(&flat, &b, 1.0).unwrap();
+        // 64 px padding on each side.
+        assert_eq!(out.size(), PxSize::new(228, 178));
+        // The image in the middle, the gradient (opaque, not red) in the corner.
+        assert_eq!(out.pixel(PxPoint::new(114, 89)), Some([255, 0, 0, 255]));
+        let corner = out.pixel(PxPoint::new(1, 1)).unwrap();
+        assert_eq!(corner[3], 255);
+        assert_ne!(corner, [255, 0, 0, 255]);
+        // 2× doubles everything.
+        assert_eq!(
+            compose(&flat, &b, 2.0).unwrap().size(),
+            PxSize::new(456, 356)
+        );
+        // Off: just the image.
+        let off = Beautify {
+            enabled: false,
+            ..b
+        };
+        assert_eq!(compose(&flat, &off, 1.0).unwrap(), flat);
     }
 }

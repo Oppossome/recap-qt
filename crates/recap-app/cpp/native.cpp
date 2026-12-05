@@ -1,6 +1,7 @@
 #include "native.h"
 
 #include <algorithm>
+#include <cstring>
 #include <atomic>
 
 #include <QtCore/QMetaObject>
@@ -9,6 +10,8 @@
 #include <QtGui/QFontMetricsF>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QPainterPath>
+#include <QtCore/QBuffer>
+#include <QtGui/QLinearGradient>
 #include <QtGui/QPen>
 #include <QtGui/QRegion>
 #include <QtGui/QImage>
@@ -146,6 +149,7 @@ struct Lifetime {
     bool quit_requested = false;
     bool cards_shown = false;
     bool history_shown = false;
+    int editors = 0;
     // Background work that must finish first (e.g. writing History).
     std::atomic<int> jobs = 0;
     bool clipboard_held = false;
@@ -165,7 +169,8 @@ void quit_if_idle()
         qApp,
         [] {
             const auto& l = lifetime();
-            if (l.quit_requested && !l.cards_shown && !l.history_shown && !l.clipboard_held
+            if (l.quit_requested && !l.cards_shown && !l.history_shown && l.editors == 0
+                && !l.clipboard_held
                 && l.jobs == 0) {
                 QCoreApplication::exit(0);
             }
@@ -451,6 +456,99 @@ std::unique_ptr<ImageCanvas> image_canvas_new(
 QPainter& image_canvas_painter(ImageCanvas& canvas)
 {
     return canvas.painter;
+}
+
+
+void paint_linear_gradient(QPainter& painter, double x, double y, double w, double h, double x0,
+    double y0, double x1, double y1, uint32_t argb0, uint32_t argb1)
+{
+    QLinearGradient g(QPointF(x0, y0), QPointF(x1, y1));
+    g.setColorAt(0, QColor::fromRgba(argb0));
+    g.setColorAt(1, QColor::fromRgba(argb1));
+    painter.fillRect(QRectF(x, y, w, h), QBrush(g));
+}
+
+void paint_clip_path(QPainter& painter, rust::Slice<const double> path)
+{
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setClipPath(build_path(path), painter.hasClipping() ? Qt::IntersectClip : Qt::ReplaceClip);
+}
+
+void paint_image_smooth(QPainter& painter, double x, double y, double w, double h,
+    rust::Slice<const uint8_t> rgba, int32_t width, int32_t height)
+{
+    if (width <= 0 || height <= 0
+        || rgba.size() != static_cast<size_t>(width) * static_cast<size_t>(height) * 4) {
+        return;
+    }
+    const QImage image(rgba.data(), width, height, width * 4, QImage::Format_RGBA8888);
+    painter.save();
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    painter.drawImage(QRectF(x, y, w, h), image);
+    painter.restore();
+}
+
+QByteArray encode_image(rust::Slice<const uint8_t> rgba, int32_t width, int32_t height,
+    rust::Str format, int32_t quality)
+{
+    QByteArray out;
+    if (width <= 0 || height <= 0
+        || rgba.size() != static_cast<size_t>(width) * static_cast<size_t>(height) * 4) {
+        return out;
+    }
+    QImage image(rgba.data(), width, height, width * 4, QImage::Format_RGBA8888);
+    const QByteArray fmt(format.data(), static_cast<qsizetype>(format.size()));
+    // JPEG has no alpha: flatten onto white like a browser would.
+    if (fmt.compare("JPG", Qt::CaseInsensitive) == 0 || fmt.compare("JPEG", Qt::CaseInsensitive) == 0) {
+        QImage flat(width, height, QImage::Format_RGB888);
+        flat.fill(Qt::white);
+        QPainter p(&flat);
+        p.drawImage(0, 0, image);
+        p.end();
+        image = flat;
+    }
+    QBuffer buffer(&out);
+    buffer.open(QIODevice::WriteOnly);
+    if (!image.save(&buffer, fmt.constData(), quality)) {
+        out.clear();
+    }
+    return out;
+}
+
+namespace {
+QByteArray rgba_bytes(QImage image, int32_t& width, int32_t& height)
+{
+    if (image.isNull()) {
+        width = height = 0;
+        return {};
+    }
+    image = image.convertToFormat(QImage::Format_RGBA8888);
+    width = image.width();
+    height = image.height();
+    QByteArray out;
+    out.resize(static_cast<qsizetype>(width) * height * 4);
+    for (int y = 0; y < height; ++y) {
+        std::memcpy(out.data() + static_cast<qsizetype>(y) * width * 4, image.constScanLine(y),
+            static_cast<size_t>(width) * 4);
+    }
+    return out;
+}
+} // namespace
+
+QByteArray load_image_rgba(rust::Str path, int32_t& width, int32_t& height)
+{
+    return rgba_bytes(QImage(from_str(path)), width, height);
+}
+
+QByteArray clipboard_image_rgba(int32_t& width, int32_t& height)
+{
+    return rgba_bytes(QGuiApplication::clipboard()->image(), width, height);
+}
+
+void set_editors_open(int32_t count)
+{
+    lifetime().editors = count;
+    quit_if_idle();
 }
 
 } // namespace recap

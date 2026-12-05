@@ -18,9 +18,11 @@ const QML_FILES: &[&str] = &[
     "qml/capture/OverlayWindow.qml",
     "qml/screenshot/CaptureTool.qml",
     "qml/screenshot/CaptureToolbar.qml",
-    "qml/screenshot/AnnotationTools.qml",
-    "qml/screenshot/StylePopover.qml",
-    "qml/screenshot/TextEditor.qml",
+    "qml/components/AnnotationTools.qml",
+    "qml/components/StylePopover.qml",
+    "qml/components/TextEditor.qml",
+    "qml/editor/EditorWindow.qml",
+    "qml/editor/BeautifyPanel.qml",
 ];
 const QML_SINGLETONS: &[&str] = &["qml/theme/Theme.qml"];
 
@@ -28,12 +30,14 @@ const QML_SINGLETONS: &[&str] = &["qml/theme/Theme.qml"];
 const BRIDGES: &[&str] = &[
     "src/bridge/annotation_canvas.rs",
     "src/bridge/capture_thumb.rs",
+    "src/bridge/editor_session.rs",
     "src/bridge/quick_access.rs",
     "src/bridge/frozen_screen.rs",
     "src/bridge/history.rs",
     "src/bridge/overlay.rs",
     "src/bridge/settings.rs",
     "src/bridge/native.rs",
+    "src/bridge/windows.rs",
 ];
 
 fn main() {

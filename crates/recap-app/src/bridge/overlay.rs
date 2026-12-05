@@ -102,6 +102,9 @@ pub mod qobject {
         /// Give that window the keyboard, or take it away.
         #[qinvokable]
         fn set_keyboard(self: &Overlay, object_name: &QString, keyboard: bool);
+        /// `Ctrl+E`: flatten the region with its annotations and open it in a new Editor.
+        #[qinvokable]
+        fn open_editor(self: Pin<&mut Overlay>);
         /// Close the overlay and unfreeze the screens without a word (H opens History).
         #[qinvokable]
         fn leave(self: Pin<&mut Overlay>);
@@ -355,6 +358,47 @@ impl qobject::Overlay {
         native::set_layer_keyboard(object_name, keyboard);
     }
 
+    fn open_editor(mut self: Pin<&mut Self>) {
+        let Some(frame) = self.as_mut().flattened() else {
+            return;
+        };
+        let settings = context::get().settings.get();
+        let planned = naming::next_path(
+            &settings.files.screenshots_path(),
+            &settings.files.screenshot_pattern,
+            naming::now_local(),
+            "png",
+        );
+        let name = planned
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Screenshot.png".into());
+        crate::bridge::windows::open_editor(crate::bridge::windows::EditorInput {
+            frame: Arc::new(frame),
+            name,
+        });
+        controller::with(|c| c.close());
+        self.as_mut().sync();
+        self.exit_when_idle(0);
+    }
+
+    /// The chosen region with its annotations drawn in (no selection outlines).
+    fn flattened(mut self: Pin<&mut Self>) -> Option<Frame> {
+        let (region, at, ops) = controller::with(|c| c.flatten())?;
+        if ops.is_empty() {
+            return Some(region);
+        }
+        let frame = crate::qt_painter::render_over(&region, at, &ops);
+        if frame.is_none() {
+            self.as_mut().toast(
+                QString::from("Could not draw the annotations"),
+                QString::from("warn"),
+                QString::from("error"),
+            );
+        }
+        frame
+    }
+
     fn leave(mut self: Pin<&mut Self>) {
         controller::with(|c| c.close());
         self.as_mut().sync();
@@ -542,24 +586,8 @@ impl qobject::Overlay {
     /// Copy and/or save the selection, close the overlay and hand the capture to Quick
     /// access (FEATURES › 02 › Actions).
     fn finish(mut self: Pin<&mut Self>, copy: bool, save: bool) {
-        let Some((region, at, ops)) = controller::with(|c| c.flatten()) else {
+        let Some(frame) = self.as_mut().flattened() else {
             return;
-        };
-        // Annotations drawn over the region, without selection outlines.
-        let frame = if ops.is_empty() {
-            region
-        } else {
-            match crate::qt_painter::render_over(&region, at, &ops) {
-                Some(f) => f,
-                None => {
-                    self.as_mut().toast(
-                        QString::from("Could not draw the annotations"),
-                        QString::from("warn"),
-                        QString::from("error"),
-                    );
-                    return;
-                }
-            }
         };
         let size = frame.size().label();
         let settings = context::get().settings.get();

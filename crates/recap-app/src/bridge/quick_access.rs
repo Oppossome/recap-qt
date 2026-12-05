@@ -592,7 +592,19 @@ impl qobject::QuickAccess {
         }
     }
 
-    fn open(self: Pin<&mut Self>, _id: i32, action: QString) {
+    fn open(self: Pin<&mut Self>, id: i32, action: QString) {
+        if action.to_string() == "edit" {
+            let card = controller::with(|c| c.quick().get(card_id(id)).cloned());
+            if let Some(card) = card
+                && let Capture::Image { frame, .. } = card.capture
+            {
+                crate::bridge::windows::open_editor(crate::bridge::windows::EditorInput {
+                    frame,
+                    name: card.name,
+                });
+                return;
+            }
+        }
         let what = match action.to_string().as_str() {
             "edit" => "The editor",
             "trim" => "The trimmer",

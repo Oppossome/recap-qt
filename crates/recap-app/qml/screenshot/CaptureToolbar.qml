@@ -3,8 +3,7 @@ import QtQuick.Controls.Basic
 import Recap
 
 // The floating toolbar under the selection (FEATURES › 02 › Toolbar): annotation tools,
-// colour & stroke, undo / redo, then the actions. Open in editor and Pin come with their
-// windows.
+// colour & stroke, undo / redo, then the actions. Pin comes with pinned windows.
 Rectangle {
     id: root
 
@@ -27,6 +26,7 @@ Rectangle {
 
         AnnotationTools {
             id: tools
+            target: Overlay
             anchors.verticalCenter: parent.verticalCenter
         }
 
@@ -42,7 +42,7 @@ Rectangle {
         IconButton {
             iconName: "edit"
             tip: "Open in editor   Ctrl+E"
-            onClicked: root.notBuilt("The editor")
+            onClicked: Overlay.openEditor()
         }
         IconButton {
             iconName: "pin"

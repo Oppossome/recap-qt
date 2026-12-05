@@ -520,7 +520,27 @@ impl qobject::History {
         self.as_mut().toast(qs(&msg), qs("folder"), qs("ok"));
     }
 
-    fn open(self: Pin<&mut Self>, _id: i32, action: QString) {
+    fn open(mut self: Pin<&mut Self>, id: i32, action: QString) {
+        if action.to_string() == "edit"
+            && let Some(e) = self.entry(id)
+            && e.kind == CaptureKind::Screenshot
+        {
+            match native::load_image(&e.path) {
+                Some(frame) => {
+                    crate::bridge::windows::open_editor(crate::bridge::windows::EditorInput {
+                        frame: std::sync::Arc::new(frame),
+                        name: e.name(),
+                    });
+                    // Out of the way: the Editor is a normal window.
+                    self.as_mut().hide();
+                }
+                None => {
+                    self.as_mut()
+                        .toast(qs("File was moved or deleted"), qs("warn"), qs("error"))
+                }
+            }
+            return;
+        }
         let what = match action.to_string().as_str() {
             "edit" => "The editor",
             "trim" => "The trimmer",

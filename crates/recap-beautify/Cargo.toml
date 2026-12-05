@@ -1,0 +1,10 @@
+[package]
+name = "recap-beautify"
+description = "Beautify maths for Recap's image editor: layout, gradients, shadow blur"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+recap-core.workspace = true

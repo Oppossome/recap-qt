@@ -702,6 +702,7 @@ dependencies = [
  "jiff",
  "qt-build-utils",
  "recap-annotate",
+ "recap-beautify",
  "recap-capture",
  "recap-core",
  "tokio",
@@ -709,6 +710,13 @@ dependencies = [
 
 [[package]]
 name = "recap-annotate"
+version = "0.1.0"
+dependencies = [
+ "recap-core",
+]
+
+[[package]]
+name = "recap-beautify"
 version = "0.1.0"
 dependencies = [
  "recap-core",

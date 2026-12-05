@@ -119,6 +119,53 @@ pub mod ffi {
         fn image_canvas_new(rgba: &mut [u8], width: i32, height: i32) -> UniquePtr<ImageCanvas>;
         #[namespace = "recap"]
         fn image_canvas_painter(canvas: Pin<&mut ImageCanvas>) -> Pin<&mut QPainter>;
+
+        include!("cxx-qt-lib/qbytearray.h");
+        type QByteArray = cxx_qt_lib::QByteArray;
+
+        #[namespace = "recap"]
+        #[allow(clippy::too_many_arguments)]
+        fn paint_linear_gradient(
+            painter: Pin<&mut QPainter>,
+            x: f64,
+            y: f64,
+            w: f64,
+            h: f64,
+            x0: f64,
+            y0: f64,
+            x1: f64,
+            y1: f64,
+            argb0: u32,
+            argb1: u32,
+        );
+        #[namespace = "recap"]
+        fn paint_clip_path(painter: Pin<&mut QPainter>, path: &[f64]);
+        #[namespace = "recap"]
+        #[allow(clippy::too_many_arguments)]
+        fn paint_image_smooth(
+            painter: Pin<&mut QPainter>,
+            x: f64,
+            y: f64,
+            w: f64,
+            h: f64,
+            rgba: &[u8],
+            width: i32,
+            height: i32,
+        );
+        #[namespace = "recap"]
+        fn encode_image(
+            rgba: &[u8],
+            width: i32,
+            height: i32,
+            format: &str,
+            quality: i32,
+        ) -> QByteArray;
+        #[namespace = "recap"]
+        fn load_image_rgba(path: &str, width: &mut i32, height: &mut i32) -> QByteArray;
+        #[namespace = "recap"]
+        fn clipboard_image_rgba(width: &mut i32, height: &mut i32) -> QByteArray;
+        #[namespace = "recap"]
+        fn set_editors_open(count: i32);
     }
 }
 
@@ -157,3 +204,42 @@ pub fn primary_screen() -> usize {
 pub fn set_clipboard_image(frame: &Frame) -> bool {
     ffi::set_clipboard_image(frame.data(), frame.width() as i32, frame.height() as i32)
 }
+
+fn frame_from(bytes: &cxx_qt_lib::QByteArray, w: i32, h: i32) -> Option<Frame> {
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    Frame::new(
+        recap_core::PxSize::new(w as u32, h as u32),
+        bytes.as_slice().to_vec(),
+    )
+    .ok()
+}
+
+/// Any image format Qt reads (PNG, JPEG, WebP…).
+pub fn load_image(path: &std::path::Path) -> Option<Frame> {
+    let (mut w, mut h) = (0, 0);
+    let bytes = ffi::load_image_rgba(&path.to_string_lossy(), &mut w, &mut h);
+    frame_from(&bytes, w, h)
+}
+
+/// The image on the clipboard, if any.
+pub fn clipboard_image() -> Option<Frame> {
+    let (mut w, mut h) = (0, 0);
+    let bytes = ffi::clipboard_image_rgba(&mut w, &mut h);
+    frame_from(&bytes, w, h)
+}
+
+/// Encode as `"PNG"` or `"JPG"` (`quality` 0–100, used by JPEG).
+pub fn encode(frame: &Frame, format: &str, quality: i32) -> Option<Vec<u8>> {
+    let bytes = ffi::encode_image(
+        frame.data(),
+        frame.width() as i32,
+        frame.height() as i32,
+        format,
+        quality,
+    );
+    (!bytes.is_empty()).then(|| bytes.as_slice().to_vec())
+}
+
+pub use ffi::set_editors_open;

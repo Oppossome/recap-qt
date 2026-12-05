@@ -7,6 +7,7 @@
 #include <memory>
 
 #include <QtCore/QRect>
+#include <QtCore/QByteArray>
 #include <QtCore/QString>
 #include <QtGui/QImage>
 #include <QtGui/QPainter>
@@ -91,5 +92,26 @@ struct ImageCanvas {
 };
 std::unique_ptr<ImageCanvas> image_canvas_new(rust::Slice<uint8_t> rgba, int32_t width, int32_t height);
 QPainter& image_canvas_painter(ImageCanvas& canvas);
+
+// Image editor: compose the Beautify background, shadow and image.
+void paint_linear_gradient(QPainter& painter, double x, double y, double w, double h, double x0,
+    double y0, double x1, double y1, uint32_t argb0, uint32_t argb1);
+// Intersect the clip with a path (anti-aliased).
+void paint_clip_path(QPainter& painter, rust::Slice<const double> path);
+// Draw RGBA8 scaled with smoothing (the base image at any zoom).
+void paint_image_smooth(QPainter& painter, double x, double y, double w, double h,
+    rust::Slice<const uint8_t> rgba, int32_t width, int32_t height);
+
+// Encode RGBA8 as `format` ("PNG", "JPG"); `quality` 0–100 (JPEG), -1 for the default.
+// Empty on failure.
+QByteArray encode_image(rust::Slice<const uint8_t> rgba, int32_t width, int32_t height,
+    rust::Str format, int32_t quality);
+// Load any image Qt can read, as RGBA8. Empty (and 0 × 0) on failure.
+QByteArray load_image_rgba(rust::Str path, int32_t& width, int32_t& height);
+// The image on the clipboard (Ctrl+V in the editor), as RGBA8. Empty if there is none.
+QByteArray clipboard_image_rgba(int32_t& width, int32_t& height);
+
+// Editor windows open (they keep the process alive).
+void set_editors_open(int32_t count);
 
 } // namespace recap

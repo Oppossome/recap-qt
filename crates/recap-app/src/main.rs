@@ -16,6 +16,7 @@ Usage: recap [COMMAND]
 Commands:
   (none)      freeze the screens and open the capture menu
   history     show the history of past captures
+  edit FILE   open an image in the editor
   help        show this help
   version     show the version";
 
@@ -23,6 +24,12 @@ fn main() {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         None | Some("history") => {}
+        // Read by Main.qml (Windows.openFile).
+        Some("edit") if args.next().is_some() => {}
+        Some("edit") => {
+            eprintln!("recap: edit needs a file\n\n{USAGE}");
+            std::process::exit(2);
+        }
         // Dev only: render the first overlay to a PNG and quit (read by Main.qml).
         Some("--grab") if args.next().is_some() => {}
         Some("help" | "-h" | "--help") => {

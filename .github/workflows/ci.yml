@@ -44,3 +44,6 @@ jobs:
             QT_QUICK_BACKEND=software timeout 30 ./target/debug/recap --grab /tmp/recap-history.png history'
           test -s /tmp/recap-history.png
           test -s /tmp/recap-data/recap/history/history.json
+          nix-shell --run 'XDG_DATA_HOME=/tmp/recap-data QT_QPA_PLATFORM=offscreen \
+            QT_QUICK_BACKEND=software timeout 30 ./target/debug/recap --grab /tmp/recap-editor.png editor'
+          test -s /tmp/recap-editor.png

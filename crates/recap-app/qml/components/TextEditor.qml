@@ -7,14 +7,17 @@ import Recap
 Item {
     id: root
 
-    // Show the editor (Overlay.textEditing on this screen).
+    // `target` has textPos, textFontPx, textColour and setDraftText(), commitText(),
+    // cancelText(): the Overlay singleton or an EditorSession.
+    required property var target
+    // Show the editor (target.textEditing, on this screen).
     property bool active: false
 
-    readonly property real fs: Math.max(1, Overlay.textFontPx)
+    readonly property real fs: Math.max(1, root.target.textFontPx)
 
     visible: active
-    x: Overlay.textPos.x
-    y: Overlay.textPos.y
+    x: root.target.textPos.x
+    y: root.target.textPos.y
     width: Math.max(40, edit.contentWidth + 4 + fs * 0.6)
     height: Math.max(fs * 1.2, edit.contentHeight)
 
@@ -53,7 +56,7 @@ Item {
         anchors.fill: parent
         leftPadding: 2
         topPadding: root.fs * 0.08
-        color: Overlay.textColour
+        color: root.target.textColour
         font.family: Theme.sans
         font.pixelSize: root.fs
         font.weight: Font.DemiBold
@@ -62,16 +65,16 @@ Item {
         selectByMouse: true
         cursorDelegate: Rectangle { width: 2; color: edit.color }
 
-        onTextChanged: if (root.active) Overlay.setDraftText(text)
+        onTextChanged: if (root.active) root.target.setDraftText(text)
 
         Keys.onPressed: (e) => {
             if (e.key === Qt.Key_Escape) {
-                Overlay.cancelText()
+                root.target.cancelText()
                 e.accepted = true
             } else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter)
                        && !(e.modifiers & Qt.ShiftModifier)) {
-                Overlay.setDraftText(text)
-                Overlay.commitText()
+                root.target.setDraftText(text)
+                root.target.commitText()
                 e.accepted = true
             }
         }

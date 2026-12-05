@@ -2,19 +2,36 @@ import QtQuick
 import Recap
 
 // Annotation tools, colour & stroke, undo / redo: the toolbar `annotate.js` builds
-// (FEATURES › Annotation engine). State lives in the Overlay singleton.
-Row {
+// (FEATURES › Annotation engine). Shared by the capture tool (horizontal, under the
+// selection) and the Image editor (vertical rail, with Crop).
+//
+// `target` holds the state and takes the actions: the `Overlay` singleton or an
+// `EditorSession`. Both have `tool`, `colour`, `strokeSize`, `canUndo`, `canRedo` and
+// `setTool()`, `setColour()`, `setStrokeSize()`, `undo()`, `redo()`.
+Grid {
     id: root
 
-    // The style popover opens above the bar (true) or below it.
+    required property var target
+    property bool vertical: false
+    property bool withCrop: false
+    // Where the style popover opens: "up", "down" or "right".
+    property string popDirection: "up"
+    // Kept for the capture tool: popovers open up (true) or down.
     property bool popUp: true
+    onPopUpChanged: if (!vertical) popDirection = popUp ? "up" : "down"
 
     function closePopover() { pop.open = false }
 
+    flow: vertical ? Grid.TopToBottom : Grid.LeftToRight
+    rows: vertical ? -1 : 1
+    columns: vertical ? 1 : -1
     spacing: 2
+    horizontalItemAlignment: Grid.AlignHCenter
+    verticalItemAlignment: Grid.AlignVCenter
 
-    readonly property var tools: [
+    readonly property var allTools: [
         { id: "select", icon: "cursor", label: "Select / move", key: "V" },
+        { id: "crop", icon: "crop", label: "Crop", key: "C" },
         { id: "pen", icon: "pen", label: "Pen", key: "P" },
         { id: "line", icon: "line", label: "Line", key: "L" },
         { id: "arrow", icon: "arrow", label: "Arrow", key: "A" },
@@ -25,12 +42,17 @@ Row {
         { id: "step", icon: "step", label: "Step counter", key: "N" },
         { id: "pixelate", icon: "pixelate", label: "Pixelate", key: "B" }
     ]
+    readonly property var tools: withCrop ? allTools : allTools.filter((t) => t.id !== "crop")
 
-    component Separator: Rectangle {
-        anchors.verticalCenter: parent.verticalCenter
-        width: 1
-        height: 22
-        color: Theme.line2
+    component Separator: Item {
+        width: root.vertical ? 34 : 9
+        height: root.vertical ? 11 : 22
+        Rectangle {
+            anchors.centerIn: parent
+            width: root.vertical ? 22 : 1
+            height: root.vertical ? 1 : 22
+            color: Theme.line2
+        }
     }
 
     Repeater {
@@ -39,17 +61,15 @@ Row {
             required property var modelData
             iconName: modelData.icon
             tip: modelData.label + "   " + modelData.key
-            active: Overlay.tool === modelData.id
+            active: root.target.tool === modelData.id
             onClicked: {
                 root.closePopover()
-                Overlay.setTool(modelData.id)
+                root.target.setTool(modelData.id)
             }
         }
     }
 
-    Item { width: 4; height: 1 }
     Separator {}
-    Item { width: 4; height: 1 }
 
     IconButton {
         id: styleButton
@@ -68,32 +88,32 @@ Row {
                 Rectangle {
                     anchors.centerIn: parent
                     width: 18; height: 18; radius: 9
-                    color: Overlay.colour
+                    color: root.target.colour
                 }
             }
         }
 
         StylePopover {
             id: pop
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: root.popUp ? -height - 17 : parent.height + 17
+            target: root.target
+            x: root.popDirection === "right" ? parent.width + 17 : (parent.width - width) / 2
+            y: root.popDirection === "right" ? -8
+                : root.popDirection === "up" ? -height - 17 : parent.height + 17
         }
     }
 
-    Item { width: 4; height: 1 }
     Separator {}
-    Item { width: 4; height: 1 }
 
     IconButton {
         iconName: "undo"
         tip: "Undo   Ctrl+Z"
-        enabled: Overlay.canUndo
-        onClicked: Overlay.undo()
+        enabled: root.target.canUndo
+        onClicked: root.target.undo()
     }
     IconButton {
         iconName: "redo"
         tip: "Redo   Ctrl+Shift+Z"
-        enabled: Overlay.canRedo
-        onClicked: Overlay.redo()
+        enabled: root.target.canRedo
+        onClicked: root.target.redo()
     }
 }

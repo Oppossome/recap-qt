@@ -7,13 +7,15 @@ import Recap
 Rectangle {
     id: pop
 
+    // The Overlay singleton or an EditorSession (see AnnotationTools).
+    required property var target
     property bool open: false
     property bool customOpen: false
 
     readonly property var colours: ["#ff4d5e", "#ff9f1a", "#ffd23f", "#3ddc97", "#3fa7ff",
         "#a66bff", "#ff6fae", "#ffffff", "#111318"]
     readonly property var sizes: [{ v: 2, l: "Thin" }, { v: 4, l: "Medium" }, { v: 8, l: "Thick" }]
-    readonly property bool customColour: colours.indexOf(Overlay.colour) < 0
+    readonly property bool customColour: colours.indexOf(pop.target.colour) < 0
 
     visible: open
     onOpenChanged: if (!open) customOpen = false
@@ -110,8 +112,8 @@ Rectangle {
                 delegate: Swatch {
                     required property string modelData
                     fill: modelData
-                    on: Overlay.colour === modelData
-                    onPicked: Overlay.setColour(modelData)
+                    on: pop.target.colour === modelData
+                    onPicked: pop.target.setColour(modelData)
                 }
             }
             Swatch {
@@ -149,13 +151,13 @@ Rectangle {
             spacing: 6
             topPadding: 2
 
-            property real hue: Overlay.colour ? Qt.lighter(Overlay.colour, 1.0).hsvHue : 0
+            property real hue: pop.target.colour ? Qt.lighter(pop.target.colour, 1.0).hsvHue : 0
             property real light: 0.5
             function apply() {
                 // light 0 → dark shade, 0.5 → full colour, 1 → pale tint.
                 const s = light <= 0.5 ? 0.85 : 0.85 * (1 - (light - 0.5) * 1.6)
                 const v = light <= 0.5 ? 0.25 + light * 1.5 : 1
-                Overlay.setColour(Qt.hsva(Math.max(0, hue), s, v, 1).toString())
+                pop.target.setColour(Qt.hsva(Math.max(0, hue), s, v, 1).toString())
             }
 
             Strip {
@@ -194,7 +196,7 @@ Rectangle {
                 delegate: Rectangle {
                     id: sz
                     required property var modelData
-                    readonly property bool on: Overlay.strokeSize === modelData.v
+                    readonly property bool on: pop.target.strokeSize === modelData.v
                     width: (column.width - 12) / 3
                     height: 50
                     radius: Theme.radiusSmall
@@ -224,7 +226,7 @@ Rectangle {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: Overlay.setStrokeSize(sz.modelData.v)
+                        onClicked: pop.target.setStrokeSize(sz.modelData.v)
                     }
                 }
             }

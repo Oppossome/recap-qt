@@ -49,7 +49,7 @@ Item {
         } else if (ctrl && e.key === Qt.Key_S) {
             Overlay.save()
         } else if (ctrl && e.key === Qt.Key_E) {
-            tool.notBuilt("The editor")
+            Overlay.openEditor()
         } else if (ctrl && e.key === Qt.Key_P) {
             tool.notBuilt("Pin to screen")
         } else if (!ctrl && !alt && e.text.length === 1 && Overlay.toolKey(e.text)) {
@@ -155,6 +155,7 @@ Item {
     }
 
     TextEditor {
+        target: Overlay
         active: tool.typing
     }
 
