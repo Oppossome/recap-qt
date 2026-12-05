@@ -163,6 +163,8 @@ pub enum ColourFormat {
 pub struct General {
     pub launch_at_login: bool,
     pub toasts: bool,
+    /// Show an icon in the panel's system tray while the background service runs.
+    pub tray_icon: bool,
 }
 
 impl Default for General {
@@ -170,6 +172,7 @@ impl Default for General {
         Self {
             launch_at_login: true,
             toasts: true,
+            tray_icon: true,
         }
     }
 }
@@ -1043,6 +1046,7 @@ mod tests {
         let s: Settings = toml::from_str("[general]\ntoasts = false\n").unwrap();
         assert!(!s.general.toasts);
         assert!(s.general.launch_at_login);
+        assert!(s.general.tray_icon);
         assert_eq!(s.history.limit, 50);
     }
 

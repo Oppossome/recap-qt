@@ -6,9 +6,15 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+name = "recap"
+path = "src/lib.rs"
+
 [[bin]]
 name = "recap"
 path = "src/main.rs"
+# Only calls `recap::run`; the tests live in the library and `tests/`.
+test = false
 
 [dependencies]
 recap-core.workspace = true
@@ -19,6 +25,7 @@ recap-ocr.workspace = true
 recap-media.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "process", "time"] }
 jiff.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 zbus.workspace = true
 ashpd.workspace = true

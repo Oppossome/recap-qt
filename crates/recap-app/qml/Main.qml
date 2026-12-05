@@ -35,6 +35,9 @@ QtObject {
             Windows.openVideo(arg)
         } else if (name === "settings") {
             root.openSettings(arg)
+        } else if (name === "stop") {
+            // Same as Stop on the control bar; nothing when not recording.
+            if (Overlay.state === "record") Overlay.recordStop()
         } else if (name === "quit") {
             Qt.quit()
         }

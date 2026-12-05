@@ -216,19 +216,19 @@
       <tr><td>Menu › Capture…</td><td><code>Capture(None)</code></td><td>The Capture menu (01), the first item</td></tr>
       <tr><td>Menu › Screenshot / Record / Grab text / Pick colour</td><td><code>Capture(Some(mode))</code></td><td>Shortcut shown as the item's <code>shortcut</code> property, from <code>settings.shortcuts</code></td></tr>
       <tr><td>Menu › History</td><td><code>History</code></td><td></td></tr>
-      <tr><td>Menu › Stop recording</td><td>stop, as the control bar's Stop</td><td>Only while recording; replaces the five capture items</td></tr>
+      <tr><td>Menu › Stop recording</td><td><code>StopRecording</code>: the control bar's Stop. Also <code>recap stop</code> and D-Bus <code>StopRecording</code></td><td>Only while recording; replaces the five capture items</td></tr>
       <tr><td>Menu › Settings…</td><td><code>Settings(None)</code></td><td></td></tr>
       <tr><td>Menu › Quit Recap</td><td><code>Quit</code></td><td>Same as <code>recap quit</code></td></tr>
     </table></div>
     <p>The menu is built by a <b>pure function</b>, <code>menu(&amp;Settings, TrayState) -&gt; Vec&lt;MenuItem&gt;</code>, where each item has an id, label, shortcut, enabled flag and <code>Command</code>. The dbusmenu object only serialises that list and maps a clicked id back to its <code>Command</code>. When the settings or the recording state change, the list is rebuilt and <code>LayoutUpdated</code> is emitted with a new revision.</p>
 
     <h3>Freezing after a tray click</h3>
-    <p>Every capture from the tray comes through the menu, which the panel draws, so Recap cannot hide it. A capture must not freeze the screen with that menu still on it. For <code>Capture</code> commands from the menu: wait for dbusmenu's <code>closed</code> event on the root item (sent by Plasma and waybar), then one compositor frame, then dispatch. If no <code>closed</code> event arrives within 300 ms, dispatch anyway. The normal freeze order (§05 › Capturing the Editor and Trimmer) then runs as usual.</p>
+    <p>Every capture from the tray comes through the menu, which the panel draws, so Recap cannot hide it. A capture must not freeze the screen with that menu still on it. For <code>Capture</code> commands from the menu: wait for dbusmenu's <code>closed</code> event on the root item (sent by Plasma and waybar), then 50 ms more so the panel has repainted without it, then dispatch. A <code>closed</code> that arrives up to 150 ms <em>before</em> the click counts too, since hosts send the two in either order. If no <code>closed</code> event arrives within 300 ms, dispatch anyway. The normal freeze order (§05 › Capturing the Editor and Trimmer) then runs as usual.</p>
     <p>Other commands (History, Settings, Quit) dispatch at once.</p>
 
     <h3>Icon and state</h3>
     <ul>
-      <li><b>Pixmaps, not a theme name.</b> Nothing installs a <code>recap</code> icon into the icon theme (<code>autostart.rs</code> writes desktop files only), so the item sends <code>IconPixmap</code>: the logo rendered by Qt at 16, 22, 32 and 48 px, as ARGB32 in network byte order. That needs one new <code>native</code> call, <code>render_tray_icon(size, recording) -&gt; Vec&lt;u8&gt;</code>, run once on the GUI thread at start-up. <code>IconName</code> is set to <code>recap</code> too, so a theme icon wins if one is ever installed.</li>
+      <li><b>Pixmaps, not a theme name.</b> Nothing installs a <code>recap</code> icon into the icon theme (<code>autostart.rs</code> writes desktop files only), so the item sends <code>IconPixmap</code>: the logo at 16, 22, 32 and 48 px, as ARGB32 in network byte order. It is drawn in Rust (<code>tray/icon.rs</code>: the conic gradient, rounded square and hole of <code>Logo.qml</code>, 4×4 supersampled), so the D-Bus side needs no GUI thread and the pixels are unit-tested. <code>IconName</code> stays empty: some hosts show a “missing icon” for an unknown name instead of falling back to the pixmap.</li>
       <li><b>Recording:</b> <code>Status</code> becomes <code>NeedsAttention</code>, the attention pixmap is the logo with a red dot, and the tooltip shows the elapsed time (updated each second, as the control bar is). Back to <code>Active</code> when the recording stops.</li>
       <li><b>State flows one way</b>: the GUI thread publishes a <code>TrayState { recording: Option&lt;Duration&gt; }</code> into a <code>tokio::sync::watch</code>. A tray task on Tokio emits <code>NewStatus</code>, <code>NewToolTip</code> and <code>LayoutUpdated</code> from it. The tray never reads the controller.</li>
     </ul>
@@ -259,12 +259,13 @@
 │   ├── recap-ocr/             <span class="c"># Tesseract wrapper</span>
 │   └── recap-app/             <span class="c"># the binary: cxx-qt bridges, AppController, D-Bus, QML</span>
 │       ├── src/
-│       │   ├── main.rs        <span class="c"># CLI parsing, daemon start</span>
+│       │   ├── lib.rs         <span class="c"># CLI parsing, daemon start (`recap::run`); a library so tests/ links the bridges</span>
+│       │   ├── main.rs        <span class="c"># calls recap::run</span>
 │       │   ├── controller.rs  <span class="c"># AppController: overlay state machine, Quick access, History sheet</span>
 │       │   ├── windows.rs     <span class="c"># WindowRegistry: opens/closes Editor, Trimmer &amp; Settings sessions</span>
 │       │   ├── shortcuts.rs   <span class="c"># binds global shortcuts from settings</span>
 │       │   ├── autostart.rs   <span class="c"># writes/removes the autostart entry</span>
-│       │   ├── tray.rs        <span class="c"># StatusNotifierItem + dbusmenu on the daemon's zbus connection</span>
+│       │   ├── tray/          <span class="c"># StatusNotifierItem + dbusmenu on the daemon's zbus connection</span>
 │       │   ├── dbus.rs
 │       │   ├── bridge/        <span class="c"># overlay singletons + per-window session QObjects</span>
 │       │   └── qt_painter.rs  <span class="c"># QPainter impl of recap_annotate::Painter</span>
@@ -416,7 +417,7 @@
         <ul>
           <li><code>main.rs</code>: CLI (<code>daemon</code>, <code>capture</code>, <code>record</code>, <code>edit</code>, <code>trim</code>, <code>settings</code>, <code>history</code>), Qt, Tokio, D-Bus</li>
           <li><code>shortcuts.rs</code>, <code>autostart.rs</code>: apply settings to the system (bind global shortcuts, write/remove the autostart entry)</li>
-          <li><code>tray.rs</code>: the tray icon and menu (§02 › System tray icon). D-Bus only, no QObject; clicks become <code>Command</code>s via <code>daemon::dispatch</code></li>
+          <li><code>tray/</code>: the tray icon and menu (§02 › System tray icon). D-Bus only, no QObject; clicks become <code>Command</code>s via <code>daemon::dispatch</code></li>
           <li><code>AppController</code>: overlay state machine (§05), owns the <code>FrozenDesktop</code>, the Quick access list and the History sheet (shown/hidden). Knows nothing about open Editors, Trimmers or Settings.</li>
           <li><code>WindowRegistry</code>: creates and drops <code>EditorSession</code> / <code>TrimmerSession</code> windows (any number) and the single <code>SettingsSession</code> (§05)</li>
           <li><code>AppContext</code>: the shared, read-mostly services every part gets an <code>Arc</code> of: settings, history, paths, capture backend, media job pool, Quick access sink</li>
@@ -729,7 +730,7 @@
     <div class="tbl"><table>
       <tr><th>Layer</th><th>How</th></tr>
       <tr><td>Logic crates</td><td><code>cargo test</code>, no Qt, no display. Behaviours from the FEATURES tables become test cases; <code>recap-annotate</code> asserts on draw calls via a recording <code>Painter</code> mock. Settings: validation rules, TOML round-trip, loading old or broken files. Tray: the menu built from settings and recording state, and each item's <code>Command</code>. History: pruning order (oldest unpinned first), limit changes, missing files.</td></tr>
-      <tr><td>Tray</td><td>Integration test on a private <code>dbus-daemon</code>: a fake <code>StatusNotifierWatcher</code> receives the registration, reads <code>/MenuBar</code>, sends <code>Event(clicked)</code> and checks the dispatched <code>Command</code>; then the watcher restarts and Recap registers again. Manual check on Plasma, waybar (Sway) and GNOME with the AppIndicator extension.</td></tr>
+      <tr><td>Tray</td><td>Unit tests for the menu, icon pixels and status. Integration test <code>recap-app/tests/tray.rs</code>: a real <code>recap daemon</code> (offscreen Qt, test backend, scratch HOME, cleared environment) on a private <code>dbus-daemon</code> with no service directory. The test plays the <code>StatusNotifierWatcher</code>: it receives the registration, reads the item and <code>/MenuBar</code>, restarts the watcher and expects a new registration, then clicks <b>Quit Recap</b> and expects the daemon to exit. Manual check on Plasma, waybar (Sway) and GNOME with the AppIndicator extension.</td></tr>
       <tr><td>Media</td><td>Integration tests encode a synthetic stream and probe the result (ffmpeg from <code>shell.nix</code>).</td></tr>
       <tr><td>Rendering</td><td>Golden-image tests in <code>recap-app</code> with <code>QT_QPA_PLATFORM=offscreen</code>.</td></tr>
       <tr><td>Screens</td><td>Manual check against the matching mockup in <a href="../01-design/index.html">01-design</a>.</td></tr>
@@ -752,7 +753,7 @@
       <li><div><b>Recording</b><span>Screencast + audio + encoder; 04 overlay and control bar.</span></div></li>
       <li><div><b>Trimmer + GIF</b><span><code>TrimmerSession</code> window: probe, timeline, export dialog; GIF popover on Quick access and History cards. Done when two Trimmers export at once.</span></div></li>
       <li><div><b>Settings + daemon</b><span>07 Settings window, <code>settings.toml</code> persistence, global shortcuts, autostart, D-Bus API, pinned windows.</span></div></li>
-      <li><div><b>Tray icon</b><span><code>tray.rs</code>: StatusNotifierItem + dbusmenu, logo pixmaps, recording state, <code>general.tray_icon</code> setting, re-registration when the panel restarts.</span></div></li>
+      <li><div><b>Tray icon</b><span><code>tray/</code>: StatusNotifierItem + dbusmenu, logo pixmaps, recording state, <code>general.tray_icon</code> setting, re-registration when the panel restarts.</span></div></li>
       <li><div><b>Window snapping</b><span><code>WindowSource</code> with Sway and Hyprland IPC, the KWin script and <code>SnapWindows</code>; parsers tested from recorded output.</span></div></li>
       <li><div><b>X11</b><span><code>X11Backend</code> (freeze, EWMH windows, screencast), override-redirect overlays with keyboard grab, <code>XGrabKey</code> shortcuts, Xvfb in CI.</span></div></li>
     </ol>

@@ -310,7 +310,7 @@ An app window: top bar, section list on the left, settings in the middle.
 ### Sections
 | Section | Settings (default) |
 |---|---|
-| **General** | Launch at login (on) · Toast notifications (on) |
+| **General** | Launch at login (on) · Show in system tray (on) · Toast notifications (on) |
 | **Shortcuts** | Global shortcuts: Open capture menu (`Print`), Screenshot (`Shift+Print`), Record (`Super+Shift+R`), Grab text (`Super+Shift+T`), Pick colour (`Super+Shift+C`), Open history (`Super+Shift+H`) |
 | **Capture** | Window snapping (on) · Crosshair guides (on) · Enter key does Copy / Save / Copy & save (Copy) |
 | **Annotation** | Starting tool (Arrow) · Starting colour, 9-colour palette (red) · Starting stroke Thin/Medium/Thick (Medium) · Remember last used (off) |

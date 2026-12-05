@@ -881,7 +881,22 @@ impl qobject::Overlay {
         self.exit_when_idle(0);
     }
 
+    /// Tell the tray whether a recording is running (architecture §02 › System tray icon).
+    fn publish_tray(&self) {
+        let phase =
+            controller::with(|c| (c.state() == OverlayState::Record).then(|| c.record().phase));
+        let recording = phase
+            .filter(|p| p.is_recording())
+            .zip(self.recorder.as_ref())
+            .map(|(p, r)| crate::tray::Recording {
+                seconds: r.elapsed().as_secs(),
+                paused: p == crate::recording::RecPhase::Paused,
+            });
+        crate::tray::set_recording(recording);
+    }
+
     fn record_tick(mut self: Pin<&mut Self>) {
+        self.publish_tray();
         let (time, meta, levels, muted) = match &self.recorder {
             Some(r) => {
                 let c = r.config();
@@ -1451,6 +1466,7 @@ impl qobject::Overlay {
 
     /// Copy the controller's state into the properties, notifying only what changed.
     fn sync(mut self: Pin<&mut Self>) {
+        self.publish_tray();
         struct View {
             state: &'static str,
             generation: i32,

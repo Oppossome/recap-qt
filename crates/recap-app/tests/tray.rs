@@ -1,0 +1,258 @@
+//! The tray icon end to end (architecture §08 › Tray): a real `recap daemon` on a private
+//! D-Bus bus, with this test playing the panel's StatusNotifierWatcher.
+//!
+//! Isolation: the bus has no service directory (nothing gets activated), and the daemon
+//! runs with a cleared environment, a scratch HOME and XDG dirs, offscreen Qt and the test
+//! capture backend, so it cannot touch the real session or the user's files.
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use tokio::sync::mpsc;
+use zbus::{OwnedObjectPath, OwnedVariant, Variant};
+
+const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+
+/// dbusmenu's layout node, `(ia{sv}av)`.
+type Layout = (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>);
+
+struct Watcher {
+    registered: mpsc::UnboundedSender<String>,
+}
+
+#[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
+impl Watcher {
+    fn register_status_notifier_item(&self, service: String) {
+        let _ = self.registered.send(service);
+    }
+
+    #[zbus(property)]
+    fn is_status_notifier_host_registered(&self) -> bool {
+        true
+    }
+}
+
+/// Kills the process when the test ends, passed or not.
+struct Reap(Child);
+
+impl Drop for Reap {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn private_bus(dir: &Path) -> Option<(Reap, String)> {
+    let config = dir.join("bus.conf");
+    std::fs::write(
+        &config,
+        format!(
+            r#"<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:dir={}</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>"#,
+            dir.display()
+        ),
+    )
+    .unwrap();
+    let mut child = Command::new("dbus-daemon")
+        .arg(format!("--config-file={}", config.display()))
+        .args(["--nofork", "--print-address=1"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let mut address = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut address)
+        .unwrap();
+    Some((Reap(child), address.trim().to_owned()))
+}
+
+fn start_daemon(home: &Path, bus: &str) -> Reap {
+    let runtime = home.join("runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    std::fs::set_permissions(
+        &runtime,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_recap"));
+    cmd.arg("daemon").env_clear();
+    // What Qt, its plugins and QML modules need to start (nix-shell spreads these over
+    // several variables); nothing that names a session, display or compositor.
+    const KEEP: [&str; 6] = [
+        "PATH",
+        "LANG",
+        "LD_LIBRARY_PATH",
+        "TESSDATA_PREFIX",
+        "FONTCONFIG_FILE",
+        "LOCALE_ARCHIVE",
+    ];
+    const QT_PREFIXES: [&str; 3] = ["QT_PLUGIN_PATH", "QML", "NIXPKGS_QT"];
+    for (var, value) in std::env::vars_os() {
+        let name = var.to_string_lossy();
+        if KEEP.contains(&name.as_ref())
+            || QT_PREFIXES.iter().any(|p| name.starts_with(p))
+            || name == "QT_ADDITIONAL_PACKAGES_PREFIX_PATH"
+        {
+            cmd.env(&var, value);
+        }
+    }
+    cmd.env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_DATA_HOME", home.join("data"))
+        .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("XDG_STATE_HOME", home.join("state"))
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .env("DBUS_SESSION_BUS_ADDRESS", bus)
+        .env("QT_QPA_PLATFORM", "offscreen")
+        .env("QT_QUICK_BACKEND", "software")
+        .env("RECAP_BACKEND", "test")
+        .env("RECAP_AUDIO", "silent")
+        .env("RECAP_DEBUG", "1")
+        .env("QT_FORCE_STDERR_LOGGING", "1")
+        .stdin(Stdio::null());
+    Reap(cmd.spawn().expect("start recap daemon"))
+}
+
+async fn next_registration(rx: &mut mpsc::UnboundedReceiver<String>) -> String {
+    tokio::time::timeout(Duration::from_secs(30), rx.recv())
+        .await
+        .expect("the daemon registered its tray icon in time")
+        .unwrap()
+}
+
+#[test]
+fn tray_icon_registers_serves_its_menu_and_quits() {
+    if Command::new("dbus-daemon")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipped: no dbus-daemon");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let Some((_bus, address)) = private_bus(dir.path()) else {
+        eprintln!("skipped: dbus-daemon did not start");
+        return;
+    };
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let conn = zbus::connection::Builder::address(address.as_str())
+            .name(WATCHER)
+            .serve_at("/StatusNotifierWatcher", Watcher { registered: tx })
+            .build()
+            .await
+            .unwrap();
+
+        let mut daemon = start_daemon(&dir.path().join("home"), &address);
+        let service = next_registration(&mut rx).await;
+        assert!(
+            service.starts_with("org.kde.StatusNotifierItem-"),
+            "{service}"
+        );
+
+        // The item.
+        let item = zbus::Proxy::new(
+            &conn,
+            service.clone(),
+            "/StatusNotifierItem",
+            "org.kde.StatusNotifierItem",
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            item.get_property::<String>("Status").await.unwrap(),
+            "Active"
+        );
+        assert!(item.get_property::<bool>("ItemIsMenu").await.unwrap());
+        assert_eq!(
+            item.get_property::<OwnedObjectPath>("Menu")
+                .await
+                .unwrap()
+                .as_str(),
+            "/MenuBar"
+        );
+        let icons: Vec<(i32, i32, Vec<u8>)> = item.get_property("IconPixmap").await.unwrap();
+        assert_eq!(icons.len(), 4);
+        assert!(
+            icons
+                .iter()
+                .all(|(w, h, px)| px.len() == (w * h * 4) as usize)
+        );
+        // Left click belongs to the menu.
+        assert!(item.call_method("Activate", &(0i32, 0i32)).await.is_err());
+
+        // The menu.
+        let menu = zbus::Proxy::new(&conn, service.clone(), "/MenuBar", "com.canonical.dbusmenu")
+            .await
+            .unwrap();
+        let (_revision, (root, _props, children)): (u32, Layout) = menu
+            .call("GetLayout", &(0i32, -1i32, Vec::<String>::new()))
+            .await
+            .unwrap();
+        assert_eq!(root, 0);
+        assert_eq!(children.len(), 10, "8 items and 2 separators");
+        let props: Vec<(i32, HashMap<String, OwnedVariant>)> = menu
+            .call("GetGroupProperties", &(Vec::<i32>::new(), vec!["label"]))
+            .await
+            .unwrap();
+        let labels: Vec<String> = props
+            .into_iter()
+            .filter_map(|(_, mut p)| String::try_from(p.remove("label")?).ok())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Capture…",
+                "Screenshot",
+                "Record",
+                "Grab text",
+                "Pick colour",
+                "History",
+                "Settings…",
+                "Quit Recap"
+            ]
+        );
+
+        // A panel restart: the watcher goes away and comes back; the item registers again.
+        conn.release_name(WATCHER).await.unwrap();
+        conn.request_name(WATCHER).await.unwrap();
+        assert_eq!(next_registration(&mut rx).await, service);
+
+        // Quit Recap from the menu.
+        let quit = 30i32;
+        menu.call_method("Event", &(quit, "clicked", Variant::from(0i32), 0u32))
+            .await
+            .unwrap();
+        let started = Instant::now();
+        loop {
+            if let Some(status) = daemon.0.try_wait().unwrap() {
+                assert!(status.success(), "daemon exited with {status}");
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(15),
+                "Quit Recap did not stop the daemon"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+}

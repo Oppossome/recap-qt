@@ -95,6 +95,8 @@
       <div class="group">
         <div class="row"><div class="lbl"><b>Launch Recap at login</b><small>Starts the background service so the capture shortcut works right away.</small></div>
           <div class="ctl"><label class="switch"><input type="checkbox" data-k="general.autostart"><i></i></label></div></div>
+        <div class="row"><div class="lbl"><b>Show in system tray</b><small>An icon in the panel with a menu to capture, record, open History or quit. Needs a panel with tray support; stock GNOME has none.</small></div>
+          <div class="ctl"><label class="switch"><input type="checkbox" data-k="general.tray"><i></i></label></div></div>
         <div class="row"><div class="lbl"><b>Toast notifications</b><small>Short confirmations such as “Copied 1280 × 720”.</small></div>
           <div class="ctl"><label class="switch"><input type="checkbox" data-k="general.toasts"><i></i></label></div></div>
       </div>
@@ -235,7 +237,7 @@
 <script src="ui.js"></script>
 <script>
 const DEFAULTS = {
-  'general.autostart': true, 'general.toasts': true,
+  'general.autostart': true, 'general.tray': true, 'general.toasts': true,
   'keys.menu': 'Print', 'keys.shot': 'Shift+Print', 'keys.record': 'Super+Shift+R', 'keys.ocr': 'Super+Shift+T', 'keys.color': 'Super+Shift+C', 'keys.history': 'Super+Shift+H',
   'capture.snap': true, 'capture.guides': true, 'capture.enter': 'copy',
   'annot.tool': 'arrow', 'annot.color': '#ff4d5e', 'annot.size': '4', 'annot.remember': false,

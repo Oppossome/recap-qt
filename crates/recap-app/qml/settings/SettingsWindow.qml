@@ -353,6 +353,12 @@ ApplicationWindow {
                             Toggle { checked: win.v.general.launch_at_login; onToggled: (c) => win.set("general.launch_at_login", c) }
                         }
                         SettingsRow {
+                            label: "Show in system tray"
+                            keywords: "tray icon panel menu indicator"
+                            desc: "An icon in the panel with a menu to capture, record, open History or quit. Needs a panel with tray support; stock GNOME has none."
+                            Toggle { checked: win.v.general.tray_icon; onToggled: (c) => win.set("general.tray_icon", c) }
+                        }
+                        SettingsRow {
                             label: "Toast notifications"; last: true
                             desc: "Short confirmations such as “Copied 1280 × 720”."
                             Toggle { checked: win.v.general.toasts; onToggled: (c) => win.set("general.toasts", c) }

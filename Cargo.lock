@@ -935,6 +935,7 @@ dependencies = [
  "recap-core",
  "recap-media",
  "recap-ocr",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

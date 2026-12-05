@@ -25,6 +25,8 @@ pub enum Command {
     Trim(PathBuf),
     /// Open Settings, at a section (`recording`, `quick-access`…).
     Settings(Option<String>),
+    /// Stop the recording in progress (nothing when not recording).
+    StopRecording,
     Quit,
 }
 
@@ -37,6 +39,7 @@ impl Command {
             Command::Edit(p) => ("edit", p.to_string_lossy().into_owned()),
             Command::Trim(p) => ("trim", p.to_string_lossy().into_owned()),
             Command::Settings(s) => ("settings", s.clone().unwrap_or_default()),
+            Command::StopRecording => ("stop", String::new()),
             Command::Quit => ("quit", String::new()),
         }
     }
@@ -63,6 +66,7 @@ impl Command {
             Command::Trim(p) => vec!["trim".into(), p.to_string_lossy().into_owned()],
             Command::Settings(None) => vec!["settings".into()],
             Command::Settings(Some(s)) => vec!["settings".into(), s.clone()],
+            Command::StopRecording => vec!["stop".into()],
             Command::Quit => vec!["quit".into()],
         }
     }
@@ -101,6 +105,7 @@ Commands:
   edit FILE          open an image in the editor
   trim FILE          open a video in the trimmer
   settings [SECTION] open Settings, e.g. `recap settings recording`
+  stop               stop the recording in progress
   daemon             run the background service (started on demand)
   quit               stop the background service
   help               show this help
@@ -139,6 +144,7 @@ pub fn parse(args: &[String], cwd: &Path) -> Result<Invocation, String> {
             }
             Command::Settings(section)
         }
+        Some("stop") => Command::StopRecording,
         Some("quit") => Command::Quit,
         Some("daemon") => return Ok(Invocation::Daemon),
         Some("--grab") if args.len() > 1 => return Ok(Invocation::Grab),
@@ -207,6 +213,10 @@ impl Service {
         Ok(())
     }
 
+    fn stop_recording(&self) {
+        dispatch(Command::StopRecording);
+    }
+
     fn quit(&self) {
         dispatch(Command::Quit);
     }
@@ -224,6 +234,12 @@ fn absolute(path: &str) -> zbus::fdo::Result<PathBuf> {
 }
 
 static CONNECTION: OnceLock<zbus::Connection> = OnceLock::new();
+
+/// The daemon's bus connection, once [`serve`] has taken the name. The tray serves its
+/// objects on it too.
+pub fn connection() -> Option<&'static zbus::Connection> {
+    CONNECTION.get()
+}
 
 /// Take the bus name and serve [`Service`]. Fails if another daemon has the name. Commands
 /// that arrive before QML is up wait in [`crate::bridge::daemon`].
@@ -305,6 +321,7 @@ async fn call(conn: &zbus::Connection, cmd: &Command) -> Result<(), String> {
                 .call_method("Settings", &(s.as_deref().unwrap_or(""),))
                 .await
         }
+        Command::StopRecording => proxy.call_method("StopRecording", &()).await,
         Command::Quit => proxy.call_method("Quit", &()).await,
     };
     result.map(|_| ()).map_err(|e| e.to_string())
