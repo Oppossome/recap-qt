@@ -8,7 +8,7 @@ use recap_capture::CaptureBackend;
 use recap_capture::windows::WindowSource;
 use recap_core::SettingsStore;
 use recap_core::history::{HistoryLoad, HistoryStore};
-use recap_core::settings::LoadOutcome;
+use recap_core::settings::{LoadOutcome, Managed};
 
 pub struct AppContext {
     pub settings: SettingsStore,
@@ -55,8 +55,23 @@ impl AppContext {
             );
         }
         // The persister thread needs no runtime, but `open` may be called from one.
-        let (settings, outcome) =
-            SettingsStore::open(recap_core::naming::settings_file(), SETTINGS_DEBOUNCE);
+        // Settings fixed by the system configuration (NixOS / Home Manager `programs.recap.settings`).
+        let (managed, managed_warning) =
+            match Managed::load(&recap_core::naming::managed_settings_files()) {
+                Ok(m) => (m, None),
+                Err(e) => {
+                    eprintln!("recap: managed settings ignored: {e}");
+                    (
+                        Managed::default(),
+                        Some("Managed settings were invalid · ignored".to_owned()),
+                    )
+                }
+            };
+        let (settings, outcome) = SettingsStore::open_managed(
+            recap_core::naming::settings_file(),
+            managed,
+            SETTINGS_DEBOUNCE,
+        );
         let startup_warning = match outcome {
             LoadOutcome::Broken { reason, backup } => {
                 eprintln!(
@@ -65,7 +80,7 @@ impl AppContext {
                 );
                 Some("Settings file was broken · using defaults".to_owned())
             }
-            LoadOutcome::Loaded | LoadOutcome::Missing => None,
+            LoadOutcome::Loaded | LoadOutcome::Missing => managed_warning,
         };
         Self {
             settings,

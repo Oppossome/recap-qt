@@ -37,7 +37,7 @@ nix run github:Oppossome/recap-qt          # try it
 nix profile install github:Oppossome/recap-qt
 ```
 
-**Flatpak**: CI builds a `recap.flatpak` bundle on every push to `main` (the `flatpak` job's artifact). To build it yourself:
+**Flatpak**: download `recap-vX.Y.Z-x86_64.flatpak` from the [latest release](https://github.com/Oppossome/recap-qt/releases/latest) and install it with `flatpak install --user recap-*.flatpak` (the KDE runtime comes from Flathub). Every `v*` tag attaches one; pushes to `main` build one as a CI artifact. To build it yourself:
 
 ```sh
 flatpak-builder --user --install-deps-from=flathub --install --force-clean \
@@ -94,7 +94,31 @@ homeConfigurations.me = home-manager.lib.homeManagerConfiguration {
 
 Both modules take `programs.recap.package` to swap in another build. Without a module, add `recap.packages.${pkgs.stdenv.hostPlatform.system}.default` to `environment.systemPackages` or `home.packages`, or apply `recap.overlays.default` to get `pkgs.recap`.
 
-To start Recap at login, turn on Settings › General › **Launch Recap at login**. Its autostart entry runs the `recap` on your `PATH`, so it keeps working after updates.
+To start Recap at login, turn on Settings › General › **Launch Recap at login**, or set `general.launch_at_login` as shown below. Its autostart entry runs the `recap` on your `PATH`, so it keeps working after updates.
+
+#### Settings from Nix
+
+Both modules take `programs.recap.settings`, keyed like `~/.config/recap/settings.toml`. Open that file from Settings › About to see every key and its current value.
+
+```nix
+programs.recap = {
+  enable = true;
+  settings = {
+    general.launch_at_login = true;
+    shortcuts.screenshot = "Super+Shift+S";
+    files.screenshots_dir = "~/Pictures/Screenshots";
+    recording.fps = 60;
+    quick_access.gif.fps = 24;
+    text_colour.ocr_languages = [ "eng" "deu" ];
+  };
+};
+```
+
+- The settings go to a separate `recap/managed.toml`: `/etc/xdg/recap/` from NixOS (every user), `~/.config/recap/` from Home Manager. Recap keeps writing its own `settings.toml`, so Home Manager never finds a changed file in its way.
+- Settings from Nix win, and the Settings window locks them ("Set by your system configuration"). Home Manager's win over NixOS's. Anything you leave out stays editable in the app.
+- Remove a key and your own value for it comes back: Recap never writes the Nix values into `settings.toml`.
+- Recap reads them at start: after a switch, run `recap quit` and start it again.
+- An unknown key or an invalid value (`recording.fps = 45`) is a mistake in the whole layer: Recap ignores all of it, shows a warning, and logs which file and key were wrong.
 
 ## Building
 

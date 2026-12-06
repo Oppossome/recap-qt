@@ -143,10 +143,7 @@ QtObject {
                 if (root.grabMode === "settings-search") root.settings.search(arg)
             } else if (ticks === 6) {
                 stop()
-                root.settings.page.grabToImage((r) => {
-                    r.saveToFile(Qt.application.arguments[root.grabArg + 1])
-                    Qt.quit()
-                })
+                root.grabTo(root.settings.page, Qt.application.arguments[root.grabArg + 1], Qt.quit)
             }
         }
     }
@@ -253,10 +250,7 @@ QtObject {
             } else if (phase === "live" && !grabbed && ticks > 25) {
                 grabbed = true
                 Overlay.recordTick()
-                w.page.grabToImage((r) => {
-                    r.saveToFile(Qt.application.arguments[root.grabArg + 1])
-                    Overlay.recordStop()
-                })
+                root.grabTo(w.page, Qt.application.arguments[root.grabArg + 1], () => Overlay.recordStop())
             } else if (grabbed && Overlay.state === "idle") {
                 stop()
                 Qt.quit()
@@ -265,12 +259,14 @@ QtObject {
     }
 
     // `trim FILE`: open a Trimmer, set a range, render it. `trim2 FILE`: open two Trimmers
-    // and export from both at once (GIF and WebM), render the second when both are done.
+    // and export from both at once (GIF and WebM). A Trimmer closes itself once its export is
+    // done, so when both are gone render Quick access, where the two exports land.
     // `gif FILE`: open History and convert FILE to a GIF, render while converting
     // (`OUT-busy.png`) and once the GIF is in.
     property Timer mediaGrab: Timer {
         property int ticks: 0
         property int doneAt: -1
+        property int allDoneAt: -1
         property bool started: false
         interval: 200
         repeat: true
@@ -278,19 +274,18 @@ QtObject {
             ticks++
             const file = Qt.application.arguments[root.grabArg + 3]
             const out = Qt.application.arguments[root.grabArg + 1]
-            const save = (item, path, then) => item.grabToImage((r) => { r.saveToFile(path); if (then) then() })
             if (root.grabMode === "gif") {
                 if (!started) {
                     started = true
                     History.show()
                     if (!Gifs.convert(file, 10, "480", true)) Qt.exit(1)
                 } else if (Gifs.jobs > 0 && ticks === 3) {
-                    save(root.history.page, out.replace(/\.png$/, "-busy.png"))
+                    root.grabTo(root.history.page, out.replace(/\.png$/, "-busy.png"))
                 } else if (Gifs.jobs === 0 && doneAt < 0) {
                     doneAt = ticks
                 } else if (doneAt > 0 && ticks > doneAt + 10) {
                     stop()
-                    save(root.history.page, out, Qt.quit)
+                    root.grabTo(root.history.page, out, Qt.quit)
                 }
                 return
             }
@@ -302,8 +297,11 @@ QtObject {
             }
             const t = root.trimmers
             if (t.length < n) return
-            for (let i = 0; i < n; i++)
-                if (!t[i].session.loaded || t[i].session.filmstrip === "") return
+            // Only before the exports start: a finished trim2 export closes (and destroys) its
+            // window, leaving `session` undefined.
+            if (doneAt < 0)
+                for (let i = 0; i < n; i++)
+                    if (!t[i].session.loaded || t[i].session.filmstrip === "") return
             if (root.grabMode === "trim") {
                 if (doneAt < 0) {
                     doneAt = ticks
@@ -313,7 +311,7 @@ QtObject {
                     t[0].seek(1.0)
                 } else if (ticks > doneAt + 8) {
                     stop()
-                    save(t[0].page, out, Qt.quit)
+                    root.grabTo(t[0].page, out, Qt.quit)
                 }
                 return
             }
@@ -327,15 +325,37 @@ QtObject {
                     t[i].session.startExport()
                 }
                 console.log("trim2: both exports started:", t[0].session.exportState, t[1].session.exportState)
-            } else if (t[0].session.exportState === "done" && t[1].session.exportState === "done") {
-                stop()
-                save(t[1].page, out, () => root.quitLater.start())
-            } else if (t[0].session.exportState === "failed" || t[1].session.exportState === "failed") {
-                console.log("trim2: export failed:", t[0].session.exportInfo, t[1].session.exportInfo)
+                return
+            }
+            const state = (w) => w.session ? w.session.exportState : "closed"
+            const finished = (w) => ["done", "closed"].includes(state(w))
+            if (state(t[0]) === "failed" || state(t[1]) === "failed") {
+                console.log("trim2: export failed:", state(t[0]), state(t[1]))
                 Qt.exit(1)
+            } else if (finished(t[0]) && finished(t[1])) {
+                if (allDoneAt < 0) {
+                    allDoneAt = ticks
+                } else if (ticks > allDoneAt + 5) {
+                    // Quick access has had a moment to show both exports.
+                    stop()
+                    root.grabTo(root.quickAccess.page, out, () => root.quitLater.start())
+                }
             }
         }
     }
+    // `--grab`: save ITEM's window to PATH, then run THEN. A hidden window refuses the grab and
+    // never calls back: fail now, not at the CI timeout.
+    function grabTo(item, path, then) {
+        const ok = item.grabToImage((r) => {
+            r.saveToFile(path)
+            if (then) then()
+        })
+        if (!ok) {
+            console.error("--grab " + root.grabMode + ": nothing on screen to grab")
+            Qt.exit(1)
+        }
+    }
+
     // Let the exports reach Quick access and History first.
     property Timer quitLater: Timer { interval: 3000; onTriggered: Qt.quit() }
 
@@ -347,16 +367,7 @@ QtObject {
                 : root.grabMode === "editor" ? root.lastEditor.page
                 : root.grabMode === "pin" ? root.pins[0].page
                 : root.overlays.objectAt(0).page
-            // A hidden window refuses the grab and never calls back: fail now, not at the
-            // CI timeout.
-            const ok = page.grabToImage((r) => {
-                r.saveToFile(Qt.application.arguments[root.grabArg + 1])
-                Qt.quit()
-            })
-            if (!ok) {
-                console.error("--grab " + root.grabMode + ": nothing on screen to grab")
-                Qt.exit(1)
-            }
+            root.grabTo(page, Qt.application.arguments[root.grabArg + 1], Qt.quit)
         }
     }
 }

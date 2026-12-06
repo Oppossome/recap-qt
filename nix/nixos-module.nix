@@ -10,6 +10,7 @@
 
 let
   cfg = config.programs.recap;
+  toml = pkgs.formats.toml { };
 in
 {
   options.programs.recap = {
@@ -21,10 +22,33 @@ in
       defaultText = lib.literalExpression "recap.packages.\${pkgs.stdenv.hostPlatform.system}.default";
       description = "The Recap package to install.";
     };
+
+    settings = lib.mkOption {
+      inherit (toml) type;
+      default = { };
+      example = lib.literalExpression ''
+        {
+          files.screenshots_dir = "~/Pictures/Screenshots";
+          shortcuts.screenshot = "Super+Shift+S";
+          recording.fps = 60;
+        }
+      '';
+      description = ''
+        Recap settings fixed for every user, keyed like {file}`~/.config/recap/settings.toml`.
+        Written to {file}`/etc/xdg/recap/managed.toml`. They win over each user's own
+        settings and are locked in Recap's Settings window; a user's own value comes back
+        when its key is removed here. Home Manager's `programs.recap.settings` wins over
+        these. Recap reads them when it starts (`recap quit`, then run it again).
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ cfg.package ];
+
+    environment.etc."xdg/recap/managed.toml" = lib.mkIf (cfg.settings != { }) {
+      source = toml.generate "recap-managed.toml" cfg.settings;
+    };
 
     # org.recap.Recap: a second `recap` (a shortcut, the tray, a launcher) reaches the
     # running daemon by D-Bus activation.

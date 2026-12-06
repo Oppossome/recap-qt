@@ -708,6 +708,183 @@ pub fn normalize_shortcut(s: &str) -> Result<String, String> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Managed settings
+// ---------------------------------------------------------------------------------------------
+
+/// Settings fixed by the system configuration, e.g. a NixOS or Home Manager module
+/// (architecture §04 › Settings store › Managed settings). Read from `recap/managed.toml` in
+/// `$XDG_CONFIG_DIRS` and then `$XDG_CONFIG_HOME` ([`naming::managed_settings_files`]), later
+/// files winning, and keyed like `settings.toml`. Its values beat the user's, the Settings
+/// window cannot change them, and they are never written to `settings.toml`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Managed {
+    /// Dotted path (`files.jpg_quality`) → value, as JSON like the Settings bridge uses.
+    values: Vec<(String, serde_json::Value)>,
+}
+
+impl Managed {
+    /// Parse and check managed TOML: every key must be a known setting, and the values must
+    /// be valid on their own. Errors name the first problem.
+    pub fn from_toml(text: &str) -> Result<Self, String> {
+        let table: toml::Table = toml::from_str(text).map_err(|e| e.message().to_owned())?;
+        Self::from_table(table)
+    }
+
+    fn from_table(table: toml::Table) -> Result<Self, String> {
+        let known = serde_json::to_value(Settings::default()).map_err(|e| e.to_string())?;
+        let mut values = Vec::new();
+        collect_leaves(String::new(), toml::Value::Table(table), &mut values);
+        values.retain(|(path, _)| path != "version");
+        for (path, _) in &values {
+            match known.pointer(&pointer(path)) {
+                Some(v) if !v.is_object() => {}
+                _ => return Err(format!("{path}: not a Recap setting")),
+            }
+        }
+        values.sort_by(|a, b| a.0.cmp(&b.0));
+        let managed = Self { values };
+        let on_defaults = managed.apply(&Settings::default())?;
+        on_defaults.validate().map_err(|e| e.to_string())?;
+        Ok(managed)
+    }
+
+    /// Read `files` in order (missing ones are skipped), later ones winning key by key.
+    /// On a problem nothing is managed and the error names the file.
+    pub fn load(files: &[PathBuf]) -> Result<Self, String> {
+        let mut merged = toml::Table::new();
+        for file in files {
+            let text = match std::fs::read_to_string(file) {
+                Ok(t) => t,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(format!("{}: {e}", file.display())),
+            };
+            let table: toml::Table = toml::from_str(&text)
+                .map_err(|e| format!("{}: {}", file.display(), e.message()))?;
+            merge_tables(&mut merged, table);
+            Self::from_table(merged.clone()).map_err(|e| format!("{}: {e}", file.display()))?;
+        }
+        Self::from_table(merged)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    /// Dotted paths of every managed setting, sorted.
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.values.iter().map(|(p, _)| p.as_str())
+    }
+
+    /// Whether changing `path` (a setting, or a whole section) would touch a managed value.
+    pub fn covers(&self, path: &str) -> bool {
+        let path = path.trim_end_matches('.');
+        self.keys().any(|k| {
+            k == path
+                || k.strip_prefix(path).is_some_and(|r| r.starts_with('.'))
+                || path.strip_prefix(k).is_some_and(|r| r.starts_with('.'))
+        })
+    }
+
+    /// `settings` with the managed values put in. A user shortcut on the same keys as a
+    /// managed one is cleared: the managed one has them.
+    pub fn apply(&self, settings: &Settings) -> Result<Settings, String> {
+        if self.is_empty() {
+            return Ok(settings.clone());
+        }
+        let mut tree = serde_json::to_value(settings).map_err(|e| e.to_string())?;
+        for (path, value) in &self.values {
+            if let Some(slot) = tree.pointer_mut(&pointer(path)) {
+                *slot = value.clone();
+            }
+        }
+        let mut out: Settings =
+            serde_json::from_value(tree).map_err(|e| format!("managed settings: {e}"))?;
+        drop_clashing_shortcuts(&mut out, |a| self.covers(&shortcut_path(a)));
+        Ok(out)
+    }
+
+    /// What goes on disk: `effective` with every managed value replaced by the user's own
+    /// (`user`), so `settings.toml` never holds managed values. A restored user shortcut on
+    /// keys the user has since given to another action is cleared.
+    fn restore(&self, effective: &Settings, user: &Settings) -> Settings {
+        if self.is_empty() {
+            return effective.clone();
+        }
+        let (Ok(mut tree), Ok(user)) =
+            (serde_json::to_value(effective), serde_json::to_value(user))
+        else {
+            return effective.clone();
+        };
+        for (path, _) in &self.values {
+            let p = pointer(path);
+            if let (Some(slot), Some(v)) = (tree.pointer_mut(&p), user.pointer(&p)) {
+                *slot = v.clone();
+            }
+        }
+        let Ok(mut out) = serde_json::from_value::<Settings>(tree) else {
+            return effective.clone();
+        };
+        drop_clashing_shortcuts(&mut out, |a| !self.covers(&shortcut_path(a)));
+        out
+    }
+}
+
+fn pointer(path: &str) -> String {
+    format!("/{}", path.replace('.', "/"))
+}
+
+fn shortcut_path(action: ShortcutAction) -> String {
+    format!("shortcuts.{}", serde_plain_name(action))
+}
+
+/// Flatten a TOML tree into dotted leaf paths. Arrays are values, not tables.
+fn collect_leaves(prefix: String, value: toml::Value, out: &mut Vec<(String, serde_json::Value)>) {
+    match value {
+        toml::Value::Table(t) => {
+            for (k, v) in t {
+                let path = if prefix.is_empty() {
+                    k
+                } else {
+                    format!("{prefix}.{k}")
+                };
+                collect_leaves(path, v, out);
+            }
+        }
+        v => {
+            let json = serde_json::to_value(&v).unwrap_or(serde_json::Value::Null);
+            out.push((prefix, json));
+        }
+    }
+}
+
+/// `over` into `base`, key by key: tables merge, anything else is replaced.
+fn merge_tables(base: &mut toml::Table, over: toml::Table) {
+    for (k, v) in over {
+        match (base.get_mut(&k), v) {
+            (Some(toml::Value::Table(b)), toml::Value::Table(o)) => merge_tables(b, o),
+            (_, v) => {
+                base.insert(k, v);
+            }
+        }
+    }
+}
+
+/// Clear every shortcut not `kept` that uses the same keys as a `kept` one.
+fn drop_clashing_shortcuts(s: &mut Settings, kept: impl Fn(ShortcutAction) -> bool) {
+    let norm = |s: &Settings, a| s.shortcuts.get(a).and_then(|k| normalize_shortcut(k).ok());
+    let taken: Vec<String> = ShortcutAction::ALL
+        .into_iter()
+        .filter(|a| kept(*a))
+        .filter_map(|a| norm(s, a))
+        .collect();
+    for a in ShortcutAction::ALL {
+        if !kept(a) && norm(s, a).is_some_and(|k| taken.contains(&k)) {
+            s.shortcuts.set(a, None);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Store
 // ---------------------------------------------------------------------------------------------
 
@@ -728,6 +905,23 @@ pub struct SettingsStore {
     /// Serialises `update`/`reset` so read-modify-write cannot interleave.
     write_lock: Mutex<()>,
     persist: Option<Persister>,
+    disk: DiskView,
+}
+
+/// Turns the settings in effect into what `settings.toml` holds: the user's own values
+/// where managed ones are in effect.
+#[derive(Clone, Default)]
+struct DiskView {
+    managed: Arc<Managed>,
+    /// The user's values for the managed settings (as loaded, then reset with the rest).
+    user: Arc<Mutex<Settings>>,
+}
+
+impl DiskView {
+    fn of(&self, effective: &Settings) -> Settings {
+        let user = self.user.lock().unwrap_or_else(|e| e.into_inner());
+        self.managed.restore(effective, &user)
+    }
 }
 
 impl SettingsStore {
@@ -742,23 +936,49 @@ impl SettingsStore {
             tx,
             write_lock: Mutex::new(()),
             persist: None,
+            disk: DiskView::default(),
         }
     }
 
     /// Load `path` (see [`LoadOutcome`]) and write every later change back to it,
     /// debounced by `debounce` (architecture: ~300 ms).
     pub fn open(path: impl Into<PathBuf>, debounce: Duration) -> (Self, LoadOutcome) {
+        Self::open_managed(path, Managed::default(), debounce)
+    }
+
+    /// [`open`](Self::open) with `managed` settings in effect over the file's.
+    pub fn open_managed(
+        path: impl Into<PathBuf>,
+        managed: Managed,
+        debounce: Duration,
+    ) -> (Self, LoadOutcome) {
         let path = path.into();
-        let (settings, outcome) = load_file(&path);
-        let mut store = Self::with_settings(settings);
+        let (user, outcome) = load_file(&path);
+        // `managed` was checked on its own, and apply clears clashing shortcuts, so this
+        // only fails if the two layers cannot be combined at all: then the file wins.
+        let (effective, managed) = match managed.apply(&user) {
+            Ok(e) if e.validate().is_ok() => (e, managed),
+            _ => (user.clone(), Managed::default()),
+        };
+        let mut store = Self::with_settings(effective);
+        store.disk = DiskView {
+            managed: Arc::new(managed),
+            user: Arc::new(Mutex::new(user)),
+        };
         let saved = store.get();
         store.persist = Some(Persister::spawn(
             path,
             debounce,
             store.tx.subscribe(),
             saved,
+            store.disk.clone(),
         ));
         (store, outcome)
+    }
+
+    /// The settings the system configuration fixes (empty when none).
+    pub fn managed(&self) -> &Managed {
+        &self.disk.managed
     }
 
     /// A cheap snapshot.
@@ -767,21 +987,34 @@ impl SettingsStore {
     }
 
     /// Change settings: `f` edits a copy, which is validated and then committed.
-    /// On error nothing changes. Returns whether anything actually changed.
+    /// On error nothing changes. Returns whether anything actually changed. Managed
+    /// settings keep their values whatever `f` does.
     pub fn update(&self, f: impl FnOnce(&mut Settings)) -> Result<bool, Invalid> {
         let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = (*self.get()).clone();
         f(&mut next);
         next.version = SETTINGS_VERSION;
+        let next = self
+            .disk
+            .managed
+            .apply(&next)
+            .map_err(|e| Invalid::new("managed", e))?;
         next.validate()?;
         Ok(self.commit(next))
     }
 
-    /// Reset a section, or everything with `None`.
+    /// Reset a section, or everything with `None`. Managed settings keep their values; the
+    /// user's own values for them are reset too.
     pub fn reset(&self, section: Option<SettingsSection>) {
         let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = (*self.get()).clone();
         next.reset(section);
+        self.disk
+            .user
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .reset(section);
+        let next = self.disk.managed.apply(&next).unwrap_or(next);
         self.commit(next);
     }
 
@@ -800,7 +1033,7 @@ impl SettingsStore {
         if **saved == *current {
             return Ok(());
         }
-        save_file(&p.path, &current)?;
+        save_file(&p.path, &self.disk.of(&current))?;
         *saved = current;
         Ok(())
     }
@@ -844,6 +1077,7 @@ impl Persister {
         debounce: Duration,
         mut rx: watch::Receiver<Arc<Settings>>,
         saved: Arc<Settings>,
+        disk: DiskView,
     ) -> Self {
         let saved = Arc::new(Mutex::new(saved));
         let thread_saved = saved.clone();
@@ -871,7 +1105,7 @@ impl Persister {
                         let snapshot = rx.borrow().clone();
                         let mut saved = thread_saved.lock().unwrap_or_else(|e| e.into_inner());
                         if **saved != *snapshot {
-                            match save_file(&thread_path, &snapshot) {
+                            match save_file(&thread_path, &disk.of(&snapshot)) {
                                 Ok(()) => *saved = snapshot,
                                 Err(e) => eprintln!("recap: could not save settings: {e}"),
                             }
@@ -1122,6 +1356,155 @@ mod tests {
         }
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("toasts = false"));
+    }
+
+    #[test]
+    fn managed_parses_and_checks() {
+        let m = Managed::from_toml(
+            "version = 1\n[files]\njpg_quality = 80\n[quick_access.gif]\nfps = 10\n\
+             [text_colour]\nocr_languages = [\"eng\", \"deu\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            m.keys().collect::<Vec<_>>(),
+            [
+                "files.jpg_quality",
+                "quick_access.gif.fps",
+                "text_colour.ocr_languages"
+            ],
+            "leaves only, arrays are values, version is not managed"
+        );
+        let s = m.apply(&Settings::default()).unwrap();
+        assert_eq!(s.files.jpg_quality, 80);
+        assert_eq!(s.quick_access.gif.fps, 10);
+        assert_eq!(s.text_colour.ocr_languages, ["eng", "deu"]);
+
+        let err = |t: &str| Managed::from_toml(t).unwrap_err();
+        assert!(
+            err("[files]\njpg_qualty = 80\n").contains("files.jpg_qualty: not a Recap setting")
+        );
+        assert!(err("files = 3\n").contains("files: not a Recap setting"));
+        assert!(err("[files]\njpg_quality = \"high\"\n").contains("managed settings"));
+        assert!(err("[files]\njpg_quality = 3\n").contains("JPG quality"));
+        assert!(!err("[files\n").is_empty());
+    }
+
+    #[test]
+    fn readme_nix_example_is_valid() {
+        // README › Installing › Settings from Nix, as pkgs.formats.toml writes it.
+        let m = Managed::from_toml(
+            "[general]\nlaunch_at_login = true\n\
+             [shortcuts]\nscreenshot = \"Super+Shift+S\"\n\
+             [files]\nscreenshots_dir = \"~/Pictures/Screenshots\"\n\
+             [recording]\nfps = 60\n\
+             [quick_access.gif]\nfps = 24\n\
+             [text_colour]\nocr_languages = [\"eng\", \"deu\"]\n",
+        )
+        .unwrap();
+        assert_eq!(m.keys().count(), 6);
+        assert!(Managed::from_toml("[recording]\nfps = 45\n").is_err());
+    }
+
+    #[test]
+    fn managed_covers_settings_and_sections() {
+        let m = Managed::from_toml("[quick_access.gif]\nfps = 10\n").unwrap();
+        assert!(m.covers("quick_access.gif.fps"));
+        assert!(m.covers("quick_access.gif"));
+        assert!(m.covers("quick_access"));
+        assert!(!m.covers("quick_access.gif.width"));
+        assert!(!m.covers("quick_access.g"), "whole path segments only");
+        assert!(!Managed::default().covers("files"));
+    }
+
+    #[test]
+    fn managed_shortcut_takes_its_keys() {
+        // capture_menu is Print by default; a managed Screenshot on Print takes it.
+        let m = Managed::from_toml("[shortcuts]\nscreenshot = \"Print\"\n").unwrap();
+        let s = m.apply(&Settings::default()).unwrap();
+        assert_eq!(s.shortcuts.screenshot.as_deref(), Some("Print"));
+        assert_eq!(s.shortcuts.capture_menu, None);
+        assert!(s.validate().is_ok());
+    }
+
+    #[test]
+    fn later_managed_files_win() {
+        let dir = tempfile::tempdir().unwrap();
+        let system = dir.path().join("system.toml");
+        let user = dir.path().join("user.toml");
+        std::fs::write(
+            &system,
+            "[files]\njpg_quality = 60\neditor_format = \"jpg\"\n",
+        )
+        .unwrap();
+        std::fs::write(&user, "[files]\njpg_quality = 90\n").unwrap();
+        let missing = dir.path().join("missing.toml");
+        let m = Managed::load(&[system.clone(), missing, user]).unwrap();
+        let s = m.apply(&Settings::default()).unwrap();
+        assert_eq!(s.files.jpg_quality, 90);
+        assert_eq!(s.files.editor_format, ImageFormat::Jpg);
+
+        std::fs::write(&system, "[files]\nnope = 1\n").unwrap();
+        let e = Managed::load(&[system]).unwrap_err();
+        assert!(e.contains("system.toml") && e.contains("files.nope"), "{e}");
+    }
+
+    #[test]
+    fn managed_values_win_but_are_not_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        std::fs::write(&path, "[files]\njpg_quality = 77\n").unwrap();
+        let m =
+            Managed::from_toml("[files]\njpg_quality = 60\n[shortcuts]\nscreenshot = \"Print\"\n")
+                .unwrap();
+        let (store, outcome) =
+            SettingsStore::open_managed(&path, m.clone(), Duration::from_secs(60));
+        assert_eq!(outcome, LoadOutcome::Loaded);
+        assert_eq!(store.get().files.jpg_quality, 60);
+        assert!(store.managed().covers("files.jpg_quality"));
+
+        // The user cannot change a managed value; other changes go through.
+        store
+            .update(|s| {
+                s.files.jpg_quality = 99;
+                s.general.toasts = false;
+                // Free in effect (Screenshot is on Print), but the user's own Screenshot
+                // keys on disk: that one is cleared when written.
+                s.shortcuts.capture_menu = Some("Shift+Print".into());
+            })
+            .unwrap();
+        assert_eq!(store.get().files.jpg_quality, 60);
+        assert!(!store.get().general.toasts);
+        store.flush().unwrap();
+
+        let on_disk: Settings = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            on_disk.files.jpg_quality, 77,
+            "the user's own value stays on disk"
+        );
+        assert!(!on_disk.general.toasts);
+        assert_eq!(
+            on_disk.shortcuts.capture_menu.as_deref(),
+            Some("Shift+Print")
+        );
+        assert_eq!(
+            on_disk.shortcuts.screenshot, None,
+            "the clashing user shortcut is cleared"
+        );
+        assert!(on_disk.validate().is_ok());
+
+        // Reset keeps managed values in effect and resets the user's own.
+        store.reset(Some(SettingsSection::Files));
+        assert_eq!(store.get().files.jpg_quality, 60);
+        store.update(|s| s.general.toasts = true).unwrap();
+        store.flush().unwrap();
+        let on_disk: Settings = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(on_disk.files.jpg_quality, Files::default().jpg_quality);
+        drop(store);
+
+        // Without the managed layer the user's settings come back.
+        let (store, _) = SettingsStore::open(&path, Duration::from_secs(60));
+        assert_eq!(store.get().files.jpg_quality, Files::default().jpg_quality);
+        assert!(!store.managed().covers("files"));
     }
 }
 

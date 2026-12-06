@@ -13,6 +13,11 @@ Item {
     property string preview
     property bool bad: false
     property bool last: false
+    // The settings the control writes, keyed like settings.toml (`files.jpg_quality`).
+    // When the system configuration fixes one (managed.toml), the control is locked.
+    property var keys: []
+    readonly property bool managed: Window.window && Window.window.isManaged
+        ? keys.some(k => Window.window.isManaged(k)) : false
     default property alias control: ctl.data
 
     readonly property string query: Window.window ? Window.window.query : ""
@@ -59,6 +64,18 @@ Item {
             font.pixelSize: 11
             elide: Text.ElideMiddle
         }
+        Row {
+            visible: row.managed
+            topPadding: 2
+            spacing: 5
+            Icon { name: "info"; size: 12; color: Theme.accent2; anchors.verticalCenter: parent.verticalCenter }
+            Text {
+                text: "Set by your system configuration"
+                color: Theme.accent2
+                font.pixelSize: Theme.fontSmall
+                anchors.verticalCenter: parent.verticalCenter
+            }
+        }
     }
 
     Item {
@@ -68,6 +85,8 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         width: childrenRect.width
         height: childrenRect.height
+        enabled: !row.managed
+        opacity: row.managed ? 0.45 : 1
     }
 
     Rectangle {
