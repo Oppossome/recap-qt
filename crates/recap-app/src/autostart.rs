@@ -143,8 +143,27 @@ fn install_launchers(exe: &Path) {
     }
 }
 
-/// Daemon start: install launchers (dev builds only: a package ships its own), then apply
-/// the setting now and whenever it changes.
+/// Launcher entries a dev build left in `$XDG_DATA_HOME/applications`: they shadow the
+/// package's own and run the build tree's binary, without the package's environment
+/// (`ffmpeg` on `PATH`). A packaged daemon removes them.
+fn remove_dev_launchers() {
+    let dir = naming::applications_dir();
+    for name in [
+        format!("{APP_ID}.desktop"),
+        format!("{APP_ID}.Settings.desktop"),
+    ] {
+        let path = dir.join(&name);
+        if path.exists()
+            && is_ours(&path)
+            && let Err(e) = std::fs::remove_file(&path)
+        {
+            eprintln!("recap: could not remove the stale launcher entry {name}: {e}");
+        }
+    }
+}
+
+/// Daemon start: install launchers (dev builds only: a package ships its own, and removes
+/// any a dev build left), then apply the setting now and whenever it changes.
 pub fn follow() {
     let ctx = context::get();
     let kind = install::get();
@@ -159,6 +178,9 @@ pub fn follow() {
         && let Some(exe) = &exe
     {
         install_launchers(exe);
+    }
+    if kind == Install::Packaged {
+        remove_dev_launchers();
     }
     let mut rx = ctx.settings.subscribe();
     ctx.runtime.spawn(async move {
