@@ -149,6 +149,26 @@ pub fn settings_file() -> PathBuf {
     config_dir().join("settings.toml")
 }
 
+/// `recap/managed.toml` in each of `$XDG_CONFIG_DIRS` (default `/etc/xdg`), then in
+/// `$XDG_CONFIG_HOME`: lowest precedence first (settings › [`Managed`](crate::settings::Managed)).
+/// NixOS writes `/etc/xdg/recap/managed.toml`, Home Manager `~/.config/recap/managed.toml`.
+pub fn managed_settings_files() -> Vec<PathBuf> {
+    let dirs = std::env::var("XDG_CONFIG_DIRS")
+        .ok()
+        .filter(|d| !d.trim().is_empty())
+        .unwrap_or_else(|| "/etc/xdg".to_owned());
+    // XDG_CONFIG_DIRS lists the most important directory first.
+    let mut files: Vec<PathBuf> = dirs
+        .split(':')
+        .filter(|d| Path::new(d).is_absolute())
+        .rev()
+        .map(|d| Path::new(d).join("recap").join("managed.toml"))
+        .collect();
+    files.push(config_dir().join("managed.toml"));
+    files.dedup();
+    files
+}
+
 /// `$XDG_RUNTIME_DIR/recap`: files that only live as long as the session (Quick access
 /// drag-out copies of unsaved captures). Falls back to `$XDG_CACHE_HOME/recap/run`.
 pub fn runtime_dir() -> PathBuf {

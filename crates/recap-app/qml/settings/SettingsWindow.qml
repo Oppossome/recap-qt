@@ -15,6 +15,12 @@ ApplicationWindow {
     readonly property string query: searchField.text.trim().toLowerCase()
     // Every setting, keyed like settings.toml.
     readonly property var v: JSON.parse(AppSettings.values)
+    // Settings the system configuration fixes (managed.toml): their rows are locked.
+    readonly property var managedKeys: AppSettings.managed === "" ? [] : JSON.parse(AppSettings.managed)
+    // Whether `key` (a setting or a group like `quick_access.gif`) is fixed, wholly or in part.
+    function isManaged(key) {
+        return managedKeys.some(m => m === key || m.startsWith(key + ".") || key.startsWith(m + "."))
+    }
     property string current: "general"
     // The keys the desktop bound (GlobalShortcuts portal), or null when Recap binds its own.
     readonly property var systemKeys: AppSettings.systemShortcuts === "" ? null : JSON.parse(AppSettings.systemShortcuts)
@@ -348,17 +354,20 @@ ApplicationWindow {
                         tint: win.navOf(sectionId).tint; tintBg: win.navOf(sectionId).bg
                         onResetRequested: win.resetSection(this)
                         SettingsRow {
+                            keys: ["general.launch_at_login"]
                             label: "Launch Recap at login"
                             desc: "Starts the background service so the capture shortcut works right away."
                             Toggle { checked: win.v.general.launch_at_login; onToggled: (c) => win.set("general.launch_at_login", c) }
                         }
                         SettingsRow {
+                            keys: ["general.tray_icon"]
                             label: "Show in system tray"
                             keywords: "tray icon panel menu indicator"
                             desc: "An icon in the panel with a menu to capture, record, open History or quit. Needs a panel with tray support; stock GNOME has none."
                             Toggle { checked: win.v.general.tray_icon; onToggled: (c) => win.set("general.tray_icon", c) }
                         }
                         SettingsRow {
+                            keys: ["general.toasts"]
                             label: "Toast notifications"; last: true
                             desc: "Short confirmations such as “Copied 1280 × 720”."
                             Toggle { checked: win.v.general.toasts; onToggled: (c) => win.set("general.toasts", c) }
@@ -396,6 +405,7 @@ ApplicationWindow {
                             delegate: SettingsRow {
                                 required property var modelData
                                 required property int index
+                                keys: ["shortcuts." + modelData.k]
                                 label: modelData.l
                                 desc: modelData.d
                                 keywords: "shortcut key " + recorder.combo
@@ -438,14 +448,17 @@ ApplicationWindow {
                         tint: win.navOf(sectionId).tint; tintBg: win.navOf(sectionId).bg
                         onResetRequested: win.resetSection(this)
                         SettingsRow {
+                            keys: ["capture.window_snapping"]
                             label: "Window snapping"; desc: "Highlight and select the window under the cursor."
                             Toggle { checked: win.v.capture.window_snapping; onToggled: (c) => win.set("capture.window_snapping", c) }
                         }
                         SettingsRow {
+                            keys: ["capture.crosshair_guides"]
                             label: "Crosshair guides"
                             Toggle { checked: win.v.capture.crosshair_guides; onToggled: (c) => win.set("capture.crosshair_guides", c) }
                         }
                         SettingsRow {
+                            keys: ["capture.enter_action"]
                             label: "Enter key does"; desc: "What Enter and Done do in Capture & annotate and the Image editor."; last: true
                             keywords: "copy save"
                             Seg {
@@ -461,6 +474,7 @@ ApplicationWindow {
                         tint: win.navOf(sectionId).tint; tintBg: win.navOf(sectionId).bg
                         onResetRequested: win.resetSection(this)
                         SettingsRow {
+                            keys: ["annotation.tool"]
                             label: "Starting tool"
                             keywords: "arrow pen rectangle"
                             Select {
@@ -473,6 +487,7 @@ ApplicationWindow {
                             }
                         }
                         SettingsRow {
+                            keys: ["annotation.colour"]
                             label: "Starting colour"
                             keywords: "color"
                             Row {
@@ -503,6 +518,7 @@ ApplicationWindow {
                             }
                         }
                         SettingsRow {
+                            keys: ["annotation.stroke"]
                             label: "Starting stroke"
                             keywords: "thin medium thick size"
                             Seg {
@@ -512,6 +528,7 @@ ApplicationWindow {
                             }
                         }
                         SettingsRow {
+                            keys: ["annotation.remember_last_used"]
                             label: "Remember last used"; last: true
                             desc: "Start with the tool, colour and stroke you used last instead of the values above."
                             Toggle { checked: win.v.annotation.remember_last_used; onToggled: (c) => win.set("annotation.remember_last_used", c) }
@@ -523,16 +540,19 @@ ApplicationWindow {
                         tint: win.navOf(sectionId).tint; tintBg: win.navOf(sectionId).bg
                         onResetRequested: win.resetSection(this)
                         SettingsRow {
+                            keys: ["recording.system_audio"]
                             label: "Record system audio"; desc: "Same toggle as <b>S</b> in the capture menu."
                             keywords: "sound"
                             Toggle { checked: win.v.recording.system_audio; onToggled: (c) => win.set("recording.system_audio", c) }
                         }
                         SettingsRow {
+                            keys: ["recording.microphone"]
                             label: "Record microphone"; desc: "Same toggle as <b>M</b> in the capture menu."
                             keywords: "mic voice"
                             Toggle { checked: win.v.recording.microphone; onToggled: (c) => win.set("recording.microphone", c) }
                         }
                         SettingsRow {
+                            keys: ["recording.microphone_device"]
                             label: "Microphone"
                             keywords: "device input"
                             Select {
@@ -542,6 +562,7 @@ ApplicationWindow {
                             }
                         }
                         SettingsRow {
+                            keys: ["recording.fps"]
                             label: "Frame rate"
                             keywords: "fps"
                             Seg {
@@ -551,6 +572,7 @@ ApplicationWindow {
                             }
                         }
                         SettingsRow {
+                            keys: ["recording.countdown"]
                             label: "Countdown before recording"; last: true
                             desc: "3 seconds; click or <b>Space</b> skips it."
                             Toggle { checked: win.v.recording.countdown; onToggled: (c) => win.set("recording.countdown", c) }
@@ -562,10 +584,12 @@ ApplicationWindow {
                         tint: win.navOf(sectionId).tint; tintBg: win.navOf(sectionId).bg
                         onResetRequested: win.resetSection(this)
                         SettingsRow {
+                            keys: ["quick_access.show_after_capture"]
                             label: "Show after capture"; desc: "Off: captures are still copied or saved, without a card."
                             Toggle { checked: win.v.quick_access.show_after_capture; onToggled: (c) => win.set("quick_access.show_after_capture", c) }
                         }
                         SettingsRow {
+                            keys: ["quick_access.auto_dismiss"]
                             label: "Auto-dismiss cards"
                             keywords: "never seconds"
                             Seg {
@@ -575,6 +599,7 @@ ApplicationWindow {
                             }
                         }
                         SettingsRow {
+                            keys: ["quick_access.corner"]
                             label: "Corner"
                             keywords: "bottom left right position"
                             Seg {
@@ -584,11 +609,13 @@ ApplicationWindow {
                             }
                         }
                         SettingsRow {
+                            keys: ["quick_access.play_on_hover"]
                             label: "Play recordings on hover"
                             keywords: "video preview"
                             Toggle { checked: win.v.quick_access.play_on_hover; onToggled: (c) => win.set("quick_access.play_on_hover", c) }
                         }
                         SettingsRow {
+                            keys: ["quick_access.gif.fps", "quick_access.gif.width"]
                             label: "GIF defaults"; desc: "Starting values in the Convert to GIF popover."
                             keywords: "fps width frame rate"
                             Row {
@@ -606,6 +633,7 @@ ApplicationWindow {
                             }
                         }
                         SettingsRow {
+                            keys: ["quick_access.gif.loop_forever"]
                             label: "Loop GIFs forever"; last: true
                             keywords: "gif"
                             Toggle { checked: win.v.quick_access.gif.loop_forever; onToggled: (c) => win.set("quick_access.gif.loop_forever", c) }
@@ -624,6 +652,7 @@ ApplicationWindow {
                             ]
                             delegate: SettingsRow {
                                 required property var modelData
+                                keys: [modelData.k]
                                 label: modelData.l
                                 keywords: "folder directory location " + win.v.files[modelData.f]
                                 Row {
@@ -649,6 +678,7 @@ ApplicationWindow {
                             delegate: SettingsRow {
                                 id: patternRow
                                 required property var modelData
+                                keys: ["files." + modelData.f]
                                 property string draft: win.v.files[modelData.f]
                                 readonly property string error: AppSettings.check("files." + modelData.f, JSON.stringify(draft))
                                 label: modelData.l
@@ -683,6 +713,7 @@ ApplicationWindow {
                             }
                         }
                         SettingsRow {
+                            keys: ["files.editor_format"]
                             label: "Editor saves as"
                             keywords: "png jpg jpeg format"
                             Seg {
@@ -692,6 +723,7 @@ ApplicationWindow {
                             }
                         }
                         SettingsRow {
+                            keys: ["files.jpg_quality"]
                             label: "JPG quality"; last: true
                             keywords: "jpeg compression"
                             Row {
@@ -742,6 +774,7 @@ ApplicationWindow {
                         tint: win.navOf(sectionId).tint; tintBg: win.navOf(sectionId).bg
                         onResetRequested: win.resetSection(this)
                         SettingsRow {
+                            keys: ["text_colour.ocr_languages"]
                             label: "Grab text languages"; desc: "From installed Tesseract data. More languages are slower."
                             keywords: "ocr " + win.languages.map(l => l[1]).join(" ")
                             // The chosen languages as chips (× removes, one must stay), then a
@@ -807,6 +840,7 @@ ApplicationWindow {
                             }
                         }
                         SettingsRow {
+                            keys: ["text_colour.colour_format"]
                             label: "Colour format"; desc: "Also changed by the switch in Pick colour."; last: true
                             keywords: "color hex rgb hsl"
                             Seg {
@@ -822,6 +856,7 @@ ApplicationWindow {
                         tint: win.navOf(sectionId).tint; tintBg: win.navOf(sectionId).bg
                         onResetRequested: win.resetSection(this)
                         SettingsRow {
+                            keys: ["history.limit"]
                             label: "Remember the last"
                             desc: "Older captures leave history first. Pinned captures are always kept. Files on disk are never deleted."
                             keywords: "limit"
@@ -832,6 +867,7 @@ ApplicationWindow {
                             }
                         }
                         SettingsRow {
+                            keys: ["history.keep_copied"]
                             label: "Keep captures that were only copied"
                             desc: "Stores a copy in <tt>~/.local/share/recap/history</tt> so they can be found later. Off: only saved files appear in history."
                             Toggle { checked: win.v.history.keep_copied; onToggled: (c) => win.set("history.keep_copied", c) }

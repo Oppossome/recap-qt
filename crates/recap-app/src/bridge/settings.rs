@@ -32,6 +32,9 @@ pub mod qobject {
         #[qproperty(QString, values, READ, NOTIFY)]
         /// `~/.config/recap/settings.toml`.
         #[qproperty(QString, settings_path, READ, CONSTANT)]
+        /// Settings fixed by the system configuration (`managed.toml`), as a JSON list of
+        /// dotted keys. The Settings window locks their rows; `set` refuses them.
+        #[qproperty(QString, managed, READ, CONSTANT)]
         /// The keys the desktop bound through the portal, as JSON `{"record": "Meta+Shift+R", …}`
         /// (keyed like `shortcuts.*`; "" for none), or empty when Recap binds its own keys.
         #[qproperty(QString, system_shortcuts, READ, NOTIFY)]
@@ -98,6 +101,7 @@ pub struct AppSettingsRust {
     version: QString,
     values: QString,
     settings_path: QString,
+    managed: QString,
     system_shortcuts: QString,
     shortcuts_configurable: bool,
     manual_bindings: QString,
@@ -113,6 +117,7 @@ impl Default for AppSettingsRust {
             version: QString::from(env!("CARGO_PKG_VERSION")),
             values: QString::default(),
             settings_path: QString::default(),
+            managed: QString::default(),
             system_shortcuts: QString::default(),
             shortcuts_configurable: false,
             manual_bindings: QString::default(),
@@ -129,6 +134,9 @@ impl cxx_qt::Initialize for qobject::AppSettings {
             .map(recap_core::naming::contract_tilde)
             .unwrap_or_default();
         self.as_mut().rust_mut().settings_path = QString::from(&path);
+        let managed: Vec<&str> = ctx.settings.managed().keys().collect();
+        self.as_mut().rust_mut().managed =
+            QString::from(&serde_json::to_string(&managed).unwrap_or_default());
         // Follow the store: the Capture menu, Settings window and resets all write to it.
         let thread = self.qt_thread();
         let mut rx = ctx.settings.subscribe();
@@ -184,15 +192,17 @@ fn colour_format_id(f: ColourFormat) -> &'static str {
 
 impl qobject::AppSettings {
     fn set_system_audio(self: Pin<&mut Self>, value: bool) {
-        self.apply(|s| s.recording.system_audio = value);
+        self.apply_at("recording.system_audio", |s| {
+            s.recording.system_audio = value;
+        });
     }
 
     fn set_microphone(self: Pin<&mut Self>, value: bool) {
-        self.apply(|s| s.recording.microphone = value);
+        self.apply_at("recording.microphone", |s| s.recording.microphone = value);
     }
 
     fn set_toasts(self: Pin<&mut Self>, value: bool) {
-        self.apply(|s| s.general.toasts = value);
+        self.apply_at("general.toasts", |s| s.general.toasts = value);
     }
 
     fn set_colour_format(self: Pin<&mut Self>, value: QString) {
@@ -205,11 +215,16 @@ impl qobject::AppSettings {
                 return;
             }
         };
-        self.apply(|s| s.text_colour.colour_format = format);
+        self.apply_at("text_colour.colour_format", |s| {
+            s.text_colour.colour_format = format;
+        });
     }
 
     fn set(mut self: Pin<&mut Self>, path: &QString, json: &QString) -> QString {
         let store = &context::get().settings;
+        if store.managed().covers(&path.to_string()) {
+            return QString::from(MANAGED_MESSAGE);
+        }
         let next = match with_value(&store.get(), &path.to_string(), &json.to_string()) {
             Ok(next) => next,
             Err(e) => return QString::from(&e),
@@ -333,7 +348,12 @@ impl qobject::AppSettings {
         }
     }
 
-    fn apply(mut self: Pin<&mut Self>, f: impl FnOnce(&mut Settings)) {
+    /// Change the setting at `path` with `f`, unless the system configuration fixes it.
+    fn apply_at(mut self: Pin<&mut Self>, path: &str, f: impl FnOnce(&mut Settings)) {
+        if context::get().settings.managed().covers(path) {
+            self.as_mut().rejected(QString::from(MANAGED_MESSAGE));
+            return;
+        }
         match context::get().settings.update(f) {
             Ok(true) => self.refresh(),
             Ok(false) => {}
@@ -369,6 +389,10 @@ impl qobject::AppSettings {
         }
     }
 }
+
+/// Shown when a change touches a setting from `managed.toml` (a NixOS or Home Manager
+/// module, `programs.recap.settings`).
+const MANAGED_MESSAGE: &str = "Set by your system configuration";
 
 /// The store reports a duplicate shortcut on whichever action comes later ("Used by
 /// Record" on `shortcuts.history`). Changing `path`, the user needs the other one named.
