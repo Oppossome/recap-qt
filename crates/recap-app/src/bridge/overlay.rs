@@ -15,15 +15,16 @@ use recap_annotate::{Rgba, STROKE_SIZES, Style, Tool};
 use recap_capture::screencast::{Crop, Screencast};
 use recap_capture::{CaptureError, WindowInfo};
 use recap_core::colour::format_colour;
-use recap_core::quick_access::CardId;
 use recap_core::selection::{CursorHint, Phase};
 use recap_core::settings::{AnnotationDefaults, ColourFormat, Stroke};
-use recap_core::{Capture, Frame, FrozenDesktop, PxPoint, PxRect, fsutil, naming};
+use recap_core::{Capture, Frame, FrozenDesktop, PxPoint, PxRect, naming};
 use recap_media::{RecordConfig, Recorded, Recorder};
 
 use crate::bridge::native;
+use crate::captures::{self, Toast};
+use crate::command::Mode;
 use crate::context;
-use crate::controller::{self, EscapeOutcome, Mode, OverlayState};
+use crate::controller::{self, EscapeOutcome, OverlayState};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -348,16 +349,16 @@ impl Default for OverlayRust {
             crosshair_guides: true,
             can_snap: false,
             annotation_rev: 0,
-            tool: QString::from("arrow"),
-            colour: QString::from("#ff4d5e"),
-            stroke_size: 4,
+            tool: QString::from(Style::default().tool.id()),
+            colour: QString::from(&Style::default().colour.to_hex()),
+            stroke_size: Style::default().size as i32,
             can_undo: false,
             can_redo: false,
             shape_selected: false,
             text_editing: false,
             text_pos: QPointF::default(),
             text_font_px: 16.0,
-            text_colour: QString::from("#ff4d5e"),
+            text_colour: QString::from(&Style::default().colour.to_hex()),
             ocr_screen: 0,
             ocr_rect: QRectF::default(),
             ocr_size_label: QString::default(),
@@ -445,22 +446,13 @@ type Listing = std::thread::JoinHandle<(
 )>;
 
 impl qobject::Overlay {
-    /// Windows to snap to, in global device pixels. The backend's own list wins (the test
-    /// backend has one); otherwise the desktop's, placed on the frozen screens. Snapping is
-    /// optional: any failure only turns it off.
-    fn snap_windows(
-        ctx: &context::AppContext,
+    /// The desktop's windows, placed on the frozen screens in global device pixels.
+    /// Snapping is optional: any failure only turns it off.
+    fn desktop_windows(
         listing: Option<Listing>,
         screens: &[recap_capture::ScreenLayout],
         frozen: &Result<FrozenDesktop, CaptureError>,
     ) -> Vec<WindowInfo> {
-        let own = ctx.capture.windows().unwrap_or_else(|e| {
-            eprintln!("recap: window list unavailable: {e}");
-            Vec::new()
-        });
-        if !own.is_empty() {
-            return own;
-        }
         let (Some(listing), Ok(desktop)) = (listing, frozen) else {
             return Vec::new();
         };
@@ -502,11 +494,14 @@ impl qobject::Overlay {
                     let deadline = Instant::now() + WINDOW_LIST_DEADLINE;
                     std::thread::spawn(move || (source.name(), source.windows(deadline)))
                 });
-            let result = ctx.capture.freeze(&screens);
-            let windows = if snapping {
-                Self::snap_windows(&ctx, listing, &screens, &result)
-            } else {
-                Vec::new()
+            let (result, own) = match ctx.capture.freeze(&screens) {
+                Ok(f) => (Ok(f.desktop), f.windows),
+                Err(e) => (Err(e), Vec::new()),
+            };
+            let windows = match snapping {
+                false => Vec::new(),
+                true if ctx.capture.lists_windows() => own,
+                true => Self::desktop_windows(listing, &screens, &result),
             };
             let queued = thread.queue(move |overlay| {
                 overlay.frozen(result, windows, menu_screen, mode);
@@ -560,12 +555,6 @@ impl qobject::Overlay {
             if mode == Mode::Record {
                 self.as_mut().start_cast();
             }
-        } else {
-            self.as_mut().toast(
-                QString::from(&format!("{} is not built yet", mode.label())),
-                QString::from("info"),
-                QString::from("info"),
-            );
         }
     }
 
@@ -582,24 +571,11 @@ impl qobject::Overlay {
         let Some(frame) = self.as_mut().flattened() else {
             return;
         };
-        let settings = context::get().settings.get();
-        let planned = naming::next_path(
-            &settings.files.screenshots_path(),
-            &settings.files.screenshot_pattern,
-            naming::now_local(),
-            "png",
-        );
-        let name = planned
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Screenshot.png".into());
         crate::bridge::windows::open_editor(crate::bridge::windows::EditorInput {
             frame: Arc::new(frame),
-            name,
+            name: captures::file_name(&captures::next_screenshot_path()),
         });
-        controller::with(|c| c.close());
-        self.as_mut().sync();
-        self.exit_when_idle(0);
+        self.close();
     }
 
     /// The chosen region with its annotations drawn in (no selection outlines).
@@ -891,45 +867,26 @@ impl qobject::Overlay {
 
     /// The MP4 is written: hand it to Quick access and History, close the overlay.
     fn recording_saved(mut self: Pin<&mut Self>, done: Recorded, screen: usize) {
-        let name = done
-            .path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
         let message = format!(
             "Saved {} recording",
             recap_core::capture::format_mm_ss(done.duration)
         );
         println!("{message} to {}", naming::contract_tilde(&done.path));
-        let settings = context::get().settings.get();
-        let thumb = done.thumb.clone();
-        controller::with(|c| {
-            c.close();
-            if settings.quick_access.show_after_capture {
-                let capture = Capture::Video {
-                    path: done.path.clone(),
-                    size: done.size,
-                    duration: done.duration,
-                    audio: done.audio,
-                };
-                let (id, pushed_out) =
-                    c.add_capture(capture, name.clone(), done.path.clone(), screen);
-                crate::bridge::quick_access::discard_files(&pushed_out);
-                c.quick_mut(|q| {
-                    q.mark_saved(id, done.path.clone(), done.bytes);
-                    if let (Some(card), Some(t)) = (q.get_mut(id), &thumb) {
-                        card.thumb =
-                            Some(Arc::new(t.thumbnail(recap_core::quick_access::THUMB_SIZE)));
-                    }
-                });
-                c.push_quick_toast(message, "video");
-                native::set_cards_shown(true);
-            }
-        });
-        crate::history_jobs::add_recording(done.path, done.size, done.bytes, done.duration, thumb);
+        controller::with(|c| c.close());
+        captures::media_finished(
+            Capture::Video {
+                path: done.path,
+                size: done.size,
+                duration: done.duration,
+                audio: done.audio,
+            },
+            done.bytes,
+            done.thumb,
+            Toast::ok(message, "video"),
+            screen,
+        );
         self.as_mut().end_cast();
-        self.as_mut().sync();
-        self.exit_when_idle(0);
+        self.close();
     }
 
     /// Tell the tray whether a recording is running (architecture §02 › System tray icon).
@@ -996,10 +953,23 @@ impl qobject::Overlay {
         native::set_layer_keyboard_mode(object_name, mode);
     }
 
-    fn leave(mut self: Pin<&mut Self>) {
+    fn leave(self: Pin<&mut Self>) {
+        self.close();
+    }
+
+    /// Close the overlay and unfreeze the screens.
+    fn close(mut self: Pin<&mut Self>) {
         controller::with(|c| c.close());
         self.as_mut().sync();
         self.exit_when_idle(0);
+    }
+
+    fn say(self: Pin<&mut Self>, t: Toast) {
+        self.toast(
+            QString::from(&t.text),
+            QString::from(t.icon),
+            QString::from(t.tone),
+        );
     }
 
     fn escape(mut self: Pin<&mut Self>) {
@@ -1127,8 +1097,7 @@ impl qobject::Overlay {
             s = s.split_whitespace().collect::<Vec<_>>().join(" ");
         }
         // Set while the overlay is still up: the clipboard needs a focused window.
-        native::set_clipboard_text(&QString::from(&s));
-        native::hold_clipboard();
+        captures::copy_text(&s);
         // Nothing is left on screen to show a toast on.
         println!("Text copied to clipboard");
         self.leave();
@@ -1188,8 +1157,7 @@ impl qobject::Overlay {
     /// Set while the overlay is still up: the clipboard needs a focused window.
     fn copy_colour(self: Pin<&mut Self>, c: [u8; 3]) {
         let text = format_colour(c, Self::colour_format());
-        native::set_clipboard_text(&QString::from(&text));
-        native::hold_clipboard();
+        captures::copy_text(&text);
         // The overlay closes next, leaving nothing on screen to show a toast on.
         println!("Copied {text}");
     }
@@ -1355,111 +1323,22 @@ impl qobject::Overlay {
         let Some(frame) = self.as_mut().flattened() else {
             return;
         };
-        let size = frame.size().label();
-        let settings = context::get().settings.get();
-        let planned = naming::next_path(
-            &settings.files.screenshots_path(),
-            &settings.files.screenshot_pattern,
-            naming::now_local(),
-            "png",
-        );
-
+        let planned = captures::next_screenshot_path();
         // Save first: if it fails the overlay stays up and the error is shown on it.
-        let mut saved = None;
-        if save {
-            let written = frame.to_png().map_err(|e| e.to_string()).and_then(|png| {
-                fsutil::write_atomic(&planned, &png)
-                    .map(|()| png.len() as u64)
-                    .map_err(|e| e.to_string())
-            });
-            match written {
-                Ok(bytes) => saved = Some(bytes),
-                Err(e) => {
-                    eprintln!("recap: could not save {}: {e}", planned.display());
-                    self.as_mut().toast(
-                        QString::from(&format!("Could not save: {e}")),
-                        QString::from("warn"),
-                        QString::from("error"),
-                    );
-                    return;
-                }
-            }
-        }
-
+        let saved = match save.then(|| captures::write(&planned, frame.to_png())) {
+            Some(Err(t)) => return self.say(t),
+            Some(Ok(bytes)) => Some(bytes),
+            None => None,
+        };
         // The clipboard needs a recent input event of a focused window: set it while the
         // overlay is still up.
-        if copy {
-            if native::set_clipboard_image(&frame) {
-                native::hold_clipboard();
-            } else {
-                self.as_mut().toast(
-                    QString::from("Could not copy to the clipboard"),
-                    QString::from("warn"),
-                    QString::from("error"),
-                );
-                return;
-            }
+        if copy && let Err(t) = captures::copy_image(&frame) {
+            return self.say(t);
         }
-
-        let message = match (copy, saved.is_some()) {
-            (true, true) => format!(
-                "Copied {size} · saved to {}",
-                naming::contract_tilde(&planned)
-            ),
-            (true, false) => format!("Copied {size} to clipboard"),
-            _ => format!("Saved to {}", naming::contract_tilde(&planned)),
-        };
-        println!("{message}");
-
-        let name = planned
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Screenshot.png".into());
-        let frame = Arc::new(frame);
-        let capture = Capture::Image {
-            path: saved.map(|_| planned.clone()),
-            frame: frame.clone(),
-        };
-        let card = controller::with(|c| {
-            let screen = c.active_screen().unwrap_or(c.menu_screen());
-            c.close();
-            if !settings.quick_access.show_after_capture {
-                return None;
-            }
-            let (id, pushed_out) = c.add_capture(capture, name.clone(), planned.clone(), screen);
-            crate::bridge::quick_access::discard_files(&pushed_out);
-            if let Some(bytes) = saved {
-                c.quick_mut(|q| q.mark_saved(id, planned.clone(), bytes));
-            }
-            c.push_quick_toast(message, if copy { "check" } else { "save" });
-            native::set_cards_shown(true);
-            Some(id)
-        });
-        // Captures that were only copied are kept only if Settings says so.
-        if saved.is_some() || settings.history.keep_copied {
-            self.as_mut()
-                .add_to_history(frame, saved.map(|b| (planned, b)), name, card);
-        }
-        self.as_mut().sync();
-        self.exit_when_idle(0);
-    }
-
-    /// Add a finished screenshot to History and link its Quick access card to the entry.
-    fn add_to_history(
-        self: Pin<&mut Self>,
-        frame: Arc<Frame>,
-        saved: Option<(PathBuf, u64)>,
-        name: String,
-        card: Option<CardId>,
-    ) {
-        let thread = self.qt_thread();
-        crate::history_jobs::add_screenshot(frame, saved, name, move |entry| {
-            if let Some(card) = card {
-                let _ = thread.queue(move |_| {
-                    controller::with(|c| c.quick_mut(|q| q.set_history_id(card, entry)));
-                });
-            }
-        });
+        let toast = captures::done(copy, saved.is_some(), &frame.size().label(), &planned);
+        let screen = controller::with(|c| c.active_screen().unwrap_or(c.menu_screen()));
+        captures::screenshot_finished(Arc::new(frame), planned, saved, Some(toast), screen);
+        self.close();
     }
 
     /// The overlay closed. The daemon stays; a dev run (`--grab`) ends once the overlay is
@@ -1489,23 +1368,10 @@ impl qobject::Overlay {
             width: sel.width as f64 / scale,
             height: sel.height as f64 / scale,
         });
-        controller::with(|c| c.close());
         // Pinned captures count as captures that were not saved (FEATURES › 08 › What is kept).
-        let settings = context::get().settings.get();
-        if settings.history.keep_copied {
-            let name = naming::next_path(
-                &settings.files.screenshots_path(),
-                &settings.files.screenshot_pattern,
-                naming::now_local(),
-                "png",
-            )
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Screenshot.png".into());
-            self.as_mut().add_to_history(frame, None, name, None);
-        }
-        self.as_mut().sync();
-        self.exit_when_idle(0);
+        let name = captures::file_name(&captures::next_screenshot_path());
+        captures::keep_screenshot(frame, None, name, None);
+        self.close();
     }
 
     fn device_point(c: &controller::AppController, screen: usize, x: f64, y: f64) -> PxPoint {

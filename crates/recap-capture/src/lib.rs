@@ -41,6 +41,15 @@ pub struct WindowInfo {
     pub rect: PxRect,
 }
 
+/// What [`CaptureBackend::freeze`] saw.
+#[derive(Debug, Clone)]
+pub struct Frozen {
+    pub desktop: FrozenDesktop,
+    /// The windows on it at that moment, topmost first, in global device pixels. Empty
+    /// unless the backend [lists windows](CaptureBackend::lists_windows) itself.
+    pub windows: Vec<WindowInfo>,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum CaptureError {
     #[error("no screens to capture")]
@@ -66,12 +75,12 @@ pub trait CaptureBackend: Send + Sync {
     /// One still image per screen, all from the same instant (01, 02, OCR, colour pick).
     ///
     /// Blocking: call it off the GUI thread. The order of the result matches `screens`.
-    fn freeze(&self, screens: &[ScreenLayout]) -> Result<FrozenDesktop, CaptureError>;
+    fn freeze(&self, screens: &[ScreenLayout]) -> Result<Frozen, CaptureError>;
 
-    /// Top-level windows for snapping, topmost first. Empty when the desktop does not
-    /// tell us; the capture tool then skips snapping.
-    fn windows(&self) -> Result<Vec<WindowInfo>, CaptureError> {
-        Ok(Vec::new())
+    /// Whether [`freeze`](Self::freeze) reports the windows itself (the test desktop), so
+    /// the desktop's [`windows::WindowSource`] is not needed.
+    fn lists_windows(&self) -> bool {
+        false
     }
 
     /// Start reading the live screens for recording (04). May ask the user first (portal

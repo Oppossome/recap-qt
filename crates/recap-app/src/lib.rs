@@ -6,6 +6,8 @@
 
 mod autostart;
 mod bridge;
+mod captures;
+mod command;
 mod context;
 mod controller;
 mod daemon;
@@ -20,7 +22,11 @@ mod tray;
 mod trim;
 
 use bridge::native;
-use daemon::{Invocation, USAGE};
+
+/// Desktop file id, also the app id on Wayland and for the portals, the D-Bus name and
+/// the Flatpak.
+pub(crate) const APP_ID: &str = "org.recap.Recap";
+use command::{Invocation, USAGE};
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 
@@ -34,7 +40,7 @@ pub fn run() {
     cxx_qt::init_qml_module!("Recap");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cwd = std::env::current_dir().unwrap_or_else(|_| "/".into());
-    let resident = match daemon::parse(&args, &cwd) {
+    let resident = match command::parse(&args, &cwd) {
         Ok(Invocation::Send(cmd)) => {
             if let Err(e) = daemon::send(&cmd) {
                 eprintln!("recap: {e}");
@@ -69,7 +75,6 @@ pub fn run() {
             eprintln!("recap: {e}");
             std::process::exit(1);
         }
-        bridge::daemon::set_resident();
     }
 
     let mut app = QGuiApplication::new();
@@ -77,10 +82,10 @@ pub fn run() {
         app.as_mut().set_application_name(&QString::from("Recap"));
         app.as_mut()
             .set_application_version(&QString::from(env!("CARGO_PKG_VERSION")));
-        QGuiApplication::set_desktop_file_name(&QString::from(autostart::APP_ID));
+        QGuiApplication::set_desktop_file_name(&QString::from(APP_ID));
     }
     native::init_application();
-    native::set_resident(resident);
+    bridge::daemon::set_resident(resident);
     // Text annotations are measured with the font they are drawn in.
     controller::with(|c| c.set_text_measure(qt_painter::qt_measure));
 

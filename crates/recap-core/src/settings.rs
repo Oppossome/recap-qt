@@ -23,6 +23,83 @@ pub const PALETTE: [&str; 9] = [
     "#111318",
 ];
 
+pub const RECORDING_FPS: [u32; 2] = [30, 60];
+pub const GIF_FPS: [u32; 3] = [10, 15, 24];
+pub const JPG_QUALITY: std::ops::RangeInclusive<u8> = 50..=100;
+pub const HISTORY_LIMITS: [u32; 5] = [10, 25, 50, 100, 250];
+
+/// A setting with a fixed set of values, each with the label the UI shows for it. The
+/// Settings window and the other screens offer exactly these (see [`choices`]).
+pub trait Choice: Sized + Copy + PartialEq + Serialize + 'static {
+    const CHOICES: &'static [(Self, &'static str)];
+
+    /// The value as `settings.toml` spells it (`"10s"`, `"bottom_left"`, `"640"`).
+    fn id(self) -> String {
+        match serde_json::to_value(self) {
+            Ok(serde_json::Value::String(s)) => s,
+            _ => unreachable!("choice values serialize as strings"),
+        }
+    }
+
+    fn from_id(id: &str) -> Option<Self> {
+        Self::CHOICES.iter().map(|(v, _)| *v).find(|v| v.id() == id)
+    }
+}
+
+/// Every value the UI may offer for a setting, as JSON keyed by dotted path
+/// (`"quick_access.gif.width": [{"v": "480", "l": "480"}, …]`), plus the annotation
+/// `palette`, `stroke_widths` and the `shortcuts` actions (`shortcuts.<v>`).
+/// [`Settings::validate`] accepts exactly these.
+pub fn choices() -> serde_json::Value {
+    use serde_json::{Value, json};
+    fn options<T: Choice>() -> Value {
+        T::CHOICES
+            .iter()
+            .map(|(v, l)| json!({ "v": v, "l": l }))
+            .collect()
+    }
+    fn numbers(list: &[u32], suffix: &str) -> Value {
+        list.iter()
+            .map(|n| json!({ "v": n, "l": format!("{n}{suffix}") }))
+            .collect()
+    }
+    json!({
+        "capture.enter_action": options::<EnterAction>(),
+        "annotation.tool": options::<ToolKind>(),
+        "annotation.stroke": options::<Stroke>(),
+        "recording.fps": numbers(&RECORDING_FPS, " fps"),
+        "quick_access.auto_dismiss": options::<AutoDismiss>(),
+        "quick_access.corner": options::<Corner>(),
+        "quick_access.gif.fps": numbers(&GIF_FPS, ""),
+        "quick_access.gif.width": options::<GifWidth>(),
+        "files.editor_format": options::<ImageFormat>(),
+        "files.jpg_quality": { "from": JPG_QUALITY.start(), "to": JPG_QUALITY.end() },
+        "text_colour.colour_format": options::<ColourFormat>(),
+        "history.limit": numbers(&HISTORY_LIMITS, ""),
+        "palette": PALETTE,
+        "shortcuts": ShortcutAction::ALL
+            .iter()
+            .map(|a| json!({ "v": a, "l": a.label() }))
+            .collect::<Value>(),
+        "stroke_widths": Stroke::CHOICES
+            .iter()
+            .map(|(s, l)| json!({ "v": s.width(), "l": l }))
+            .collect::<Value>(),
+    })
+}
+
+/// `"10, 15 or 24"`.
+fn list_text(list: &[u32]) -> String {
+    match list.split_last() {
+        Some((last, [])) => last.to_string(),
+        Some((last, rest)) => {
+            let rest: Vec<String> = rest.iter().map(u32::to_string).collect();
+            format!("{} or {last}", rest.join(", "))
+        }
+        None => String::new(),
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Value types
 // ---------------------------------------------------------------------------------------------
@@ -44,6 +121,21 @@ pub enum ToolKind {
     Pixelate,
 }
 
+impl Choice for ToolKind {
+    const CHOICES: &'static [(Self, &'static str)] = &[
+        (ToolKind::Select, "Select"),
+        (ToolKind::Pen, "Pen"),
+        (ToolKind::Line, "Line"),
+        (ToolKind::Arrow, "Arrow"),
+        (ToolKind::Rectangle, "Rectangle"),
+        (ToolKind::Ellipse, "Ellipse"),
+        (ToolKind::Highlighter, "Highlighter"),
+        (ToolKind::Text, "Text"),
+        (ToolKind::Step, "Step counter"),
+        (ToolKind::Pixelate, "Pixelate"),
+    ];
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stroke {
@@ -51,6 +143,14 @@ pub enum Stroke {
     #[default]
     Medium,
     Thick,
+}
+
+impl Choice for Stroke {
+    const CHOICES: &'static [(Self, &'static str)] = &[
+        (Stroke::Thin, "Thin"),
+        (Stroke::Medium, "Medium"),
+        (Stroke::Thick, "Thick"),
+    ];
 }
 
 impl Stroke {
@@ -72,6 +172,14 @@ pub enum EnterAction {
     Copy,
     Save,
     CopyAndSave,
+}
+
+impl Choice for EnterAction {
+    const CHOICES: &'static [(Self, &'static str)] = &[
+        (EnterAction::Copy, "Copy"),
+        (EnterAction::Save, "Save"),
+        (EnterAction::CopyAndSave, "Copy & save"),
+    ];
 }
 
 impl EnterAction {
@@ -98,6 +206,15 @@ pub enum AutoDismiss {
     S30,
 }
 
+impl Choice for AutoDismiss {
+    const CHOICES: &'static [(Self, &'static str)] = &[
+        (AutoDismiss::Never, "Never"),
+        (AutoDismiss::S5, "5s"),
+        (AutoDismiss::S10, "10s"),
+        (AutoDismiss::S30, "30s"),
+    ];
+}
+
 impl AutoDismiss {
     pub const fn duration(self) -> Option<Duration> {
         match self {
@@ -117,6 +234,13 @@ pub enum Corner {
     BottomRight,
 }
 
+impl Choice for Corner {
+    const CHOICES: &'static [(Self, &'static str)] = &[
+        (Corner::BottomLeft, "Bottom left"),
+        (Corner::BottomRight, "Bottom right"),
+    ];
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GifWidth {
@@ -128,6 +252,14 @@ pub enum GifWidth {
     Full,
 }
 
+impl Choice for GifWidth {
+    const CHOICES: &'static [(Self, &'static str)] = &[
+        (GifWidth::W480, "480"),
+        (GifWidth::W640, "640"),
+        (GifWidth::Full, "Full"),
+    ];
+}
+
 impl GifWidth {
     /// Target width, or `None` for the source width.
     pub const fn pixels(self) -> Option<u32> {
@@ -137,6 +269,11 @@ impl GifWidth {
             GifWidth::Full => None,
         }
     }
+
+    /// Output width for a video `source` pixels wide: never wider than the video.
+    pub fn for_source(self, source: u32) -> u32 {
+        self.pixels().map_or(source, |w| w.min(source))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -145,6 +282,11 @@ pub enum ImageFormat {
     #[default]
     Png,
     Jpg,
+}
+
+impl Choice for ImageFormat {
+    const CHOICES: &'static [(Self, &'static str)] =
+        &[(ImageFormat::Png, "PNG"), (ImageFormat::Jpg, "JPG")];
 }
 
 impl ImageFormat {
@@ -163,6 +305,14 @@ pub enum ColourFormat {
     Hex,
     Rgb,
     Hsl,
+}
+
+impl Choice for ColourFormat {
+    const CHOICES: &'static [(Self, &'static str)] = &[
+        (ColourFormat::Hex, "HEX"),
+        (ColourFormat::Rgb, "RGB"),
+        (ColourFormat::Hsl, "HSL"),
+    ];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -455,8 +605,6 @@ impl Default for HistoryPrefs {
     }
 }
 
-pub const HISTORY_LIMITS: [u32; 5] = [10, 25, 50, 100, 250];
-
 /// All settings: one sub-struct per section of the Settings window.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -581,13 +729,16 @@ impl Settings {
         if !is_hex_colour(&self.annotation.colour) {
             return Err(Invalid::new("annotation.colour", "Not a #rrggbb colour"));
         }
-        if !matches!(self.recording.fps, 30 | 60) {
-            return Err(Invalid::new("recording.fps", "Frame rate must be 30 or 60"));
+        if !RECORDING_FPS.contains(&self.recording.fps) {
+            return Err(Invalid::new(
+                "recording.fps",
+                format!("Frame rate must be {}", list_text(&RECORDING_FPS)),
+            ));
         }
-        if !matches!(self.quick_access.gif.fps, 10 | 15 | 24) {
+        if !GIF_FPS.contains(&self.quick_access.gif.fps) {
             return Err(Invalid::new(
                 "quick_access.gif.fps",
-                "GIF frame rate must be 10, 15 or 24",
+                format!("GIF frame rate must be {}", list_text(&GIF_FPS)),
             ));
         }
 
@@ -603,10 +754,14 @@ impl Settings {
         if self.files.recordings_dir.trim().is_empty() {
             return Err(Invalid::new("files.recordings_dir", "Choose a folder"));
         }
-        if !(50..=100).contains(&self.files.jpg_quality) {
+        if !JPG_QUALITY.contains(&self.files.jpg_quality) {
             return Err(Invalid::new(
                 "files.jpg_quality",
-                "JPG quality must be between 50 and 100",
+                format!(
+                    "JPG quality must be between {} and {}",
+                    JPG_QUALITY.start(),
+                    JPG_QUALITY.end()
+                ),
             ));
         }
 
@@ -619,12 +774,30 @@ impl Settings {
         if !HISTORY_LIMITS.contains(&self.history.limit) {
             return Err(Invalid::new(
                 "history.limit",
-                "History limit must be 10, 25, 50, 100 or 250",
+                format!("History limit must be {}", list_text(&HISTORY_LIMITS)),
             ));
         }
         Ok(())
     }
 }
+
+impl Settings {
+    /// A copy with the setting at dotted `path` (`files.jpg_quality`) set to `value`, as
+    /// JSON. Not validated. Errors are user-facing.
+    pub fn with_value(&self, path: &str, value: serde_json::Value) -> Result<Settings, Invalid> {
+        let mut tree = serde_json::to_value(self).expect("settings serialize");
+        let slot = tree
+            .pointer_mut(&pointer(path))
+            .ok_or_else(|| Invalid::new(path, format!("Unknown setting {path}")))?;
+        *slot = value;
+        serde_json::from_value(tree)
+            .map_err(|e| Invalid::new(path, format!("Not a valid value for {path}: {e}")))
+    }
+}
+
+/// Why the user cannot change a setting fixed by `managed.toml` (a NixOS or Home Manager
+/// module, `programs.recap.settings`).
+pub const MANAGED_MESSAGE: &str = "Set by your system configuration";
 
 /// A rejected change. `field` is the dotted path (`files.jpg_quality`); `message` is shown
 /// to the user as is.
@@ -644,19 +817,7 @@ impl Invalid {
     }
 
     fn shortcut(action: ShortcutAction, message: impl Into<String>) -> Self {
-        let key = serde_plain_name(action);
-        Self::new(format!("shortcuts.{key}"), message)
-    }
-}
-
-fn serde_plain_name(action: ShortcutAction) -> &'static str {
-    match action {
-        ShortcutAction::CaptureMenu => "capture_menu",
-        ShortcutAction::Screenshot => "screenshot",
-        ShortcutAction::Record => "record",
-        ShortcutAction::GrabText => "grab_text",
-        ShortcutAction::PickColour => "pick_colour",
-        ShortcutAction::History => "history",
+        Self::new(shortcut_path(action), message)
     }
 }
 
@@ -743,7 +904,7 @@ impl Managed {
         }
         values.sort_by(|a, b| a.0.cmp(&b.0));
         let managed = Self { values };
-        let on_defaults = managed.apply(&Settings::default())?;
+        let on_defaults = managed.put(&Settings::default())?;
         on_defaults.validate().map_err(|e| e.to_string())?;
         Ok(managed)
     }
@@ -787,18 +948,16 @@ impl Managed {
 
     /// `settings` with the managed values put in. A user shortcut on the same keys as a
     /// managed one is cleared: the managed one has them.
-    pub fn apply(&self, settings: &Settings) -> Result<Settings, String> {
-        if self.is_empty() {
-            return Ok(settings.clone());
-        }
-        let mut tree = serde_json::to_value(settings).map_err(|e| e.to_string())?;
-        for (path, value) in &self.values {
-            if let Some(slot) = tree.pointer_mut(&pointer(path)) {
-                *slot = value.clone();
-            }
-        }
-        let mut out: Settings =
-            serde_json::from_value(tree).map_err(|e| format!("managed settings: {e}"))?;
+    ///
+    /// Cannot fail: [`from_table`](Self::from_table) only accepts values that fit their
+    /// setting, and every setting has the same type in any `Settings`.
+    pub fn apply(&self, settings: &Settings) -> Settings {
+        self.put(settings)
+            .expect("managed values were checked on load")
+    }
+
+    fn put(&self, settings: &Settings) -> Result<Settings, String> {
+        let mut out = self.with_values(settings, |path| self.value(path).cloned())?;
         drop_clashing_shortcuts(&mut out, |a| self.covers(&shortcut_path(a)));
         Ok(out)
     }
@@ -807,25 +966,34 @@ impl Managed {
     /// (`user`), so `settings.toml` never holds managed values. A restored user shortcut on
     /// keys the user has since given to another action is cleared.
     fn restore(&self, effective: &Settings, user: &Settings) -> Settings {
-        if self.is_empty() {
-            return effective.clone();
-        }
-        let (Ok(mut tree), Ok(user)) =
-            (serde_json::to_value(effective), serde_json::to_value(user))
-        else {
-            return effective.clone();
-        };
-        for (path, _) in &self.values {
-            let p = pointer(path);
-            if let (Some(slot), Some(v)) = (tree.pointer_mut(&p), user.pointer(&p)) {
-                *slot = v.clone();
-            }
-        }
-        let Ok(mut out) = serde_json::from_value::<Settings>(tree) else {
-            return effective.clone();
-        };
+        let user = serde_json::to_value(user).expect("settings serialize");
+        let mut out = self
+            .with_values(effective, |path| user.pointer(&pointer(path)).cloned())
+            .expect("values taken from a valid Settings fit it");
         drop_clashing_shortcuts(&mut out, |a| !self.covers(&shortcut_path(a)));
         out
+    }
+
+    fn value(&self, path: &str) -> Option<&serde_json::Value> {
+        self.values.iter().find(|(p, _)| p == path).map(|(_, v)| v)
+    }
+
+    /// `settings` with each managed setting set to `value(path)` (left alone for `None`).
+    fn with_values(
+        &self,
+        settings: &Settings,
+        value: impl Fn(&str) -> Option<serde_json::Value>,
+    ) -> Result<Settings, String> {
+        if self.is_empty() {
+            return Ok(settings.clone());
+        }
+        let mut tree = serde_json::to_value(settings).map_err(|e| e.to_string())?;
+        for (path, _) in &self.values {
+            if let (Some(slot), Some(v)) = (tree.pointer_mut(&pointer(path)), value(path)) {
+                *slot = v;
+            }
+        }
+        serde_json::from_value(tree).map_err(|e| format!("managed settings: {e}"))
     }
 }
 
@@ -833,8 +1001,12 @@ fn pointer(path: &str) -> String {
     format!("/{}", path.replace('.', "/"))
 }
 
+/// `shortcuts.grab_text`: the field in [`Shortcuts`], as serde names it.
 fn shortcut_path(action: ShortcutAction) -> String {
-    format!("shortcuts.{}", serde_plain_name(action))
+    match serde_json::to_value(action) {
+        Ok(serde_json::Value::String(key)) => format!("shortcuts.{key}"),
+        _ => unreachable!("actions serialize as strings"),
+    }
 }
 
 /// Flatten a TOML tree into dotted leaf paths. Arrays are values, not tables.
@@ -954,12 +1126,10 @@ impl SettingsStore {
     ) -> (Self, LoadOutcome) {
         let path = path.into();
         let (user, outcome) = load_file(&path);
-        // `managed` was checked on its own, and apply clears clashing shortcuts, so this
-        // only fails if the two layers cannot be combined at all: then the file wins.
-        let (effective, managed) = match managed.apply(&user) {
-            Ok(e) if e.validate().is_ok() => (e, managed),
-            _ => (user.clone(), Managed::default()),
-        };
+        // Both layers are valid on their own, every rule but shortcut uniqueness is per
+        // setting, and `apply` clears clashing shortcuts: the result is valid too.
+        let effective = managed.apply(&user);
+        debug_assert_eq!(effective.validate(), Ok(()));
         let mut store = Self::with_settings(effective);
         store.disk = DiskView {
             managed: Arc::new(managed),
@@ -990,17 +1160,48 @@ impl SettingsStore {
     /// On error nothing changes. Returns whether anything actually changed. Managed
     /// settings keep their values whatever `f` does.
     pub fn update(&self, f: impl FnOnce(&mut Settings)) -> Result<bool, Invalid> {
+        self.try_update(|s| {
+            f(s);
+            Ok(())
+        })
+    }
+
+    /// [`update`](Self::update) where `f` may refuse the change.
+    fn try_update(
+        &self,
+        f: impl FnOnce(&mut Settings) -> Result<(), Invalid>,
+    ) -> Result<bool, Invalid> {
         let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = (*self.get()).clone();
-        f(&mut next);
+        f(&mut next)?;
         next.version = SETTINGS_VERSION;
-        let next = self
-            .disk
-            .managed
-            .apply(&next)
-            .map_err(|e| Invalid::new("managed", e))?;
+        let next = self.disk.managed.apply(&next);
         next.validate()?;
         Ok(self.commit(next))
+    }
+
+    /// Set the setting at dotted `path` to `value` (JSON), as the Settings window does.
+    /// Refuses managed settings. A shortcut on keys another action has is refused with
+    /// that action named, whichever of the two the store checks first.
+    pub fn set(&self, path: &str, value: serde_json::Value) -> Result<bool, Invalid> {
+        if self.managed().covers(path) {
+            return Err(Invalid::new(path, MANAGED_MESSAGE));
+        }
+        let shortcut_at = |field: &str| {
+            ShortcutAction::ALL
+                .into_iter()
+                .find(|a| shortcut_path(*a) == field)
+        };
+        self.try_update(|s| {
+            *s = s.with_value(path, value)?;
+            Ok(())
+        })
+        .map_err(|e| match (shortcut_at(path), shortcut_at(&e.field)) {
+            (Some(_), Some(other)) if e.field != path => {
+                Invalid::new(path, format!("Used by {}", other.label()))
+            }
+            _ => e,
+        })
     }
 
     /// Reset a section, or everything with `None`. Managed settings keep their values; the
@@ -1014,8 +1215,7 @@ impl SettingsStore {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .reset(section);
-        let next = self.disk.managed.apply(&next).unwrap_or(next);
-        self.commit(next);
+        self.commit(self.disk.managed.apply(&next));
     }
 
     pub fn subscribe(&self) -> watch::Receiver<Arc<Settings>> {
@@ -1170,6 +1370,99 @@ fn save_file(path: &Path, settings: &Settings) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn values_by_path() {
+        use serde_json::json;
+        let s = Settings::default();
+        let s = s.with_value("files.jpg_quality", json!(80)).unwrap();
+        assert_eq!(s.files.jpg_quality, 80);
+        let s = s
+            .with_value("quick_access.auto_dismiss", json!("never"))
+            .unwrap();
+        assert_eq!(s.quick_access.auto_dismiss, AutoDismiss::Never);
+        let s = s.with_value("annotation.tool", json!("pen")).unwrap();
+        assert_eq!(s.annotation.tool, ToolKind::Pen);
+        let s = s.with_value("shortcuts.record", json!("")).unwrap();
+        assert_eq!(s.shortcuts.record, None, "an empty shortcut is unset");
+        assert!(s.with_value("files.nope", json!(1)).is_err());
+        assert!(s.with_value("files.jpg_quality", json!("high")).is_err());
+    }
+
+    #[test]
+    fn clashes_name_the_other_action() {
+        use serde_json::json;
+        let store = SettingsStore::in_memory();
+        // Record takes History's keys: the store flags History (it comes later).
+        let e = store
+            .set("shortcuts.record", json!("Super+Shift+H"))
+            .unwrap_err();
+        assert_eq!(
+            (e.field.as_str(), e.message.as_str()),
+            ("shortcuts.record", "Used by Open history")
+        );
+        // History takes Record's: flagged on History itself.
+        let e = store
+            .set("shortcuts.history", json!("Super+Shift+R"))
+            .unwrap_err();
+        assert_eq!(e.message, "Used by Record");
+        assert_eq!(*store.get(), Settings::default(), "nothing changed");
+    }
+
+    #[test]
+    fn json_round_trip_keeps_everything() {
+        let s = Settings::default();
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+    }
+
+    /// Everything the UI offers is a value the store accepts.
+    #[test]
+    fn every_offered_choice_validates() {
+        let all = choices();
+        let defaults = serde_json::to_value(Settings::default()).unwrap();
+        for (path, options) in all.as_object().unwrap() {
+            let Some(list) = options.as_array() else {
+                continue;
+            };
+            if defaults
+                .pointer(&pointer(path))
+                .is_none_or(|v| v.is_object())
+            {
+                continue; // palette, stroke_widths, shortcuts: lists, not one setting's values
+            }
+            for option in list {
+                let mut tree = defaults.clone();
+                *tree.pointer_mut(&pointer(path)).unwrap() = option["v"].clone();
+                let s: Settings = serde_json::from_value(tree)
+                    .unwrap_or_else(|e| panic!("{path} = {}: {e}", option["v"]));
+                assert!(
+                    s.validate().is_ok(),
+                    "{path} = {} is offered but rejected",
+                    option["v"]
+                );
+            }
+        }
+        let jpg = &all["files.jpg_quality"];
+        assert_eq!(jpg["from"], *JPG_QUALITY.start());
+        assert_eq!(jpg["to"], *JPG_QUALITY.end());
+    }
+
+    #[test]
+    fn values_outside_the_choices_are_rejected() {
+        let mut s = Settings::default();
+        s.quick_access.gif.fps = 30;
+        assert_eq!(
+            s.validate().unwrap_err().message,
+            "GIF frame rate must be 10, 15 or 24"
+        );
+        let mut s = Settings::default();
+        s.history.limit = 20;
+        assert_eq!(
+            s.validate().unwrap_err().message,
+            "History limit must be 10, 25, 50, 100 or 250"
+        );
+    }
 
     #[test]
     fn defaults_match_features() {
@@ -1374,7 +1667,7 @@ mod tests {
             ],
             "leaves only, arrays are values, version is not managed"
         );
-        let s = m.apply(&Settings::default()).unwrap();
+        let s = m.apply(&Settings::default());
         assert_eq!(s.files.jpg_quality, 80);
         assert_eq!(s.quick_access.gif.fps, 10);
         assert_eq!(s.text_colour.ocr_languages, ["eng", "deu"]);
@@ -1391,17 +1684,29 @@ mod tests {
 
     #[test]
     fn readme_nix_example_is_valid() {
-        // README › Installing › Settings from Nix, as pkgs.formats.toml writes it.
-        let m = Managed::from_toml(
-            "[general]\nlaunch_at_login = true\n\
-             [shortcuts]\nscreenshot = \"Super+Shift+S\"\n\
-             [files]\nscreenshots_dir = \"~/Pictures/Screenshots\"\n\
-             [recording]\nfps = 60\n\
-             [quick_access.gif]\nfps = 24\n\
-             [text_colour]\nocr_languages = [\"eng\", \"deu\"]\n",
-        )
-        .unwrap();
-        assert_eq!(m.keys().count(), 6);
+        // README › Installing › Settings from Nix. Not in the package's build sandbox,
+        // which leaves docs out; CI's test job runs this on the full checkout.
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md");
+        let Ok(readme) = std::fs::read_to_string(path) else {
+            eprintln!("skipped: no README.md next to the crates");
+            return;
+        };
+        // The `settings = { … };` block: `a.b = v;` lines are TOML dotted keys once the
+        // `;` goes and Nix lists get commas.
+        let block = readme
+            .split("  settings = {\n")
+            .nth(1)
+            .and_then(|rest| rest.split("  };").next())
+            .expect("README has a programs.recap.settings example");
+        let toml: String = block
+            .lines()
+            .map(|l| l.trim().trim_end_matches(';').replace("\" \"", "\", \"") + "\n")
+            .collect();
+        let m = Managed::from_toml(&toml).unwrap_or_else(|e| panic!("{e}\n{toml}"));
+        assert_eq!(
+            m.keys().count(),
+            block.lines().filter(|l| l.contains('=')).count()
+        );
         assert!(Managed::from_toml("[recording]\nfps = 45\n").is_err());
     }
 
@@ -1420,7 +1725,7 @@ mod tests {
     fn managed_shortcut_takes_its_keys() {
         // capture_menu is Print by default; a managed Screenshot on Print takes it.
         let m = Managed::from_toml("[shortcuts]\nscreenshot = \"Print\"\n").unwrap();
-        let s = m.apply(&Settings::default()).unwrap();
+        let s = m.apply(&Settings::default());
         assert_eq!(s.shortcuts.screenshot.as_deref(), Some("Print"));
         assert_eq!(s.shortcuts.capture_menu, None);
         assert!(s.validate().is_ok());
@@ -1439,7 +1744,7 @@ mod tests {
         std::fs::write(&user, "[files]\njpg_quality = 90\n").unwrap();
         let missing = dir.path().join("missing.toml");
         let m = Managed::load(&[system.clone(), missing, user]).unwrap();
-        let s = m.apply(&Settings::default()).unwrap();
+        let s = m.apply(&Settings::default());
         assert_eq!(s.files.jpg_quality, 90);
         assert_eq!(s.files.editor_format, ImageFormat::Jpg);
 
@@ -1461,6 +1766,10 @@ mod tests {
         assert_eq!(outcome, LoadOutcome::Loaded);
         assert_eq!(store.get().files.jpg_quality, 60);
         assert!(store.managed().covers("files.jpg_quality"));
+        let e = store
+            .set("files.jpg_quality", serde_json::json!(99))
+            .unwrap_err();
+        assert_eq!(e.message, MANAGED_MESSAGE);
 
         // The user cannot change a managed value; other changes go through.
         store

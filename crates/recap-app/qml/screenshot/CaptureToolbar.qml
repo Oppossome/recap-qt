@@ -7,8 +7,6 @@ import Recap
 Rectangle {
     id: root
 
-    signal notBuilt(string what)
-
     // Popovers open above the bar (it sits under the selection) or below it.
     property alias popUp: tools.popUp
     function closePopover() { tools.closePopover() }
@@ -78,7 +76,7 @@ Rectangle {
         IconButton {
             id: close
             iconName: "x"
-            iconColor: hovered ? "#ff8592" : Theme.text
+            iconColor: hovered ? Theme.danger : Theme.text
             tip: "Cancel   Esc"
             onClicked: Overlay.escape()
         }

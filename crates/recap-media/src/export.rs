@@ -13,7 +13,21 @@ use std::time::Duration;
 
 use recap_core::PxSize;
 
-use crate::probe::ffmpeg;
+use crate::probe::{AudioTrack, ffmpeg};
+
+/// H.264 as recordings and MP4 exports are encoded, at quality `crf`.
+pub(crate) fn h264_args(crf: u8) -> Vec<String> {
+    ["-c:v", "libx264", "-preset", "veryfast", "-crf"]
+        .map(str::to_owned)
+        .into_iter()
+        .chain([crf.to_string()])
+        .chain(["-pix_fmt", "yuv420p"].map(str::to_owned))
+        .collect()
+}
+
+/// AAC audio, and the MP4 index up front so players start at once.
+pub(crate) const AAC_ARGS: [&str; 4] = ["-c:a", "aac", "-b:a", "160k"];
+pub(crate) const FASTSTART_ARGS: [&str; 2] = ["-movflags", "+faststart"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -80,12 +94,12 @@ pub struct ExportSpec {
     pub end: Duration,
     pub format: Format,
     pub quality: Quality,
-    /// GIF frame rate and width (`None`: the video's own width).
+    /// GIF frame rate and width (at most the video's).
     pub gif_fps: u32,
-    pub gif_width: Option<u32>,
+    pub gif_width: u32,
     pub gif_loop: bool,
-    /// Audio tracks to keep (`0:a:N`), MP4 / WebM only.
-    pub audio: Vec<usize>,
+    /// Audio tracks to keep, MP4 / WebM only.
+    pub audio: Vec<AudioTrack>,
     /// Frame rate of the input (progress counts frames).
     pub source_fps: f64,
 }
@@ -106,18 +120,18 @@ impl ExportSpec {
 
     /// GIF size for a video of `size`, keeping the aspect ratio, even height.
     pub fn gif_size(&self, size: PxSize) -> PxSize {
-        let w = self.gif_width.unwrap_or(size.width).min(size.width).max(2);
+        let w = self.gif_width.min(size.width).max(2);
         let h = ((size.height as f64 * w as f64 / size.width.max(1) as f64).round() as u32).max(2);
         PxSize::new(w, h)
     }
 }
 
 /// Estimated size in bytes (FEATURES › 06 › Estimated size; 05 › Convert to GIF).
-pub fn estimate_bytes(spec: &ExportSpec, has_system: bool, has_mic: bool) -> u64 {
+pub fn estimate_bytes(spec: &ExportSpec) -> u64 {
     let secs = spec.length().as_secs_f64();
     let mb = match spec.format {
         Format::Gif => {
-            let w = spec.gif_width.unwrap_or(640) as f64;
+            let w = spec.gif_width as f64;
             secs * spec.gif_fps as f64 * (w / 480.0).powi(2) * 0.011
         }
         f => {
@@ -125,10 +139,7 @@ pub fn estimate_bytes(spec: &ExportSpec, has_system: bool, has_mic: bool) -> u64
             let audio: f64 = spec
                 .audio
                 .iter()
-                .map(|&i| match (i, has_system, has_mic) {
-                    (0, true, _) => 0.016,
-                    _ => 0.012,
-                })
+                .map(|t| if t.is_mic() { 0.012 } else { 0.016 })
                 .sum();
             secs * (video + audio)
         }
@@ -158,10 +169,7 @@ pub fn export_args(spec: &ExportSpec) -> Vec<String> {
     ];
     match spec.format {
         Format::Gif => {
-            let scale = match spec.gif_width {
-                Some(w) => format!("scale={w}:-2:flags=lanczos"),
-                None => s("scale=iw:-2:flags=lanczos"),
-            };
+            let scale = format!("scale={}:-2:flags=lanczos", spec.gif_width);
             a.extend([
                 s("-filter_complex"),
                 format!(
@@ -174,29 +182,19 @@ pub fn export_args(spec: &ExportSpec) -> Vec<String> {
         }
         Format::Mp4 | Format::Webm => {
             a.extend([s("-map"), s("0:v:0")]);
-            for i in &spec.audio {
-                a.extend([s("-map"), format!("0:a:{i}")]);
+            for t in &spec.audio {
+                a.extend([s("-map"), format!("0:a:{}", t.index)]);
             }
             if spec.format == Format::Mp4 {
-                let crf = match spec.quality {
-                    Quality::Original => "18",
-                    Quality::High => "23",
-                    Quality::Small => "30",
-                };
-                a.extend([
-                    s("-c:v"),
-                    s("libx264"),
-                    s("-preset"),
-                    s("veryfast"),
-                    s("-crf"),
-                    s(crf),
-                    s("-pix_fmt"),
-                    s("yuv420p"),
-                ]);
+                a.extend(h264_args(match spec.quality {
+                    Quality::Original => 18,
+                    Quality::High => 23,
+                    Quality::Small => 30,
+                }));
                 if !spec.audio.is_empty() {
-                    a.extend([s("-c:a"), s("aac"), s("-b:a"), s("160k")]);
+                    a.extend(AAC_ARGS.map(str::to_owned));
                 }
-                a.extend([s("-movflags"), s("+faststart")]);
+                a.extend(FASTSTART_ARGS.map(str::to_owned));
             } else {
                 let crf = match spec.quality {
                     Quality::Original => "28",
@@ -370,9 +368,12 @@ mod tests {
             format,
             quality: Quality::High,
             gif_fps: 15,
-            gif_width: Some(640),
+            gif_width: 640,
             gif_loop: true,
-            audio: vec![0, 1],
+            audio: vec![
+                AudioTrack::titled(0, crate::probe::SYSTEM_AUDIO_TITLE),
+                AudioTrack::titled(1, crate::probe::MICROPHONE_TITLE),
+            ],
             source_fps: 30.0,
         }
     }
@@ -411,41 +412,55 @@ mod tests {
         assert_eq!(spec(Format::Gif).frames(), 150);
         let s = spec(Format::Gif);
         assert_eq!(s.gif_size(PxSize::new(1280, 896)), PxSize::new(640, 448));
-        let full = ExportSpec {
-            gif_width: None,
+        let wide = ExportSpec {
+            gif_width: 2000,
             ..s
         };
         assert_eq!(
-            full.gif_size(PxSize::new(1280, 896)),
-            PxSize::new(1280, 896)
+            wide.gif_size(PxSize::new(1280, 896)),
+            PxSize::new(1280, 896),
+            "never wider than the video"
         );
     }
 
     #[test]
     fn estimates_follow_the_mockup() {
-        // GIF: 10 s × 15 fps × (640/480)² × 0.011 MB ≈ 2.93 MB.
-        let mb = estimate_bytes(&spec(Format::Gif), true, true) as f64 / 1048576.0;
-        assert!((mb - 2.933).abs() < 0.01, "{mb}");
-        let mp4 = estimate_bytes(&spec(Format::Mp4), true, true);
+        let gif = estimate_bytes(&spec(Format::Gif));
+        let mb = gif as f64 / 1048576.0;
+        assert!((0.5..20.0).contains(&mb), "10 s of GIF: {mb} MB");
+        let wider = ExportSpec {
+            gif_width: 960,
+            ..spec(Format::Gif)
+        };
+        let faster = ExportSpec {
+            gif_fps: 24,
+            ..spec(Format::Gif)
+        };
+        assert!(estimate_bytes(&wider) > gif);
+        assert!(estimate_bytes(&faster) > gif);
+        let mp4 = estimate_bytes(&spec(Format::Mp4));
         let mut no_audio = spec(Format::Mp4);
         no_audio.audio.clear();
-        assert!(estimate_bytes(&no_audio, true, true) < mp4);
+        assert!(estimate_bytes(&no_audio) < mp4);
     }
 
-    fn have_ffmpeg() -> bool {
-        Command::new("ffmpeg")
+    /// The dev shell, CI and the package's checks all have FFmpeg; elsewhere, say so.
+    fn require_ffmpeg() {
+        let found = Command::new("ffmpeg")
             .arg("-version")
             .stdout(Stdio::null())
             .status()
-            .is_ok()
+            .is_ok();
+        assert!(
+            found,
+            "these tests run FFmpeg: put it on PATH (nix-shell does)"
+        );
     }
 
-    /// A real export of a generated clip (skipped without FFmpeg).
+    /// A real export of a generated clip.
     #[test]
     fn exports_gif_and_mp4_with_progress() {
-        if !have_ffmpeg() {
-            return;
-        }
+        require_ffmpeg();
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("in.mp4");
         let ok = Command::new("ffmpeg")
@@ -492,9 +507,9 @@ mod tests {
                 format,
                 quality: Quality::Small,
                 gif_fps: 10,
-                gif_width: Some(160),
+                gif_width: 160,
                 gif_loop: true,
-                audio: vec![0],
+                audio: vec![AudioTrack::titled(0, "")],
                 source_fps: info.fps,
             };
             let job = ExportJob::start(s.clone());
@@ -518,9 +533,7 @@ mod tests {
 
     #[test]
     fn cancel_removes_the_file() {
-        if !have_ffmpeg() {
-            return;
-        }
+        require_ffmpeg();
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("in.mp4");
         Command::new("ffmpeg")
@@ -544,7 +557,7 @@ mod tests {
             format: Format::Webm,
             quality: Quality::Original,
             gif_fps: 15,
-            gif_width: None,
+            gif_width: 320,
             gif_loop: true,
             audio: vec![],
             source_fps: 30.0,

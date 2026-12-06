@@ -5,8 +5,9 @@ use zbus::OwnedObjectPath;
 use zbus::object_server::SignalEmitter;
 
 use super::icon::{self, Pixmap};
-use super::menu::{Recording, TrayState};
-use crate::daemon::{self, Command};
+use super::menu::{self, Recording, TrayState};
+use crate::bridge::daemon::deliver;
+use crate::command::Command;
 
 pub const PATH: &str = "/StatusNotifierItem";
 
@@ -16,6 +17,7 @@ pub struct Item {
     icon: Vec<Pixmap>,
     attention: Vec<Pixmap>,
     menu: OwnedObjectPath,
+    history_available: bool,
 }
 
 /// What a state change means for the panel.
@@ -33,6 +35,7 @@ impl Item {
             icon: icon::pixmaps(false),
             attention: icon::pixmaps(true),
             menu: OwnedObjectPath::try_from(menu).expect("a valid object path"),
+            history_available: menu::history_available(state),
         }
     }
 
@@ -44,6 +47,7 @@ impl Item {
         };
         self.status = s;
         self.tooltip = t;
+        self.history_available = menu::history_available(state);
         changes
     }
 }
@@ -80,7 +84,7 @@ impl Item {
 
     #[zbus(property)]
     fn id(&self) -> &str {
-        crate::autostart::APP_ID
+        crate::APP_ID
     }
 
     #[zbus(property)]
@@ -171,7 +175,9 @@ impl Item {
 
     /// Middle click.
     fn secondary_activate(&self, _x: i32, _y: i32) {
-        daemon::dispatch(Command::History);
+        if self.history_available {
+            deliver(Command::History);
+        }
     }
 
     /// Hosts show the menu from the `Menu` property themselves.

@@ -59,7 +59,7 @@ Item {
             width: parent.width
             topPadding: 2
             text: row.preview
-            color: row.bad ? "#ff8592" : Theme.dim
+            color: row.bad ? Theme.danger : Theme.dim
             font.family: Theme.mono
             font.pixelSize: 11
             elide: Text.ElideMiddle

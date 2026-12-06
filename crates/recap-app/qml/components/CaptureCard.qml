@@ -280,7 +280,7 @@ Rectangle {
                         Rectangle {
                             width: parent.width * parent.parent.parent.progress
                             height: parent.height; radius: 2
-                            color: "#ffc65c"
+                            color: Theme.gif
                         }
                     }
                     Text {
@@ -311,7 +311,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         size: 13
                         name: card.kind === "shot" ? "image" : card.kind === "rec" ? "video" : "gif"
-                        color: card.kind === "shot" ? Theme.accent2 : card.kind === "rec" ? "#ff7a87" : "#ffc65c"
+                        color: card.kind === "shot" ? Theme.accent2 : card.kind === "rec" ? Theme.modes.record.tint : Theme.gif
                     }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
@@ -491,7 +491,7 @@ Rectangle {
                 anchors.centerIn: parent
                 name: ti.iconName
                 size: 14
-                color: ti.on ? "white" : ti.danger && ti.hovered ? "#ff8592" : Theme.text
+                color: ti.on ? "white" : ti.danger && ti.hovered ? Theme.danger : Theme.text
             }
         }
         ToolTip.visible: hovered && tip.length > 0

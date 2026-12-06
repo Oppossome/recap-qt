@@ -46,7 +46,6 @@ impl<'a> QtPainter<'a> {
         );
     }
 
-    /// Intersect the clip with `path`.
     pub fn clip_path(&mut self, path: &Path) {
         ffi::paint_clip_path(self.p.as_mut(), &path.encode());
     }

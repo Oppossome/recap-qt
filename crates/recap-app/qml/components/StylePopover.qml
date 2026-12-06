@@ -12,9 +12,9 @@ Rectangle {
     property bool open: false
     property bool customOpen: false
 
-    readonly property var colours: ["#ff4d5e", "#ff9f1a", "#ffd23f", "#3ddc97", "#3fa7ff",
-        "#a66bff", "#ff6fae", "#ffffff", "#111318"]
-    readonly property var sizes: [{ v: 2, l: "Thin" }, { v: 4, l: "Medium" }, { v: 8, l: "Thick" }]
+    readonly property var choices: JSON.parse(AppSettings.choices)
+    readonly property var colours: choices.palette
+    readonly property var sizes: choices.stroke_widths
     readonly property bool customColour: colours.indexOf(pop.target.colour) < 0
 
     onOpenChanged: if (!open) customOpen = false

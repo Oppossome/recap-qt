@@ -12,6 +12,7 @@ Rectangle {
     property int fps: Gifs.defaultFps
     property string widthChoice: Gifs.defaultWidth
     property bool loopForever: Gifs.defaultLoop
+    readonly property var choices: JSON.parse(AppSettings.choices)
 
     signal closeRequested()
 
@@ -39,7 +40,7 @@ Rectangle {
         Row {
             spacing: 8
             bottomPadding: 2
-            Icon { name: "gif"; size: 16; color: "#ffc65c"; anchors.verticalCenter: parent.verticalCenter }
+            Icon { name: "gif"; size: 16; color: Theme.gif; anchors.verticalCenter: parent.verticalCenter }
             Text { text: "Convert to GIF"; color: Theme.text; font.pixelSize: 13; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
         }
         Item {
@@ -47,7 +48,7 @@ Rectangle {
             Text { text: "Frame rate"; color: Theme.muted; anchors.verticalCenter: parent.verticalCenter }
             Seg {
                 anchors.right: parent.right
-                options: [{ v: 10, l: "10" }, { v: 15, l: "15" }, { v: 24, l: "24" }]
+                options: pop.choices["quick_access.gif.fps"]
                 current: pop.fps
                 onPicked: (v) => pop.fps = v
             }
@@ -57,7 +58,7 @@ Rectangle {
             Text { text: "Width"; color: Theme.muted; anchors.verticalCenter: parent.verticalCenter }
             Seg {
                 anchors.right: parent.right
-                options: [{ v: "480", l: "480" }, { v: "640", l: "640" }, { v: "full", l: "Full" }]
+                options: pop.choices["quick_access.gif.width"]
                 current: pop.widthChoice
                 onPicked: (v) => pop.widthChoice = v
             }

@@ -24,7 +24,15 @@ QtObject {
     readonly property color red: "#ff4d5e"
     readonly property color amber: "#ffb02e"
     readonly property color green: "#3ddc97"
-    readonly property color blue: "#3fa7ff"
+    // Destructive actions and errors in text (lighter than `red`, readable on panels).
+    readonly property color danger: "#ff8592"
+    // GIFs: their badge, progress and Convert popover.
+    readonly property color gif: "#ffc65c"
+
+    // The dim over the frozen screens around a selection.
+    function overlayDim(alpha) {
+        return Qt.rgba(6 / 255, 8 / 255, 14 / 255, alpha)
+    }
 
     // Hover / pressed washes
     readonly property color hover: Qt.rgba(1, 1, 1, 0.08)
@@ -35,10 +43,7 @@ QtObject {
         "screenshot": { tint: "#a99dff", bg: Qt.rgba(124 / 255, 108 / 255, 1, 0.18) },
         "record":     { tint: "#ff7a87", bg: Qt.rgba(1, 77 / 255, 94 / 255, 0.16) },
         "ocr":        { tint: "#6cc4ff", bg: Qt.rgba(63 / 255, 167 / 255, 1, 0.16) },
-        "colour":     { tint: "#ffc65c", bg: Qt.rgba(1, 176 / 255, 46 / 255, 0.16) },
-        "quickAccess":{ tint: "#3ddc97", bg: Qt.rgba(61 / 255, 220 / 255, 151 / 255, 0.16) },
-        "trimmer":    { tint: "#6cc4ff", bg: Qt.rgba(63 / 255, 167 / 255, 1, 0.16) },
-        "settings":   { tint: "#959cab", bg: Qt.rgba(1, 1, 1, 0.08) }
+        "colour":     { tint: "#ffc65c", bg: Qt.rgba(1, 176 / 255, 46 / 255, 0.16) }
     })
 
     // Shape

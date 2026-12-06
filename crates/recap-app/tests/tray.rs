@@ -72,10 +72,15 @@ fn private_bus(dir: &Path) -> Option<(Reap, String)> {
         .stdout(Stdio::piped())
         .spawn()
         .ok()?;
-    let mut address = String::new();
-    BufReader::new(child.stdout.take().unwrap())
-        .read_line(&mut address)
-        .unwrap();
+    // On a thread: a bus that never prints its address must fail the test, not hang it.
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut address = String::new();
+        let _ = BufReader::new(stdout).read_line(&mut address);
+        let _ = tx.send(address);
+    });
+    let address = rx.recv_timeout(Duration::from_secs(10)).ok()?;
     Some((Reap(child), address.trim().to_owned()))
 }
 
@@ -135,19 +140,9 @@ async fn next_registration(rx: &mut mpsc::UnboundedReceiver<String>) -> String {
 
 #[test]
 fn tray_icon_registers_serves_its_menu_and_quits() {
-    if Command::new("dbus-daemon")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
-        eprintln!("skipped: no dbus-daemon");
-        return;
-    }
     let dir = tempfile::tempdir().unwrap();
-    let Some((_bus, address)) = private_bus(dir.path()) else {
-        eprintln!("skipped: dbus-daemon did not start");
-        return;
-    };
+    // The dev shell and the package's check phase both provide dbus-daemon.
+    let (_bus, address) = private_bus(dir.path()).expect("a private dbus-daemon started");
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -191,7 +186,7 @@ fn tray_icon_registers_serves_its_menu_and_quits() {
             "/MenuBar"
         );
         let icons: Vec<(i32, i32, Vec<u8>)> = item.get_property("IconPixmap").await.unwrap();
-        assert_eq!(icons.len(), 4);
+        assert!(!icons.is_empty());
         assert!(
             icons
                 .iter()
@@ -209,36 +204,27 @@ fn tray_icon_registers_serves_its_menu_and_quits() {
             .await
             .unwrap();
         assert_eq!(root, 0);
-        assert_eq!(children.len(), 10, "8 items and 2 separators");
+        assert!(!children.is_empty());
+        // The menu's contents are tested in tray/menu.rs; here, that it is served.
         let props: Vec<(i32, HashMap<String, OwnedVariant>)> = menu
             .call("GetGroupProperties", &(Vec::<i32>::new(), vec!["label"]))
             .await
             .unwrap();
-        let labels: Vec<String> = props
+        let quit = props
             .into_iter()
-            .filter_map(|(_, mut p)| String::try_from(p.remove("label")?).ok())
-            .collect();
-        assert_eq!(
-            labels,
-            [
-                "Capture…",
-                "Screenshot",
-                "Record",
-                "Grab text",
-                "Pick colour",
-                "History",
-                "Settings…",
-                "Quit Recap"
-            ]
-        );
+            .find_map(|(id, mut p)| {
+                let label = String::try_from(p.remove("label")?).ok()?;
+                (label == "Quit Recap").then_some(id)
+            })
+            .expect("a Quit Recap item");
 
         // A panel restart: the watcher goes away and comes back; the item registers again.
+        while rx.try_recv().is_ok() {}
         conn.release_name(WATCHER).await.unwrap();
         conn.request_name(WATCHER).await.unwrap();
         assert_eq!(next_registration(&mut rx).await, service);
 
         // Quit Recap from the menu.
-        let quit = 30i32;
         menu.call_method("Event", &(quit, "clicked", Variant::from(0i32), 0u32))
             .await
             .unwrap();

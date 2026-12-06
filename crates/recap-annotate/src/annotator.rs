@@ -6,6 +6,7 @@
 //! selection for itself).
 
 use recap_core::selection::CursorHint;
+use recap_core::settings::{AnnotationDefaults, Stroke};
 use recap_core::{Frame, PxRect, PxSize};
 
 use crate::colour::Rgba;
@@ -16,7 +17,11 @@ use crate::shape::{Handle, Shape, ShapeKind, snap_45, square_from};
 use crate::tool::Tool;
 
 /// Stroke sizes: Thin, Medium, Thick.
-pub const STROKE_SIZES: [f64; 3] = [2.0, 4.0, 8.0];
+pub const STROKE_SIZES: [f64; 3] = [
+    Stroke::Thin.width() as f64,
+    Stroke::Medium.width() as f64,
+    Stroke::Thick.width() as f64,
+];
 /// Undo steps kept.
 pub const HISTORY_LIMIT: usize = 200;
 /// Drags shorter than this (× unit) make no shape.
@@ -39,11 +44,13 @@ pub struct Style {
 }
 
 impl Default for Style {
+    /// The settings' defaults.
     fn default() -> Self {
+        let d = AnnotationDefaults::default();
         Self {
-            tool: Tool::Arrow,
-            colour: Rgba::rgb(0xff, 0x4d, 0x5e),
-            size: 4.0,
+            tool: d.tool.into(),
+            colour: Rgba::parse_hex(&d.colour).expect("default colour is #rrggbb"),
+            size: d.stroke.width() as f64,
         }
     }
 }
@@ -504,7 +511,6 @@ impl Annotator {
         self.release();
     }
 
-    /// Button released.
     pub fn release(&mut self) {
         if self.moving.take().is_some() || self.reshaping.take().is_some() {
             return;

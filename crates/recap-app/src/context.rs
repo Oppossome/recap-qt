@@ -38,7 +38,7 @@ impl AppContext {
             .build()
             .expect("tokio runtime");
         let capture = recap_capture::probe(runtime.handle().clone());
-        let windows = if capture.name() == "test" {
+        let windows = if capture.lists_windows() {
             None
         } else {
             recap_capture::windows::probe(runtime.handle().clone())
@@ -54,7 +54,6 @@ impl AppContext {
                 backup.display()
             );
         }
-        // The persister thread needs no runtime, but `open` may be called from one.
         // Settings fixed by the system configuration (NixOS / Home Manager `programs.recap.settings`).
         let (managed, managed_warning) =
             match Managed::load(&recap_core::naming::managed_settings_files()) {
@@ -72,16 +71,21 @@ impl AppContext {
             managed,
             SETTINGS_DEBOUNCE,
         );
-        let startup_warning = match outcome {
+        let settings_warning = match outcome {
             LoadOutcome::Broken { reason, backup } => {
                 eprintln!(
                     "recap: settings could not be read ({reason}); using defaults, kept {}",
                     backup.display()
                 );
-                Some("Settings file was broken · using defaults".to_owned())
+                Some("Settings file was broken · using defaults")
             }
-            LoadOutcome::Loaded | LoadOutcome::Missing => managed_warning,
+            LoadOutcome::Loaded | LoadOutcome::Missing => None,
         };
+        let warnings: Vec<&str> = [settings_warning, managed_warning.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        let startup_warning = (!warnings.is_empty()).then(|| warnings.join("\n"));
         Self {
             settings,
             history: Arc::new(history),
@@ -92,7 +96,6 @@ impl AppContext {
         }
     }
 
-    /// History size from Settings.
     pub fn history_limit(&self) -> usize {
         self.settings.get().history.limit as usize
     }

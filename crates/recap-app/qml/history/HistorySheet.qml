@@ -29,7 +29,7 @@ Window {
     property bool ready: false
     visible: ready && History.shown && Overlay.state === "idle"
 
-    // Everything is inside `page` so the dev grab (Main.qml) can render it.
+    // Everything is inside `page` so a dev grab (dev/GrabScene.qml) can render it.
     readonly property Item page: page
 
     Component.onCompleted: {
@@ -51,12 +51,16 @@ Window {
         }
     }
 
+    // The sheet's slide in and out. Hiding and taking the keyboard back wait for them.
+    readonly property int slideInMs: 340
+    readonly property int slideOutMs: 240
+
     function close() {
         if (!up && !visible) return
         up = false
         closeTimer.restart()
     }
-    Timer { id: closeTimer; interval: 260; onTriggered: History.hide() }
+    Timer { id: closeTimer; interval: win.slideOutMs + 20; onTriggered: History.hide() }
 
     // Drag-out: the sheet drops to a strip, the dim goes and input passes through to the
     // apps underneath, which may take the keyboard. When the drag ends the sheet slides back
@@ -70,8 +74,7 @@ Window {
     }
     Timer {
         id: refocus
-        // The slide-in takes 340 ms.
-        interval: 360
+        interval: win.slideInMs + 20
         onTriggered: {
             if (!win.visible || win.dragOut) return
             History.setKeyboard(win.objectName, true)
@@ -126,7 +129,7 @@ Window {
                 y: win.up && !win.dragOut ? 0 : win.up ? sheet.height - win.peek : sheet.height + 24
                 Behavior on y {
                     NumberAnimation {
-                        duration: win.up && !win.dragOut ? 340 : 240
+                        duration: win.up && !win.dragOut ? win.slideInMs : win.slideOutMs
                         easing.type: win.up && !win.dragOut ? Easing.OutBack : Easing.InCubic
                         easing.overshoot: 0.6
                     }
@@ -412,14 +415,14 @@ Window {
     Connections {
         target: History
         function onToast(text, icon, tone) {
-            toast.show(text, icon, tone === "error" ? Theme.red : tone === "info" ? Theme.amber : Theme.green)
+            toast.say(text, icon, tone)
         }
     }
     // Conversions started from these cards.
     Connections {
         target: Gifs
         function onToast(text, icon, tone) {
-            toast.show(text, icon, tone === "error" ? Theme.red : tone === "info" ? Theme.amber : Theme.green)
+            toast.say(text, icon, tone)
         }
     }
 
@@ -457,8 +460,8 @@ Window {
                 id: dbRow
                 anchors.centerIn: parent
                 spacing: 6
-                Icon { visible: db.iconName !== ""; name: db.iconName; size: 15; color: "#ff8592"; anchors.verticalCenter: parent.verticalCenter }
-                Text { text: db.text; color: "#ff8592"; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter }
+                Icon { visible: db.iconName !== ""; name: db.iconName; size: 15; color: Theme.danger; anchors.verticalCenter: parent.verticalCenter }
+                Text { text: db.text; color: Theme.danger; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter }
             }
         }
     }

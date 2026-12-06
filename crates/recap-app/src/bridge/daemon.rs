@@ -7,8 +7,8 @@ use std::sync::Mutex;
 use cxx_qt::{CxxQtThread, Threading};
 use cxx_qt_lib::QString;
 
+use crate::command::Command;
 use crate::context;
-use crate::daemon::Command;
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -22,11 +22,10 @@ pub mod qobject {
         #[qobject]
         #[qml_element]
         #[qml_singleton]
-        /// Running as the resident service (not a dev `--grab` run).
-        #[qproperty(bool, resident, READ, CONSTANT)]
         type Daemon = super::DaemonRust;
 
-        /// Run `name` (`capture`, `history`, `edit`, `trim`, `settings`, `quit`) with `arg`.
+        /// Run `name` (`capture`, `history`, `edit`, `trim`, `settings`, `stop`, `quit`) with
+        /// `arg` (see `Command::to_qml`).
         #[qsignal]
         fn command(self: Pin<&mut Daemon>, name: QString, arg: QString);
 
@@ -45,9 +44,7 @@ pub mod qobject {
 }
 
 #[derive(Default)]
-pub struct DaemonRust {
-    resident: bool,
-}
+pub struct DaemonRust {}
 
 struct Gate {
     thread: Option<CxxQtThread<qobject::Daemon>>,
@@ -61,9 +58,11 @@ static GATE: Mutex<Gate> = Mutex::new(Gate {
 
 static RESIDENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Set before QML loads: this process is the daemon.
-pub fn set_resident() {
-    RESIDENT.store(true, std::sync::atomic::Ordering::Relaxed);
+/// Whether this process is the daemon, for Rust and for the C++ quit rules. Once, before
+/// QML loads.
+pub fn set_resident(resident: bool) {
+    RESIDENT.store(resident, std::sync::atomic::Ordering::Relaxed);
+    crate::bridge::native::set_resident(resident);
 }
 
 /// Run `cmd` on the GUI thread, now or once QML is up. Any thread.
@@ -87,9 +86,7 @@ fn emit(d: Pin<&mut qobject::Daemon>, cmd: Command) {
 }
 
 impl cxx_qt::Initialize for qobject::Daemon {
-    fn initialize(mut self: Pin<&mut Self>) {
-        use cxx_qt::CxxQtType;
-        self.as_mut().rust_mut().resident = RESIDENT.load(std::sync::atomic::Ordering::Relaxed);
+    fn initialize(self: Pin<&mut Self>) {
         let thread = self.qt_thread();
         let pending = {
             let mut g = GATE.lock().unwrap_or_else(|e| e.into_inner());

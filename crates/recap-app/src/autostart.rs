@@ -9,11 +9,8 @@ use std::path::Path;
 
 use recap_core::{fsutil, naming};
 
-use crate::context;
 use crate::install::{self, Install};
-
-/// Desktop file id, also the app id on Wayland and for the portals.
-pub const APP_ID: &str = "org.recap.Recap";
+use crate::{APP_ID, context};
 
 /// Files we write carry this, so we never touch entries someone else made.
 const MARK: &str = "X-Recap-Generated=true";

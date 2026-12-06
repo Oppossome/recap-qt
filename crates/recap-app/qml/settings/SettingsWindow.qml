@@ -45,7 +45,7 @@ ApplicationWindow {
         Windows.settingsOpened()
         page.forceActiveFocus()
         const warning = Daemon.takeStartupWarning()
-        if (warning !== "") toast.show(warning, "warn", Theme.amber)
+        if (warning !== "") toast.say(warning, "warn", "info")
     }
     onClosing: {
         Windows.settingsClosed()
@@ -56,7 +56,7 @@ ApplicationWindow {
 
     function set(path, value) {
         const error = AppSettings.set(path, JSON.stringify(value))
-        if (error !== "") toast.show(error, "warn", Theme.amber)
+        if (error !== "") toast.say(error, "warn", "error")
         return error
     }
 
@@ -126,7 +126,7 @@ ApplicationWindow {
 
     function resetSection(sec) {
         AppSettings.resetSection(sec.sectionId)
-        toast.show(sec.title + " reset to defaults", "restart", Theme.green)
+        toast.say(sec.title + " reset to defaults", "restart", "ok")
     }
 
     readonly property var nav: [
@@ -145,8 +145,9 @@ ApplicationWindow {
 
     // ----- lists the controls need ---------------------------------------------------------
 
-    readonly property var swatchColours: ["#ff4d5e", "#ff9f1a", "#ffd23f", "#3ddc97", "#3fa7ff",
-                                    "#a66bff", "#ff6fae", "#ffffff", "#111318"]
+    // What each setting may be (`settings::choices`), keyed by dotted path.
+    readonly property var choices: JSON.parse(AppSettings.choices)
+    readonly property var swatchColours: choices.palette
     readonly property var languages: JSON.parse(AppSettings.languages())
     function languageName(code) {
         const l = languages.find(x => x[0] === code)
@@ -385,7 +386,7 @@ ApplicationWindow {
                         // The Flatpak on Sway: Recap cannot bind keys from the sandbox, so it shows
                         // the config lines for the keys chosen here.
                         code: AppSettings.manualBindings
-                        onCodeCopied: toast.show("Copied the config lines", "copy", Theme.green)
+                        onCodeCopied: toast.say("Copied the config lines", "copy", "ok")
                         note: AppSettings.manualBindings !== ""
                             ? "Recap can't bind keys from its Flatpak sandbox here. Choose keys below, then add these lines to your compositor's config and reload it."
                             : win.systemKeys === null
@@ -394,14 +395,14 @@ ApplicationWindow {
                             ? "Your desktop manages these shortcuts. Click one to change it in the desktop's shortcut settings."
                             : "Your desktop manages these shortcuts. Change them in its settings (KDE: System Settings › Keyboard › Shortcuts › Recap)."
                         Repeater {
-                            model: [
-                                { k: "capture_menu", l: "Open capture menu", d: "Freezes the screens and shows the menu." },
-                                { k: "screenshot", l: "Screenshot", d: "Skips the menu and goes straight to region select." },
-                                { k: "record", l: "Record", d: "Goes straight to recording area select." },
-                                { k: "grab_text", l: "Grab text", d: "" },
-                                { k: "pick_colour", l: "Pick colour", d: "" },
-                                { k: "history", l: "Open history", d: "" }
-                            ]
+                            // The actions come from Rust (`settings::choices`); the descriptions are this
+                            // window's.
+                            readonly property var descriptions: ({
+                                capture_menu: "Freezes the screens and shows the menu.",
+                                screenshot: "Skips the menu and goes straight to region select.",
+                                record: "Goes straight to recording area select."
+                            })
+                            model: win.choices.shortcuts.map(a => ({ k: a.v, l: a.l, d: descriptions[a.v] || "" }))
                             delegate: SettingsRow {
                                 required property var modelData
                                 required property int index
@@ -409,7 +410,7 @@ ApplicationWindow {
                                 label: modelData.l
                                 desc: modelData.d
                                 keywords: "shortcut key " + recorder.combo
-                                last: index === 5
+                                last: index === win.choices.shortcuts.length - 1
                                 Row {
                                     spacing: 10
                                     Row {
@@ -425,17 +426,17 @@ ApplicationWindow {
                                         combo: managed ? (win.systemKeys[modelData.k] || "") : (win.v.shortcuts[modelData.k] || "")
                                         onConfigureRequested: {
                                             if (AppSettings.shortcutsConfigurable) AppSettings.configureShortcuts()
-                                            else toast.show("Change it in your desktop's shortcut settings", "keyboard", Theme.amber)
+                                            else toast.say("Change it in your desktop's shortcut settings", "keyboard", "info")
                                         }
                                         onChosen: (c) => {
                                             const error = AppSettings.set("shortcuts." + modelData.k, JSON.stringify(c))
                                             if (error.indexOf("Used by") === 0) showClash(error, c)
-                                            else if (error !== "") toast.show(error, "warn", Theme.amber)
-                                            else toast.show(modelData.l + " → " + c, "keyboard", Theme.green)
+                                            else if (error !== "") toast.say(error, "warn", "error")
+                                            else toast.say(modelData.l + " → " + c, "keyboard", "ok")
                                         }
                                         onCleared: {
                                             win.set("shortcuts." + modelData.k, "")
-                                            toast.show(modelData.l + ": shortcut cleared", "keyboard", Theme.green)
+                                            toast.say(modelData.l + ": shortcut cleared", "keyboard", "ok")
                                         }
                                     }
                                 }
@@ -462,7 +463,7 @@ ApplicationWindow {
                             label: "Enter key does"; desc: "What Enter and Done do in Capture & annotate and the Image editor."; last: true
                             keywords: "copy save"
                             Seg {
-                                options: [{ v: "copy", l: "Copy" }, { v: "save", l: "Save" }, { v: "copy_and_save", l: "Copy & save" }]
+                                options: win.choices["capture.enter_action"]
                                 current: win.v.capture.enter_action
                                 onPicked: (x) => win.set("capture.enter_action", x)
                             }
@@ -478,10 +479,7 @@ ApplicationWindow {
                             label: "Starting tool"
                             keywords: "arrow pen rectangle"
                             Select {
-                                options: [{ v: "select", l: "Select" }, { v: "pen", l: "Pen" }, { v: "line", l: "Line" },
-                                          { v: "arrow", l: "Arrow" }, { v: "rectangle", l: "Rectangle" }, { v: "ellipse", l: "Ellipse" },
-                                          { v: "highlighter", l: "Highlighter" }, { v: "text", l: "Text" },
-                                          { v: "step", l: "Step counter" }, { v: "pixelate", l: "Pixelate" }]
+                                options: win.choices["annotation.tool"]
                                 current: win.v.annotation.tool
                                 onPicked: (x) => win.set("annotation.tool", x)
                             }
@@ -522,7 +520,7 @@ ApplicationWindow {
                             label: "Starting stroke"
                             keywords: "thin medium thick size"
                             Seg {
-                                options: [{ v: "thin", l: "Thin" }, { v: "medium", l: "Medium" }, { v: "thick", l: "Thick" }]
+                                options: win.choices["annotation.stroke"]
                                 current: win.v.annotation.stroke
                                 onPicked: (x) => win.set("annotation.stroke", x)
                             }
@@ -566,7 +564,7 @@ ApplicationWindow {
                             label: "Frame rate"
                             keywords: "fps"
                             Seg {
-                                options: [{ v: 30, l: "30 fps" }, { v: 60, l: "60 fps" }]
+                                options: win.choices["recording.fps"]
                                 current: win.v.recording.fps
                                 onPicked: (x) => win.set("recording.fps", x)
                             }
@@ -593,7 +591,7 @@ ApplicationWindow {
                             label: "Auto-dismiss cards"
                             keywords: "never seconds"
                             Seg {
-                                options: [{ v: "never", l: "Never" }, { v: "5s", l: "5s" }, { v: "10s", l: "10s" }, { v: "30s", l: "30s" }]
+                                options: win.choices["quick_access.auto_dismiss"]
                                 current: win.v.quick_access.auto_dismiss
                                 onPicked: (x) => win.set("quick_access.auto_dismiss", x)
                             }
@@ -603,7 +601,7 @@ ApplicationWindow {
                             label: "Corner"
                             keywords: "bottom left right position"
                             Seg {
-                                options: [{ v: "bottom_left", l: "Bottom left" }, { v: "bottom_right", l: "Bottom right" }]
+                                options: win.choices["quick_access.corner"]
                                 current: win.v.quick_access.corner
                                 onPicked: (x) => win.set("quick_access.corner", x)
                             }
@@ -621,12 +619,12 @@ ApplicationWindow {
                             Row {
                                 spacing: 8
                                 Seg {
-                                    options: [{ v: 10, l: "10" }, { v: 15, l: "15" }, { v: 24, l: "24" }]
+                                    options: win.choices["quick_access.gif.fps"]
                                     current: win.v.quick_access.gif.fps
                                     onPicked: (x) => win.set("quick_access.gif.fps", x)
                                 }
                                 Seg {
-                                    options: [{ v: "480", l: "480" }, { v: "640", l: "640" }, { v: "full", l: "Full" }]
+                                    options: win.choices["quick_access.gif.width"]
                                     current: win.v.quick_access.gif.width
                                     onPicked: (x) => win.set("quick_access.gif.width", x)
                                 }
@@ -717,7 +715,7 @@ ApplicationWindow {
                             label: "Editor saves as"
                             keywords: "png jpg jpeg format"
                             Seg {
-                                options: [{ v: "png", l: "PNG" }, { v: "jpg", l: "JPG" }]
+                                options: win.choices["files.editor_format"]
                                 current: win.v.files.editor_format
                                 onPicked: (x) => win.set("files.editor_format", x)
                             }
@@ -732,7 +730,7 @@ ApplicationWindow {
                                     id: quality
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: 160
-                                    from: 50; to: 100; stepSize: 1
+                                    from: win.choices["files.jpg_quality"].from; to: win.choices["files.jpg_quality"].to; stepSize: 1
                                     value: win.v.files.jpg_quality
                                     onMoved: win.set("files.jpg_quality", Math.round(value))
                                     background: Rectangle {
@@ -831,7 +829,7 @@ ApplicationWindow {
                                             cursorShape: Qt.PointingHandCursor
                                             onClicked: {
                                                 const cur = win.v.text_colour.ocr_languages
-                                                if (cur.length === 1) { toast.show("Keep at least one language", "warn", Theme.amber); return }
+                                                if (cur.length === 1) { toast.say("Keep at least one language", "warn", "info"); return }
                                                 win.set("text_colour.ocr_languages", cur.filter(x => x !== chip.modelData))
                                             }
                                         }
@@ -844,7 +842,7 @@ ApplicationWindow {
                             label: "Colour format"; desc: "Also changed by the switch in Pick colour."; last: true
                             keywords: "color hex rgb hsl"
                             Seg {
-                                options: [{ v: "hex", l: "HEX" }, { v: "rgb", l: "RGB" }, { v: "hsl", l: "HSL" }]
+                                options: win.choices["text_colour.colour_format"]
                                 current: win.v.text_colour.colour_format
                                 onPicked: (x) => win.set("text_colour.colour_format", x)
                             }
@@ -861,7 +859,7 @@ ApplicationWindow {
                             desc: "Older captures leave history first. Pinned captures are always kept. Files on disk are never deleted."
                             keywords: "limit"
                             Seg {
-                                options: [10, 25, 50, 100, 250].map(n => ({ v: n, l: String(n) }))
+                                options: win.choices["history.limit"]
                                 current: win.v.history.limit
                                 onPicked: (x) => win.set("history.limit", x)
                             }
@@ -895,7 +893,7 @@ ApplicationWindow {
                                 onClicked: {
                                     AppSettings.writeFile()
                                     if (!Qt.openUrlExternally(AppSettings.fileUrl(AppSettings.settingsPath)))
-                                        toast.show("No app to open the settings file", "warn", Theme.amber)
+                                        toast.say("No app to open the settings file", "warn", "error")
                                 }
                             }
                         }
@@ -940,7 +938,7 @@ ApplicationWindow {
                         onClicked: {
                             AppSettings.resetAll()
                             resetAll.close()
-                            toast.show("All settings reset", "restart", Theme.green)
+                            toast.say("All settings reset", "restart", "ok")
                         }
                     }
                 }

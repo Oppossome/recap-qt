@@ -18,9 +18,10 @@ use cxx_qt_lib::{
 };
 use jiff::tz::TimeZone;
 use recap_core::history::{DayGroup, EntryId, HistoryEntry, day_group};
-use recap_core::{CaptureKind, Frame, fsutil, naming};
+use recap_core::{CaptureKind, Frame, naming};
 
 use crate::bridge::native;
+use crate::captures::{self, Toast};
 use crate::context;
 
 #[cxx_qt::bridge]
@@ -200,9 +201,8 @@ fn url(path: &Path) -> String {
     crate::bridge::quick_access::file_url(path)
 }
 
-/// The sheet's rows: day headers, then the day's cards three at a time.
-fn layout(entries: &[HistoryEntry], filter: &str, check_files: bool) -> Vec<Row> {
-    let now = SystemTime::now();
+/// The sheet's rows: day headers (relative to `now`), then the day's cards three at a time.
+fn layout(entries: &[HistoryEntry], filter: &str, check_files: bool, now: SystemTime) -> Vec<Row> {
     let tz = TimeZone::system();
     let mut rows = Vec::new();
     let mut group: Option<DayGroup> = None;
@@ -338,8 +338,8 @@ impl qobject::History {
             self.as_mut().shown_changed();
         }
         native::set_history_shown(false);
-        // No daemon yet (milestone 10): once History is closed and nothing else is open
-        // (overlay, Quick access, our clipboard), the process ends.
+        // A process that is not the resident daemon ends once History is closed and
+        // nothing else is open (overlay, Quick access, our clipboard).
         native::quit_when_idle();
     }
 
@@ -355,7 +355,7 @@ impl qobject::History {
                     "Removed {removed} oldest capture{} to keep the last {limit}",
                     if removed == 1 { "" } else { "s" }
                 );
-                self.as_mut().toast(qs(&msg), qs("trash"), qs("ok"));
+                self.as_mut().say(Toast::ok(&msg, "trash"));
             }
         }
         self.sync();
@@ -365,7 +365,7 @@ impl qobject::History {
         let ctx = context::get();
         let entries = ctx.history.entries();
         let filter = self.filter.to_string();
-        let rows = layout(&entries, &filter, self.shown);
+        let rows = layout(&entries, &filter, self.shown, SystemTime::now());
         if rows != self.rows {
             self.as_mut().begin_reset_model();
             self.as_mut().rust_mut().rows = rows;
@@ -413,78 +413,43 @@ impl qobject::History {
         context::get().history.get(entry_id(id))
     }
 
-    fn copy(mut self: Pin<&mut Self>, id: i32) {
+    fn copy(self: Pin<&mut Self>, id: i32) {
         let Some(e) = self.entry(id) else { return };
-        if e.kind != CaptureKind::Screenshot {
-            // Recordings and GIFs are copied as files.
-            native::set_clipboard_url(&qs(&url(&e.path)));
-            native::hold_clipboard();
-            self.as_mut()
-                .toast(qs("Copied file to clipboard"), qs("copy"), qs("ok"));
-            return;
-        }
-        let frame = std::fs::read(&e.path)
-            .map_err(|err| err.to_string())
-            .and_then(|png| Frame::from_png(&png).map_err(|err| err.to_string()));
-        match frame {
-            Ok(f) if native::set_clipboard_image(&f) => {
-                native::hold_clipboard();
-                self.as_mut()
-                    .toast(qs("Copied image to clipboard"), qs("copy"), qs("ok"));
+        let toast = if e.kind == CaptureKind::Screenshot {
+            let frame = std::fs::read(&e.path)
+                .map_err(|err| err.to_string())
+                .and_then(|png| Frame::from_png(&png).map_err(|err| err.to_string()));
+            match frame {
+                Ok(f) => captures::copy_image(&f).unwrap_or_else(|t| t),
+                Err(err) => {
+                    eprintln!("recap: could not read {}: {err}", e.path.display());
+                    Toast::missing()
+                }
             }
-            Ok(_) => self.as_mut().toast(
-                qs("Could not copy to the clipboard"),
-                qs("warn"),
-                qs("error"),
-            ),
-            Err(err) => {
-                eprintln!("recap: could not read {}: {err}", e.path.display());
-                self.as_mut()
-                    .toast(qs("File was moved or deleted"), qs("warn"), qs("error"));
-            }
-        }
+        } else {
+            captures::copy_file(&e.path)
+        };
+        self.say(toast);
     }
 
-    fn save(mut self: Pin<&mut Self>, id: i32) {
+    fn save(self: Pin<&mut Self>, id: i32) {
         let Some(e) = self.entry(id) else { return };
         if !e.owned {
-            let msg = format!("Already saved to {}", naming::contract_tilde(&e.path));
-            self.as_mut().toast(qs(&msg), qs("save"), qs("ok"));
-            return;
+            return self.say(captures::already_saved(&e.path));
         }
         // Copied only: save to the default folder (screenshots; recordings are never
         // copied-only).
         let ctx = context::get();
-        let dir = ctx.settings.get().files.screenshots_path();
-        let name = e.name();
-        let p = Path::new(&name);
-        let stem = p
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let ext = p
-            .extension()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "png".into());
-        let dest = naming::unique_path(&dir, &stem, &ext);
-        let written = std::fs::read(&e.path)
-            .and_then(|bytes| fsutil::write_atomic(&dest, &bytes).map(|()| bytes.len() as u64));
-        match written {
-            Ok(bytes) => {
-                ctx.history.mark_saved(e.id, dest.clone(), bytes);
-                let msg = format!("Saved to {}", naming::contract_tilde(&dest));
-                println!("{msg}");
-                self.as_mut().toast(qs(&msg), qs("save"), qs("ok"));
-            }
-            Err(err) => {
-                eprintln!("recap: could not save {}: {err}", dest.display());
-                self.as_mut().toast(
-                    qs(&format!("Could not save: {err}")),
-                    qs("warn"),
-                    qs("error"),
-                );
-            }
-        }
+        let dest = captures::free_path(&ctx.settings.get().files.screenshots_path().join(e.name()));
+        let toast = captures::write(&dest, std::fs::read(&e.path)).map(|bytes| {
+            ctx.history.mark_saved(e.id, dest.clone(), bytes);
+            captures::saved(&dest)
+        });
+        self.say(toast.unwrap_or_else(|t| t));
+    }
+
+    fn say(self: Pin<&mut Self>, t: Toast) {
+        self.toast(qs(&t.text), qs(t.icon), qs(t.tone));
     }
 
     fn toggle_pin(mut self: Pin<&mut Self>, id: i32) {
@@ -497,7 +462,7 @@ impl qobject::History {
         } else {
             "Unpinned"
         };
-        self.as_mut().toast(qs(msg), qs("pin"), qs("ok"));
+        self.as_mut().say(Toast::ok(msg, "pin"));
     }
 
     fn remove(mut self: Pin<&mut Self>, id: i32) {
@@ -509,7 +474,7 @@ impl qobject::History {
         } else {
             "Removed from history · the file is kept"
         };
-        self.as_mut().toast(qs(msg), qs("trash"), qs("ok"));
+        self.as_mut().say(Toast::ok(msg, "trash"));
     }
 
     fn show_in_folder(mut self: Pin<&mut Self>, id: i32) {
@@ -517,7 +482,7 @@ impl qobject::History {
         show_in_folder(&e.path);
         let dir = e.path.parent().unwrap_or(Path::new("/"));
         let msg = format!("Showing {}", naming::contract_tilde(dir));
-        self.as_mut().toast(qs(&msg), qs("folder"), qs("ok"));
+        self.as_mut().say(Toast::ok(&msg, "folder"));
     }
 
     fn open(mut self: Pin<&mut Self>, id: i32, action: QString) {
@@ -530,8 +495,7 @@ impl qobject::History {
                 // Out of the way: the Trimmer is a normal window.
                 self.as_mut().hide();
             } else {
-                self.as_mut()
-                    .toast(qs("File was moved or deleted"), qs("warn"), qs("error"));
+                self.as_mut().say(Toast::missing());
             }
             return;
         }
@@ -548,10 +512,7 @@ impl qobject::History {
                     // Out of the way: the Editor is a normal window.
                     self.as_mut().hide();
                 }
-                None => {
-                    self.as_mut()
-                        .toast(qs("File was moved or deleted"), qs("warn"), qs("error"))
-                }
+                None => self.as_mut().say(Toast::missing()),
             }
             return;
         }
@@ -561,14 +522,13 @@ impl qobject::History {
 
     fn clear(mut self: Pin<&mut Self>) {
         context::get().history.clear();
-        self.as_mut()
-            .toast(qs("History cleared"), qs("trash"), qs("ok"));
+        self.as_mut().say(Toast::ok("History cleared", "trash"));
     }
 
     /// The sheet closes (it covers the screen) and Settings opens at History.
     fn change_limit(self: Pin<&mut Self>) {
         self.hide();
-        crate::bridge::windows::open_settings("history");
+        crate::bridge::windows::open_settings(Some(recap_core::settings::SettingsSection::History));
     }
 }
 
@@ -606,29 +566,41 @@ mod tests {
     use recap_core::history::{HistoryStore, NewEntry};
     use std::time::Duration;
 
-    fn store(kinds: &[CaptureKind]) -> HistoryStore {
+    /// Today at noon: a few seconds earlier is still today.
+    fn noon() -> SystemTime {
+        let now = SystemTime::now();
+        let z = jiff::Timestamp::try_from(now)
+            .unwrap()
+            .to_zoned_datetime(TimeZone::system());
+        let since_midnight = z.hour() as u64 * 3600 + z.minute() as u64 * 60 + z.second() as u64;
+        now - Duration::from_secs(since_midnight) + Duration::from_secs(12 * 3600)
+    }
+
+    /// Entries a second apart, whose files are in an empty directory.
+    fn store(kinds: &[CaptureKind]) -> (HistoryStore, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
         let s = HistoryStore::in_memory();
         for (i, k) in kinds.iter().enumerate() {
             s.add(
                 NewEntry {
                     kind: *k,
-                    path: format!("/x/{i}.png").into(),
+                    path: dir.path().join(format!("{i}.png")),
                     owned: false,
                     size: PxSize::new(1, 1),
                     bytes: 1,
                     duration: None,
-                    created: SystemTime::now() - Duration::from_secs(i as u64),
+                    created: noon() - Duration::from_secs(i as u64),
                 },
                 100,
             );
         }
-        s
+        (s, dir)
     }
 
     #[test]
     fn rows_of_three_under_a_header() {
-        let s = store(&[CaptureKind::Screenshot; 7]);
-        let rows = layout(&s.entries(), "all", false);
+        let (s, _dir) = store(&[CaptureKind::Screenshot; 7]);
+        let rows = layout(&s.entries(), "all", false, noon());
         assert!(matches!(rows[0], Row::Header("Today")));
         let sizes: Vec<usize> = rows
             .iter()
@@ -642,29 +614,29 @@ mod tests {
 
     #[test]
     fn filter_keeps_one_kind() {
-        let s = store(&[
+        let (s, _dir) = store(&[
             CaptureKind::Screenshot,
             CaptureKind::Gif,
             CaptureKind::Screenshot,
         ]);
-        let rows = layout(&s.entries(), "gif", false);
+        let rows = layout(&s.entries(), "gif", false, noon());
         assert_eq!(rows.len(), 2);
         let Row::Cards(c) = &rows[1] else {
             panic!("cards row")
         };
         assert_eq!(c[0].kind, "gif");
-        assert!(layout(&s.entries(), "rec", false).is_empty());
+        assert!(layout(&s.entries(), "rec", false, noon()).is_empty());
     }
 
     #[test]
     fn missing_files_are_marked_only_when_checked() {
-        let s = store(&[CaptureKind::Screenshot]);
-        let Row::Cards(c) = &layout(&s.entries(), "all", true)[1] else {
+        let (s, _dir) = store(&[CaptureKind::Screenshot]);
+        let Row::Cards(c) = &layout(&s.entries(), "all", true, noon())[1] else {
             panic!("cards row")
         };
         assert!(c[0].missing);
         assert!(c[0].file.is_empty(), "nothing to drag out");
-        let Row::Cards(c) = &layout(&s.entries(), "all", false)[1] else {
+        let Row::Cards(c) = &layout(&s.entries(), "all", false, noon())[1] else {
             panic!("cards row")
         };
         assert!(!c[0].missing);

@@ -82,22 +82,21 @@ pub fn cut_label(r: &TrimRange) -> String {
     format!("(−{:.1}s)", (r.duration - r.length()).max(0.0))
 }
 
-/// `<name> (trimmed).<ext>` in `dir`, numbered if taken.
-pub fn output_path(dir: &Path, source: &Path, ext: &str) -> PathBuf {
-    let stem = source
+fn stem(source: &Path) -> String {
+    source
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Recording".into());
-    recap_core::naming::unique_path(dir, &format!("{stem} (trimmed)"), ext)
+        .unwrap_or_else(|| "Recording".into())
+}
+
+/// `<name> (trimmed).<ext>` in `dir`, numbered if taken.
+pub fn output_path(dir: &Path, source: &Path, ext: &str) -> PathBuf {
+    recap_core::naming::unique_path(dir, &recap_core::naming::trimmed_stem(&stem(source)), ext)
 }
 
 /// The recording name with `.gif` (FEATURES › General › File names), numbered if taken.
 pub fn gif_path(dir: &Path, source: &Path) -> PathBuf {
-    let stem = source
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Recording".into());
-    recap_core::naming::unique_path(dir, &stem, "gif")
+    recap_core::naming::unique_path(dir, &stem(source), "gif")
 }
 
 #[cfg(test)]
@@ -111,11 +110,11 @@ mod tests {
         assert_eq!(r.set_end(20.0), 10.0);
         r.set_end(4.0);
         assert!(
-            (r.set_start(9.0) - 3.7).abs() < 1e-9,
+            (r.set_start(9.0) - (4.0 - MIN_LENGTH)).abs() < 1e-9,
             "start stays MIN before the end"
         );
         assert!(
-            (r.set_end(1.0) - 4.0).abs() < 1e-9,
+            (r.set_end(1.0) - (r.start + MIN_LENGTH)).abs() < 1e-9,
             "end stays MIN after the start"
         );
     }

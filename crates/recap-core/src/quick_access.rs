@@ -240,8 +240,14 @@ mod tests {
     fn thumbnails_fit_the_card() {
         let mut l = QuickAccessList::default();
         let (id, _) = add(&mut l, 1);
-        let t = l.get(id).unwrap().thumb.clone().unwrap();
-        assert_eq!(t.size(), PxSize::new(480, 360));
+        let t = l.get(id).unwrap().thumb.clone().unwrap().size();
+        assert!(t.width <= THUMB_SIZE.width && t.height <= THUMB_SIZE.height);
+        assert!(
+            t.width == THUMB_SIZE.width || t.height == THUMB_SIZE.height,
+            "as large as fits"
+        );
+        // The 1200 × 900 capture keeps its 4:3.
+        assert_eq!(t.width * 3, t.height * 4);
     }
 
     #[test]

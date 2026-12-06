@@ -58,7 +58,7 @@ fn choose_exec(recap_exec: Option<OsString>, current: Option<PathBuf>) -> Option
 /// shown where Recap cannot bind keys itself.
 pub fn host_command() -> String {
     match get() {
-        Install::Flatpak => format!("flatpak run {}", crate::autostart::APP_ID),
+        Install::Flatpak => format!("flatpak run {}", crate::APP_ID),
         _ => exec().map_or_else(|| "recap".to_owned(), |p| p.to_string_lossy().into_owned()),
     }
 }

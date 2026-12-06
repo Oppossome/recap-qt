@@ -575,18 +575,16 @@ void set_editors_open(int32_t count)
     quit_if_idle();
 }
 
-bool set_clipboard_text(const QString& text)
+void set_clipboard_text(const QString& text)
 {
     QGuiApplication::clipboard()->setText(text);
-    return true;
 }
 
-bool set_clipboard_url(const QString& url)
+void set_clipboard_url(const QString& url)
 {
     auto* data = new QMimeData;
     data->setUrls({ QUrl(url) });
     QGuiApplication::clipboard()->setMimeData(data);
-    return true;
 }
 
 void set_input_region(const QString& object_name, int32_t x, int32_t y, int32_t w, int32_t h)

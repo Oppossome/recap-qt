@@ -30,6 +30,22 @@ impl PxSize {
         Self { width, height }
     }
 
+    /// Scaled down, keeping the aspect ratio, to fit in `max` (each side at least 1).
+    /// Unchanged when it already fits.
+    pub fn fit_within(self, max: PxSize) -> PxSize {
+        if max.is_empty()
+            || self.is_empty()
+            || (self.width <= max.width && self.height <= max.height)
+        {
+            return self;
+        }
+        let k = (max.width as f64 / self.width as f64).min(max.height as f64 / self.height as f64);
+        PxSize::new(
+            ((self.width as f64 * k).round() as u32).max(1),
+            ((self.height as f64 * k).round() as u32).max(1),
+        )
+    }
+
     pub const fn is_empty(&self) -> bool {
         self.width == 0 || self.height == 0
     }
@@ -43,7 +59,6 @@ impl PxSize {
         }
     }
 
-    /// Longest side.
     pub fn longest(&self) -> u32 {
         self.width.max(self.height)
     }

@@ -94,7 +94,6 @@ impl RectF {
         PxRect::new(x0, y0, (x1 - x0).max(0) as u32, (y1 - y0).max(0) as u32)
     }
 
-    /// Rounded to whole pixels.
     pub fn to_px_rounded(&self) -> PxRect {
         let x0 = self.x.round() as i32;
         let y0 = self.y.round() as i32;

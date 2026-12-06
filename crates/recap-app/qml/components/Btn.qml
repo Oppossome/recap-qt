@@ -33,12 +33,12 @@ AbstractButton {
                 visible: btn.iconName !== ""
                 name: btn.iconName
                 size: 16
-                color: btn.primary ? "white" : btn.danger ? "#ff8592" : Theme.text
+                color: btn.primary ? "white" : btn.danger ? Theme.danger : Theme.text
                 anchors.verticalCenter: parent.verticalCenter
             }
             Text {
                 text: btn.text
-                color: btn.primary ? "white" : btn.danger ? "#ff8592" : Theme.text
+                color: btn.primary ? "white" : btn.danger ? Theme.danger : Theme.text
                 font.weight: Font.Medium
                 anchors.verticalCenter: parent.verticalCenter
             }

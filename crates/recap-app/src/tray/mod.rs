@@ -1,6 +1,6 @@
 //! The system tray icon (architecture §02 › System tray icon): a StatusNotifierItem and its
 //! dbusmenu, served on the daemon's own D-Bus connection. Every click becomes a
-//! [`Command`](crate::daemon::Command), the same path global shortcuts and the CLI take.
+//! [`Command`](crate::command::Command), the same path global shortcuts and the CLI take.
 //!
 //! The GUI thread only publishes [`TrayState`] ([`set_recording`]); a task on the Tokio
 //! runtime turns that and the settings into D-Bus signals. Without a tray host on the bus

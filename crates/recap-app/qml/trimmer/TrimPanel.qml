@@ -13,6 +13,7 @@ Rectangle {
     property real cur: 0
     // A field has the keyboard: the window's shortcuts stand aside.
     readonly property bool typing: startField.field.activeFocus || endField.field.activeFocus
+    readonly property var choices: JSON.parse(AppSettings.choices)
 
     signal doneTyping()
 
@@ -193,7 +194,7 @@ Rectangle {
                         Text { text: "Frame rate"; color: Theme.muted; anchors.verticalCenter: parent.verticalCenter }
                         Seg {
                             anchors.right: parent.right
-                            options: [{ v: 10, l: "10" }, { v: 15, l: "15" }, { v: 24, l: "24" }]
+                            options: panel.choices["quick_access.gif.fps"]
                             current: panel.session.gifFps
                             onPicked: (v) => panel.session.gifFps = v
                         }
@@ -203,7 +204,7 @@ Rectangle {
                         Text { text: "Width"; color: Theme.muted; anchors.verticalCenter: parent.verticalCenter }
                         Seg {
                             anchors.right: parent.right
-                            options: [{ v: 480, l: "480" }, { v: 640, l: "640" }, { v: 960, l: "960" }]
+                            options: panel.choices["quick_access.gif.width"]
                             current: panel.session.gifWidth
                             onPicked: (v) => panel.session.gifWidth = v
                         }

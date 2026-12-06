@@ -53,7 +53,6 @@ impl Path {
         self.els.is_empty()
     }
 
-    /// Append all sub-paths of `other`.
     pub fn extend(&mut self, other: &Path) -> &mut Self {
         self.els.extend_from_slice(&other.els);
         self

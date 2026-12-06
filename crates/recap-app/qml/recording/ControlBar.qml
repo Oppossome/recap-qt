@@ -209,7 +209,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             enabled: !bar.saving
             iconName: "trash"
-            iconColor: hovered ? "#ff8592" : Theme.text
+            iconColor: hovered ? Theme.danger : Theme.text
             tip: "Discard   Esc"
             onClicked: Overlay.recordDiscard()
         }

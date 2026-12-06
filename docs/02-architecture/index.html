@@ -192,7 +192,7 @@
       </div>
       <div class="arrow">→</div>
       <div class="col">
-        <div class="node"><code>daemon::dispatch(Command)</code><small>same path as shortcuts and D-Bus</small></div>
+        <div class="node"><code>bridge::daemon::deliver(Command)</code><small>same path as shortcuts and D-Bus</small></div>
       </div>
     </div>
 
@@ -261,29 +261,32 @@
 │   ├── recap-ocr/             <span class="c"># Tesseract wrapper</span>
 │   └── recap-app/             <span class="c"># the binary: cxx-qt bridges, AppController, D-Bus, QML</span>
 │       ├── src/
-│       │   ├── lib.rs         <span class="c"># CLI parsing, daemon start (`recap::run`); a library so tests/ links the bridges</span>
+│       │   ├── lib.rs         <span class="c"># daemon start (`recap::run`), APP_ID; a library so tests/ links the bridges</span>
 │       │   ├── main.rs        <span class="c"># calls recap::run</span>
+│       │   ├── command.rs     <span class="c"># Command and Mode: what Recap can be asked to do, spelled per surface (CLI, D-Bus, QML, shortcuts)</span>
+│       │   ├── daemon.rs      <span class="c"># the org.recap.Recap1 D-Bus service and the CLI client that calls it</span>
+│       │   ├── captures.rs    <span class="c"># where a finished capture goes: clipboard, file, Quick access, History</span>
 │       │   ├── controller.rs  <span class="c"># AppController: overlay state machine, Quick access, History sheet</span>
-│       │   ├── windows.rs     <span class="c"># WindowRegistry: opens/closes Editor, Trimmer &amp; Settings sessions</span>
 │       │   ├── shortcuts.rs   <span class="c"># binds global shortcuts from settings</span>
 │       │   ├── autostart.rs   <span class="c"># writes/removes the autostart entry (Background portal in a Flatpak)</span>
 │       │   ├── install.rs     <span class="c"># how Recap was installed: Flatpak, packaged, dev</span>
 │       │   ├── tray/          <span class="c"># StatusNotifierItem + dbusmenu on the daemon's zbus connection</span>
-│       │   ├── dbus.rs
-│       │   ├── bridge/        <span class="c"># overlay singletons + per-window session QObjects</span>
+│       │   ├── bridge/        <span class="c"># overlay singletons + per-window session QObjects; windows.rs: WindowRegistry</span>
 │       │   └── qt_painter.rs  <span class="c"># QPainter impl of recap_annotate::Painter</span>
 │       └── qml/
-│           ├── theme/         <span class="c"># Theme.qml: colours per mode, glass panels, fonts</span>
-│           ├── components/    <span class="c"># Toast, Tooltip, Popover, Toolbar, Icon, SizeLabel, HintBar,</span>
-│           │                  <span class="c">#   CaptureCard + GifPopover (shared by 05 and 08)</span>
-│           ├── capture/       <span class="c"># CaptureMenu, OcrMode, ColorPickMode</span>
-│           ├── screenshot/    <span class="c"># CaptureTool (02)</span>
-│           ├── editor/        <span class="c"># ImageEditor, BeautifyPanel, ExportPanel (03)</span>
-│           ├── recording/     <span class="c"># RecordingOverlay, ControlBar, LevelMeter (04)</span>
-│           ├── quickaccess/   <span class="c"># QuickAccessStack (05)</span>
-│           ├── trimmer/       <span class="c"># Trimmer, Timeline, TrimPanel, ExportDialog (06)</span>
-│           ├── settings/      <span class="c"># SettingsWindow, ShortcutRecorder, section pages (07)</span>
-│           └── history/       <span class="c"># HistorySheet (08)</span>
+│           ├── theme/         <span class="c"># Theme.qml: colours per mode, tokens, fonts</span>
+│           ├── components/    <span class="c"># Toast, Icon, Btn, Seg, Select, SizeLabel, HintBar, DimMask,</span>
+│           │                  <span class="c">#   AnnotationTools, StylePopover, CaptureCard + GifPopover (05 and 08)</span>
+│           ├── capture/       <span class="c"># OverlayWindow, CaptureMenu, OcrMode, ColourPickMode</span>
+│           ├── screenshot/    <span class="c"># CaptureTool, CaptureToolbar (02)</span>
+│           ├── editor/        <span class="c"># EditorWindow, BeautifyPanel (03)</span>
+│           ├── recording/     <span class="c"># RecordMode, ControlBar (04)</span>
+│           ├── quickaccess/   <span class="c"># QuickAccessWindow (05)</span>
+│           ├── trimmer/       <span class="c"># TrimmerWindow, Timeline, TrimPanel, ExportDialog (06)</span>
+│           ├── settings/      <span class="c"># SettingsWindow, SettingsSection, SettingsRow, KeyRecorder (07)</span>
+│           ├── history/       <span class="c"># HistorySheet (08)</span>
+│           ├── pins/          <span class="c"># PinnedWindow, PinBody, PinDragLayer</span>
+│           └── dev/           <span class="c"># GrabScene: the `--grab` scenes CI renders</span>
 ├── assets/icons/              <span class="c"># SVGs ported from docs/01-design/ui.js</span>
 ├── packaging/                 <span class="c"># desktop files, D-Bus service, metainfo; flatpak/ manifest + cargo-sources.json</span>
 ├── nix/                       <span class="c"># package.nix (the derivation), deps.nix (shared with shell.nix), NixOS + Home Manager modules</span>
@@ -333,15 +336,15 @@
     <h3>Mockup → code map</h3>
     <div class="tbl"><table>
       <tr><th>Mockup</th><th>QML</th><th>Rust bridge</th><th>Rust logic</th></tr>
-      <tr><td><a href="../01-design/01-capture-menu.html">01-capture-menu</a></td><td><code>qml/capture/</code></td><td><code>bridge/capture_menu.rs</code></td><td>capture, ocr, core::settings</td></tr>
-      <tr><td><a href="../01-design/02-capture-tool.html">02-capture-tool</a></td><td><code>qml/screenshot/</code></td><td><code>bridge/capture_tool.rs</code></td><td>annotate, capture (window list)</td></tr>
-      <tr><td><a href="../01-design/03-image-editor.html">03-image-editor</a></td><td><code>qml/editor/</code></td><td><code>bridge/editor.rs</code> · <code>EditorSession</code>, one per window</td><td>annotate, beautify</td></tr>
-      <tr><td><a href="../01-design/04-recording.html">04-recording</a></td><td><code>qml/recording/</code></td><td><code>bridge/recorder.rs</code></td><td>capture (screencast), media</td></tr>
+      <tr><td><a href="../01-design/01-capture-menu.html">01-capture-menu</a></td><td><code>qml/capture/</code></td><td><code>bridge/overlay.rs</code> · <code>Overlay</code> singleton</td><td>capture, ocr, core::settings</td></tr>
+      <tr><td><a href="../01-design/02-capture-tool.html">02-capture-tool</a></td><td><code>qml/screenshot/</code></td><td><code>bridge/overlay.rs</code></td><td>annotate, capture (window list)</td></tr>
+      <tr><td><a href="../01-design/03-image-editor.html">03-image-editor</a></td><td><code>qml/editor/</code></td><td><code>bridge/editor_session.rs</code> · <code>EditorSession</code>, one per window</td><td>annotate, beautify</td></tr>
+      <tr><td><a href="../01-design/04-recording.html">04-recording</a></td><td><code>qml/recording/</code></td><td><code>bridge/overlay.rs</code> (recording phases in <code>recording.rs</code>)</td><td>capture (screencast), media</td></tr>
       <tr><td><a href="../01-design/05-quick-access.html">05-quick-access</a></td><td><code>qml/quickaccess/</code> + <code>components/CaptureCard</code></td><td><code>bridge/quick_access.rs</code></td><td>media (GIF), core</td></tr>
       <tr><td><a href="../01-design/06-video-trimmer.html">06-video-trimmer</a></td><td><code>qml/trimmer/</code></td><td><code>bridge/trimmer.rs</code> · <code>TrimmerSession</code>, one per window</td><td>media</td></tr>
-      <tr><td><a href="../01-design/07-settings.html">07-settings</a></td><td><code>qml/settings/</code></td><td><code>bridge/settings.rs</code> · <code>SettingsSession</code>, one window</td><td>core::settings, media (mic list), ocr (languages)</td></tr>
-      <tr><td><a href="../01-design/08-history.html">08-history</a></td><td><code>qml/history/</code> + <code>components/CaptureCard</code></td><td><code>bridge/history.rs</code> · <code>HistoryModel</code> (list model over the store)</td><td>core::history, media (thumbnails, GIF)</td></tr>
-      <tr><td><code>annotate.js</code></td><td><code>components/AnnotationCanvas</code></td><td><code>bridge/annotation_item.rs</code></td><td>annotate</td></tr>
+      <tr><td><a href="../01-design/07-settings.html">07-settings</a></td><td><code>qml/settings/</code></td><td><code>bridge/settings.rs</code> · <code>AppSettings</code> singleton</td><td>core::settings, media (mic list), ocr (languages)</td></tr>
+      <tr><td><a href="../01-design/08-history.html">08-history</a></td><td><code>qml/history/</code> + <code>components/CaptureCard</code></td><td><code>bridge/history.rs</code> · <code>History</code> singleton</td><td>core::history, media (thumbnails, GIF)</td></tr>
+      <tr><td><code>annotate.js</code></td><td><code>components/AnnotationCanvas</code></td><td><code>bridge/annotation_canvas.rs</code></td><td>annotate</td></tr>
       <tr><td><code>ui.js</code>, <code>shared.css</code></td><td><code>theme/</code>, <code>components/</code></td><td>—</td><td>—</td></tr>
       <tr><td><code>shared.css</code> › <code>.cap</code>, <code>.gifpop</code></td><td><code>components/CaptureCard</code>, <code>components/GifPopover</code></td><td>—</td><td>media (GIF jobs)</td></tr>
     </table></div>
@@ -421,9 +424,10 @@
         <h4>recap-app</h4>
         <p>The binary. Bridges are thin: convert units, forward to logic crates, emit signals.</p>
         <ul>
-          <li><code>main.rs</code>: CLI (<code>daemon</code>, <code>capture</code>, <code>record</code>, <code>edit</code>, <code>trim</code>, <code>settings</code>, <code>history</code>), Qt, Tokio, D-Bus</li>
+          <li><code>command.rs</code>: the CLI (<code>daemon</code>, <code>capture</code>, <code>record</code>, <code>edit</code>, <code>trim</code>, <code>settings</code>, <code>history</code>…) and every other spelling of a <code>Command</code>, pinned by tests because scripts, key bindings and desktops store them. <code>daemon.rs</code>: the D-Bus service and client</li>
+          <li><code>captures.rs</code>: what happens to a finished capture from any screen (copy, save, Quick access card, History entry), so the capture tool, Editor, exports, Quick access and History behave alike</li>
           <li><code>shortcuts.rs</code>, <code>autostart.rs</code>: apply settings to the system (bind global shortcuts, write/remove the autostart entry)</li>
-          <li><code>tray/</code>: the tray icon and menu (§02 › System tray icon). D-Bus only, no QObject; clicks become <code>Command</code>s via <code>daemon::dispatch</code></li>
+          <li><code>tray/</code>: the tray icon and menu (§02 › System tray icon). D-Bus only, no QObject; clicks become <code>Command</code>s via <code>bridge::daemon::deliver</code></li>
           <li><code>AppController</code>: overlay state machine (§05), owns the <code>FrozenDesktop</code>, the Quick access list and the History sheet (shown/hidden). Knows nothing about open Editors, Trimmers or Settings.</li>
           <li><code>WindowRegistry</code>: creates and drops <code>EditorSession</code> / <code>TrimmerSession</code> windows (any number) and the single <code>SettingsSession</code> (§05)</li>
           <li><code>AppContext</code>: the shared, read-mostly services every part gets an <code>Arc</code> of: settings, history, paths, capture backend, media job pool, Quick access sink</li>
@@ -446,10 +450,10 @@
 
     <h3>Capture backends</h3>
 <pre><span class="k">pub trait</span> <span class="t">CaptureBackend</span>: <span class="t">Send</span> + <span class="t">Sync</span> {
-    <span class="k">fn</span> outputs(&amp;self) -&gt; <span class="t">Result</span>&lt;<span class="t">Vec</span>&lt;<span class="t">Output</span>&gt;&gt;;
-    <span class="k">fn</span> freeze(&amp;self) -&gt; <span class="t">Result</span>&lt;<span class="t">FrozenDesktop</span>&gt;;               <span class="c">// 01, 02, OCR, colour pick</span>
-    <span class="k">fn</span> windows(&amp;self) -&gt; <span class="t">Result</span>&lt;<span class="t">Vec</span>&lt;<span class="t">WindowInfo</span>&gt;&gt;;            <span class="c">// snapping: title + rect</span>
-    <span class="k">fn</span> screencast(&amp;self, region: <span class="t">PxRect</span>) -&gt; <span class="t">Result</span>&lt;<span class="t">VideoStream</span>&gt;; <span class="c">// 04</span>
+    <span class="k">fn</span> name(&amp;self) -&gt; &amp;<span class="k">'static</span> <span class="t">str</span>;
+    <span class="k">fn</span> freeze(&amp;self, screens: &amp;[<span class="t">ScreenLayout</span>]) -&gt; <span class="t">Result</span>&lt;<span class="t">Frozen</span>&gt;;  <span class="c">// 01, 02, OCR, colour pick: FrozenDesktop + windows seen then</span>
+    <span class="k">fn</span> lists_windows(&amp;self) -&gt; <span class="t">bool</span>;          <span class="c">// freeze reports windows itself (test backend)</span>
+    <span class="k">fn</span> screencast(&amp;self, screens: &amp;[<span class="t">ScreenLayout</span>]) -&gt; <span class="t">Result</span>&lt;<span class="t">Box</span>&lt;<span class="k">dyn</span> <span class="t">Screencast</span>&gt;&gt;; <span class="c">// 04</span>
 }</pre>
     <div class="tbl"><table>
       <tr><th>Backend</th><th>Freeze</th><th>Windows</th><th>Screencast</th></tr>
@@ -457,7 +461,7 @@
       <tr><td><b>portal</b> (GNOME, KDE, fallback)</td><td>Portal Screenshot</td><td>KWin script on KDE, Hyprland IPC on Hyprland, none on GNOME (§04 › Window snapping)</td><td>Portal ScreenCast + PipeWire</td></tr>
       <tr><td><b>x11</b> (any X11 session) · <i>not built yet</i></td><td>MIT-SHM <code>GetImage</code> of the root window</td><td>EWMH <code>_NET_CLIENT_LIST_STACKING</code></td><td>MIT-SHM polling + XFixes cursor (§04 › X11)</td></tr>
     </table></div>
-    <p class="muted">When <code>windows()</code> is empty the UI skips snapping; a click selects the full screen, as FEATURES already specifies.</p>
+    <p class="muted">When there are no windows (none frozen with the desktop, no window source) the UI skips snapping; a click selects the full screen, as FEATURES already specifies.</p>
 
     <h3 id="snapping">Window snapping</h3>
     <p>Wayland has no generic way to list windows, so each desktop gets its own <b>window source</b>. Where there is none (stock GNOME), snapping stays off. Decided in §10; Sway, Hyprland and KWin are built (milestone 12), EWMH comes with X11 (milestone 14).</p>
@@ -491,7 +495,7 @@
         The answer goes to a receiver (<code>org.recap.SnapWindows</code>) that the source serves on <b>its own session-bus connection, addressed by unique name</b>. So it needs no well-known name and nothing on the daemon's interface. A per-request token makes a late answer to an earlier request harmless. Measured on Plasma 6: about 5 ms.</li>
       <li><b>Same instant as the freeze.</b> The list is read on a thread of its own while <code>freeze()</code> runs (<code>overlay.rs</code> › <code>start</code>), with a 250 ms deadline. A late or failing source logs one line and returns nothing, so snapping is off for that capture only.</li>
       <li><b>Coordinates.</b> Sources report logical, global coordinates. <code>to_device</code> maps each rect with the screen that holds its centre, from that screen's logical rect onto the device rect <em>the backend produced</em> (<code>Output::geometry</code>). That space differs per backend: the portal's is the screenshot image. Windows on no screen are dropped. The capture tool clips the rest to the screen being selected on, because selections never span monitors (§10).</li>
-      <li><b>The test backend lists its own windows</b> (<code>CaptureBackend::windows</code>), and those win. With it, no desktop source is probed at all, so an offscreen run inside a KDE session never asks KWin.</li>
+      <li><b>The test backend lists its own windows</b> (<code>lists_windows()</code>; they come back from <code>freeze</code> in <code>Frozen::windows</code>). With it, no desktop source is probed at all, so an offscreen run inside a KDE session never asks KWin.</li>
       <li><b>What is listed.</b> Recap's Editor, Trimmer, Settings and pinned windows are listed like any app (§05 › Capturing the Editor and Trimmer). Overlays, Quick access and History are layer surfaces, or on X11 override-redirect or hidden during the freeze, so no source reports them and nothing needs filtering.</li>
       <li><b>Setting:</b> the existing <code>capture.window_snapping</code> still turns it off everywhere; the source is then not even asked.</li>
       <li><b>Tests:</b>

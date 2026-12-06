@@ -9,7 +9,6 @@ Item {
     id: tool
 
     property int screenIndex: 0
-    signal notBuilt(string what)
 
     readonly property bool hasSelection: Overlay.activeScreen === screenIndex
     readonly property bool editing: hasSelection && Overlay.phase === "edit"
@@ -18,7 +17,7 @@ Item {
     readonly property rect sel: Overlay.selection
     // The undimmed hole: the selection, else the window a click would snap to.
     readonly property rect hole: hasSelection ? sel : hovering ? Overlay.hoverRect : Qt.rect(0, 0, 0, 0)
-    readonly property color dim: Qt.rgba(6 / 255, 8 / 255, 14 / 255, editing ? 0.55 : 0.5)
+    readonly property color dim: Theme.overlayDim(editing ? 0.55 : 0.5)
     readonly property color outline: "#a99dff"
 
     // Back to the tool after typing, so shortcuts work again.
@@ -60,16 +59,7 @@ Item {
         e.accepted = true
     }
 
-    // Dim everything outside the hole: four bands around it.
-    Item {
-        anchors.fill: parent
-        readonly property rect h: tool.hole
-        readonly property bool none: h.width <= 0 || h.height <= 0
-        Rectangle { color: tool.dim; x: 0; y: 0; width: parent.width; height: parent.none ? parent.height : parent.h.y }
-        Rectangle { color: tool.dim; visible: !parent.none; x: 0; y: parent.h.y + parent.h.height; width: parent.width; height: parent.height - y }
-        Rectangle { color: tool.dim; visible: !parent.none; x: 0; y: parent.h.y; width: parent.h.x; height: parent.h.height }
-        Rectangle { color: tool.dim; visible: !parent.none; x: parent.h.x + parent.h.width; y: parent.h.y; width: parent.width - x; height: parent.h.height }
-    }
+    DimMask { anchors.fill: parent; hole: tool.hole; color: tool.dim }
 
     // Annotations, clipped to the selection (drawn by Rust, see AnnotationCanvas).
     AnnotationCanvas {
@@ -182,6 +172,5 @@ Item {
             : tool.sel.y + tool.sel.height - height - m
         // Popovers open towards the selection: up from below it, down from above it.
         popUp: fitsBelow || above < 8
-        onNotBuilt: (what) => tool.notBuilt(what)
     }
 }

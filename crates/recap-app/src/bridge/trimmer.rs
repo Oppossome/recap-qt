@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QList, QString};
+use recap_core::settings::{Choice, GIF_FPS, GifDefaults, GifWidth};
 use recap_core::{CaptureKind, PxSize, fsutil, naming};
 use recap_media::{ExportJob, ExportSpec, Format, JobState, MediaInfo, Quality, probe};
 
@@ -65,7 +66,8 @@ pub mod qobject {
         /// `original`, `high` or `small`.
         #[qproperty(QString, quality, READ, WRITE = set_quality, NOTIFY)]
         #[qproperty(i32, gif_fps, READ, WRITE = set_gif_fps, NOTIFY)]
-        #[qproperty(i32, gif_width, READ, WRITE = set_gif_width, NOTIFY)]
+        /// A `quick_access.gif.width` choice: `480`, `640` or `full`.
+        #[qproperty(QString, gif_width, READ, WRITE = set_gif_width, NOTIFY)]
         #[qproperty(bool, keep_system, READ, WRITE = set_keep_system, NOTIFY)]
         #[qproperty(bool, keep_mic, READ, WRITE = set_keep_mic, NOTIFY)]
         /// `3.4 MB`.
@@ -84,7 +86,7 @@ pub mod qobject {
         fn set_format(self: Pin<&mut TrimmerSession>, v: QString);
         fn set_quality(self: Pin<&mut TrimmerSession>, v: QString);
         fn set_gif_fps(self: Pin<&mut TrimmerSession>, v: i32);
-        fn set_gif_width(self: Pin<&mut TrimmerSession>, v: i32);
+        fn set_gif_width(self: Pin<&mut TrimmerSession>, v: QString);
         fn set_keep_system(self: Pin<&mut TrimmerSession>, v: bool);
         fn set_keep_mic(self: Pin<&mut TrimmerSession>, v: bool);
 
@@ -170,7 +172,7 @@ pub struct TrimmerSessionRust {
     format: QString,
     quality: QString,
     gif_fps: i32,
-    gif_width: i32,
+    gif_width: QString,
     keep_system: bool,
     keep_mic: bool,
     estimate: QString,
@@ -206,10 +208,10 @@ impl Default for TrimmerSessionRust {
             filmstrip_frames: 0,
             start: 0.0,
             end: 0.0,
-            format: QString::from("mp4"),
-            quality: QString::from("original"),
-            gif_fps: 15,
-            gif_width: 640,
+            format: QString::from(Format::Mp4.id()),
+            quality: QString::from(Quality::Original.id()),
+            gif_fps: GifDefaults::default().fps as i32,
+            gif_width: QString::from(&GifDefaults::default().width.id()),
             keep_system: true,
             keep_mic: true,
             estimate: QString::default(),
@@ -269,8 +271,7 @@ impl qobject::TrimmerSession {
         self.as_mut().rust_mut().path = input.path.clone();
         let gif = context::get().settings.get().quick_access.gif.clone();
         self.as_mut().set_gif_fps(gif.fps as i32);
-        self.as_mut()
-            .set_gif_width(gif.width.pixels().map_or(960, |w| w as i32));
+        self.as_mut().set_gif_width(QString::from(&gif.width.id()));
 
         let thread = self.qt_thread();
         let path = input.path;
@@ -370,7 +371,8 @@ impl qobject::TrimmerSession {
 
     fn spec(&self) -> Option<ExportSpec> {
         let info = self.info.as_ref()?;
-        let format = Format::from_id(&self.format.to_string()).unwrap_or(Format::Mp4);
+        let format =
+            Format::from_id(&self.format.to_string()).expect("set_format keeps a valid id");
         let audio = info
             .audio
             .iter()
@@ -381,7 +383,7 @@ impl qobject::TrimmerSession {
                     self.keep_system
                 }
             })
-            .map(|a| a.index)
+            .cloned()
             .collect();
         Some(ExportSpec {
             input: self.path.clone(),
@@ -389,9 +391,12 @@ impl qobject::TrimmerSession {
             start: Duration::from_secs_f64(self.range.start),
             end: Duration::from_secs_f64(self.range.end),
             format,
-            quality: Quality::from_id(&self.quality.to_string()).unwrap_or(Quality::Original),
-            gif_fps: self.gif_fps.max(1) as u32,
-            gif_width: Some((self.gif_width.max(2) as u32).min(info.size.width)),
+            quality: Quality::from_id(&self.quality.to_string())
+                .expect("set_quality keeps a valid id"),
+            gif_fps: self.gif_fps as u32,
+            gif_width: GifWidth::from_id(&self.gif_width.to_string())
+                .expect("set_gif_width keeps a valid choice")
+                .for_source(info.size.width),
             gif_loop: context::get().settings.get().quick_access.gif.loop_forever,
             audio,
             source_fps: info.fps,
@@ -400,11 +405,7 @@ impl qobject::TrimmerSession {
 
     fn update_estimate(mut self: Pin<&mut Self>) {
         let text = self.spec().map_or_else(String::new, |s| {
-            recap_core::capture::format_bytes(recap_media::export::estimate_bytes(
-                &s,
-                self.has_system,
-                self.has_mic,
-            ))
+            recap_core::capture::format_bytes(recap_media::export::estimate_bytes(&s))
         });
         self.as_mut().set_estimate(qs(&text));
     }
@@ -426,16 +427,17 @@ impl qobject::TrimmerSession {
     }
 
     fn set_gif_fps(mut self: Pin<&mut Self>, v: i32) {
-        if self.gif_fps != v {
-            self.as_mut().rust_mut().gif_fps = v.clamp(1, 60);
+        let offered = u32::try_from(v).is_ok_and(|f| GIF_FPS.contains(&f));
+        if offered && self.gif_fps != v {
+            self.as_mut().rust_mut().gif_fps = v;
             self.as_mut().gif_fps_changed();
             self.update_estimate();
         }
     }
 
-    fn set_gif_width(mut self: Pin<&mut Self>, v: i32) {
-        if self.gif_width != v {
-            self.as_mut().rust_mut().gif_width = v.max(2);
+    fn set_gif_width(mut self: Pin<&mut Self>, v: QString) {
+        if GifWidth::from_id(&v.to_string()).is_some() && self.gif_width != v {
+            self.as_mut().rust_mut().gif_width = v;
             self.as_mut().gif_width_changed();
             self.update_estimate();
         }
@@ -605,7 +607,7 @@ impl qobject::TrimmerSession {
 
     /// The gear button and Ctrl+, open Settings at the section for this window.
     fn open_settings(self: Pin<&mut Self>) {
-        crate::bridge::windows::open_settings("files");
+        crate::bridge::windows::open_settings(Some(recap_core::settings::SettingsSection::Files));
     }
 }
 

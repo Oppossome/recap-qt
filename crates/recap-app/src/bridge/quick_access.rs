@@ -20,6 +20,7 @@ use recap_core::settings::Corner;
 use recap_core::{Capture, CaptureKind, Frame, PxSize, fsutil, naming};
 
 use crate::bridge::native;
+use crate::captures::{self, Toast};
 use crate::context;
 use crate::controller;
 
@@ -401,8 +402,8 @@ impl qobject::QuickAccess {
         set!(auto_dismiss_ms, auto_ms, auto_dismiss_ms_changed);
         native::set_cards_shown(count > 0);
 
-        if let Some((text, icon)) = toast {
-            self.as_mut().toast(qs(&text), qs(icon), qs("ok"));
+        if let Some(t) = toast {
+            self.as_mut().say(t);
         }
         for (id, name, frame) in needs_file {
             self.as_mut().write_file(id, name, frame);
@@ -488,36 +489,18 @@ impl qobject::QuickAccess {
         native::setup_layer_window(object_name, self.right, 22)
     }
 
-    fn copy(mut self: Pin<&mut Self>, id: i32) {
-        let frame = controller::with(|c| match &c.quick().get(card_id(id))?.capture {
-            Capture::Image { frame, .. } => Some(frame.clone()),
-            _ => None,
-        });
-        let Some(frame) = frame else {
-            // Recordings and GIFs are copied as files.
-            let file = controller::with(|c| {
-                c.quick()
-                    .get(card_id(id))?
-                    .capture
-                    .path()
-                    .map(Path::to_owned)
-            });
-            if let Some(p) = file {
-                copy_file(self.as_mut(), &p);
-            }
+    fn copy(self: Pin<&mut Self>, id: i32) {
+        let Some(card) = controller::with(|c| c.quick().get(card_id(id)).cloned()) else {
             return;
         };
-        if native::set_clipboard_image(&frame) {
-            native::hold_clipboard();
-            self.as_mut()
-                .toast(qs("Copied image to clipboard"), qs("copy"), qs("ok"));
-        } else {
-            self.as_mut().toast(
-                qs("Could not copy to the clipboard"),
-                qs("warn"),
-                qs("error"),
-            );
-        }
+        let toast = match &card.capture {
+            Capture::Image { frame, .. } => captures::copy_image(frame).unwrap_or_else(|t| t),
+            other => match other.path() {
+                Some(p) => captures::copy_file(p),
+                None => return,
+            },
+        };
+        self.say(toast);
     }
 
     fn save(mut self: Pin<&mut Self>, id: i32) {
@@ -526,62 +509,29 @@ impl qobject::QuickAccess {
             return;
         };
         if let Some(path) = card.capture.path() {
-            let msg = format!("Already saved to {}", naming::contract_tilde(path));
-            self.as_mut().toast(qs(&msg), qs("save"), qs("ok"));
-            return;
+            return self.say(captures::already_saved(path));
         }
         let Capture::Image { frame, .. } = &card.capture else {
             return;
         };
-        let dest = unused_path(&card.save_path);
-        let written = match &card.temp_file {
+        let dest = captures::free_path(&card.save_path);
+        let png = match &card.temp_file {
             // The PNG is already encoded: copy it.
-            Some(t) => std::fs::read(t)
-                .and_then(|png| fsutil::write_atomic(&dest, &png).map(|()| png.len() as u64))
-                .map_err(|e| e.to_string()),
-            None => frame.to_png().map_err(|e| e.to_string()).and_then(|png| {
-                fsutil::write_atomic(&dest, &png)
-                    .map(|()| png.len() as u64)
-                    .map_err(|e| e.to_string())
-            }),
+            Some(t) => std::fs::read(t).map_err(|e| e.to_string()),
+            None => frame.to_png().map_err(|e| e.to_string()),
         };
-        match written {
-            Ok(bytes) => {
-                controller::with(|c| c.quick_mut(|q| q.mark_saved(id, dest.clone(), bytes)));
-                // History follows: its entry now points at the saved file (and drops
-                // Recap's copy), or the capture is added now if copies were not kept.
-                match card.history_id {
-                    Some(entry) => {
-                        context::get()
-                            .history
-                            .mark_saved(entry, dest.clone(), bytes);
-                    }
-                    None if !context::get().settings.get().history.keep_copied => {
-                        let name = dest
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_default();
-                        crate::history_jobs::add_screenshot(
-                            frame.clone(),
-                            Some((dest.clone(), bytes)),
-                            name,
-                            |_| {},
-                        );
-                    }
-                    // The entry is still being written; it keeps Recap's copy.
-                    None => {}
-                }
-                let msg = format!("Saved to {}", naming::contract_tilde(&dest));
-                println!("{msg}");
-                self.as_mut().sync();
-                self.as_mut().toast(qs(&msg), qs("save"), qs("ok"));
-            }
-            Err(e) => {
-                eprintln!("recap: could not save {}: {e}", dest.display());
-                self.as_mut()
-                    .toast(qs(&format!("Could not save: {e}")), qs("warn"), qs("error"));
-            }
-        }
+        let bytes = match captures::write(&dest, png) {
+            Ok(bytes) => bytes,
+            Err(t) => return self.say(t),
+        };
+        controller::with(|c| c.quick_mut(|q| q.mark_saved(id, dest.clone(), bytes)));
+        captures::screenshot_saved_later(frame.clone(), card.history_id, dest.clone(), bytes);
+        self.as_mut().sync();
+        self.say(captures::saved(&dest));
+    }
+
+    fn say(self: Pin<&mut Self>, t: Toast) {
+        self.toast(qs(&t.text), qs(t.icon), qs(t.tone));
     }
 
     fn dismiss(self: Pin<&mut Self>, id: i32) {
@@ -601,7 +551,7 @@ impl qobject::QuickAccess {
             } else {
                 "Will auto-dismiss"
             };
-            self.as_mut().toast(qs(msg), qs("pin"), qs("ok"));
+            self.as_mut().say(Toast::ok(msg, "pin"));
         }
     }
 
@@ -614,9 +564,10 @@ impl qobject::QuickAccess {
                     .path()
                     .map(Path::to_owned)
             });
-            if let Some(p) = file {
-                crate::bridge::windows::open_trimmer(p);
-                return;
+            match file {
+                Some(p) if p.is_file() => return crate::bridge::windows::open_trimmer(p),
+                Some(_) => return self.say(Toast::missing()),
+                None => {}
             }
         }
         if action.to_string() == "edit" {
@@ -642,29 +593,4 @@ impl qobject::QuickAccess {
             None => QString::default(),
         }
     }
-}
-
-/// Put a file on the clipboard (recordings, GIFs) and say so.
-fn copy_file(mut qa: Pin<&mut qobject::QuickAccess>, path: &Path) {
-    native::set_clipboard_url(&qs(&file_url(path)));
-    native::hold_clipboard();
-    qa.as_mut()
-        .toast(qs("Copied file to clipboard"), qs("copy"), qs("ok"));
-}
-
-/// `path`, or the next free `name (2).png` beside it.
-fn unused_path(path: &Path) -> PathBuf {
-    if !path.exists() {
-        return path.to_owned();
-    }
-    let dir = path.parent().unwrap_or(Path::new("."));
-    let stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let ext = path
-        .extension()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    naming::unique_path(dir, &stem, &ext)
 }

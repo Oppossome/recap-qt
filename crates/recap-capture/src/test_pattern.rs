@@ -1,30 +1,25 @@
 //! A synthetic desktop for CI, the offscreen `--grab` check and development without a
 //! portal (`RECAP_BACKEND=test`). `RECAP_TEST_IMAGE=shot.png` uses that image instead.
 //!
-//! Each screen gets a gradient wallpaper with a few fake windows, which [`windows`]
-//! reports, so snapping can be tried without compositor support.
-//!
-//! [`windows`]: CaptureBackend::windows
+//! Each screen gets a gradient wallpaper with a few fake windows, which
+//! [`freeze`](CaptureBackend::freeze) reports, so snapping can be tried without compositor
+//! support.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
 
 use recap_core::{Frame, FrozenDesktop, FrozenScreen, Output, PxRect, PxSize};
 
-use crate::{CaptureBackend, CaptureError, ScreenLayout, WindowInfo, split_desktop};
+use crate::{CaptureBackend, CaptureError, Frozen, ScreenLayout, WindowInfo, split_desktop};
 
 #[derive(Default)]
 pub struct TestBackend {
     image: Option<PathBuf>,
-    /// Windows of the last freeze, in global device pixels.
-    windows: Mutex<Vec<WindowInfo>>,
 }
 
 impl TestBackend {
     pub fn from_env() -> Self {
         Self {
             image: std::env::var_os("RECAP_TEST_IMAGE").map(PathBuf::from),
-            windows: Mutex::default(),
         }
     }
 }
@@ -44,14 +39,16 @@ impl CaptureBackend for TestBackend {
         "test"
     }
 
-    fn freeze(&self, screens: &[ScreenLayout]) -> Result<FrozenDesktop, CaptureError> {
+    fn freeze(&self, screens: &[ScreenLayout]) -> Result<Frozen, CaptureError> {
         if screens.is_empty() {
             return Err(CaptureError::NoScreens);
         }
         if let Some(path) = &self.image {
             let image = Frame::from_png(&std::fs::read(path)?)?;
-            *self.windows.lock().unwrap() = Vec::new();
-            return split_desktop(&image, screens);
+            return Ok(Frozen {
+                desktop: split_desktop(&image, screens)?,
+                windows: Vec::new(),
+            });
         }
 
         let mut windows = Vec::new();
@@ -80,12 +77,14 @@ impl CaptureBackend for TestBackend {
                 }
             })
             .collect();
-        *self.windows.lock().unwrap() = windows;
-        Ok(FrozenDesktop { screens })
+        Ok(Frozen {
+            desktop: FrozenDesktop { screens },
+            windows,
+        })
     }
 
-    fn windows(&self) -> Result<Vec<WindowInfo>, CaptureError> {
-        Ok(self.windows.lock().unwrap().clone())
+    fn lists_windows(&self) -> bool {
+        true
     }
 
     /// The test desktop, live: a square moves across it at 30 fps.
@@ -93,7 +92,7 @@ impl CaptureBackend for TestBackend {
         &self,
         screens: &[ScreenLayout],
     ) -> Result<Box<dyn crate::screencast::Screencast>, CaptureError> {
-        let desktop = self.freeze(screens)?;
+        let desktop = self.freeze(screens)?.desktop;
         Ok(Box::new(TestCast::start(desktop)))
     }
 }
@@ -211,7 +210,6 @@ fn desktop(size: PxSize) -> (Frame, Vec<(PxRect, String)>) {
         )
     };
 
-    // Panel along the bottom.
     let panel = (h / 24).max(1);
     fill(PxRect::new(0, (h - panel) as i32, w, panel), [18, 19, 24]);
 
@@ -268,16 +266,25 @@ mod tests {
                 scale: Scale(1.0),
             },
         ];
-        let d = b.freeze(&screens).unwrap();
+        let Frozen {
+            desktop: d,
+            windows: w,
+        } = b.freeze(&screens).unwrap();
         assert_eq!(d.screens[0].frame.size(), PxSize::new(200, 100));
         assert_eq!(d.screens[1].frame.size(), PxSize::new(80, 60));
         assert_eq!(
             d.screens[1].output.geometry.origin(),
             recap_core::PxPoint::new(100, 0)
         );
-        let w = b.windows().unwrap();
-        assert_eq!(w.len(), 6);
-        assert_eq!(w[0].title, "Terminal");
-        assert!(d.screens[1].output.geometry.contains_rect(&w[3].rect));
+        assert!(!w.is_empty());
+        for win in &w {
+            assert!(
+                d.screens
+                    .iter()
+                    .any(|s| s.output.geometry.contains_rect(&win.rect)),
+                "{} lies on a screen, in global device pixels",
+                win.title
+            );
+        }
     }
 }

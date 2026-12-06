@@ -335,31 +335,6 @@ impl HistoryStore {
         Ok((id, removed))
     }
 
-    /// A recording finished (always saved). `thumb` is a frame of it for the thumbnail.
-    /// Blocking: call off the GUI thread.
-    #[allow(clippy::too_many_arguments)]
-    pub fn add_recording(
-        &self,
-        path: &Path,
-        size: PxSize,
-        bytes: u64,
-        duration: Duration,
-        thumb: Option<&Frame>,
-        created: SystemTime,
-        limit: usize,
-    ) -> (EntryId, Vec<HistoryEntry>) {
-        self.add_media(
-            CaptureKind::Recording,
-            path,
-            size,
-            bytes,
-            duration,
-            thumb,
-            created,
-            limit,
-        )
-    }
-
     /// Add a recording or GIF in the user's folder (Recap does not own it), with its
     /// thumbnail. Blocking: call off the GUI thread.
     #[allow(clippy::too_many_arguments)]

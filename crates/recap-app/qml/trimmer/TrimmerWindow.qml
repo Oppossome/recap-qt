@@ -12,7 +12,7 @@ ApplicationWindow {
     id: win
 
     required property int requestId
-    // Everything is inside `page` so the dev grab (Main.qml) can render it.
+    // Everything is inside `page` so a dev grab (dev/GrabScene.qml) can render it.
     readonly property Item page: page
     readonly property TrimmerSession session: session
 
@@ -35,7 +35,7 @@ ApplicationWindow {
     TrimmerSession {
         id: session
         onLoadedChanged: if (loaded) win.seek(0)
-        onToast: (text, icon, tone) => toast.show(text, icon, tone === "error" ? Theme.red : tone === "info" ? Theme.amber : Theme.green)
+        onToast: (text, icon, tone) => toast.say(text, icon, tone)
     }
 
     Component.onCompleted: {
@@ -289,7 +289,6 @@ ApplicationWindow {
                 }
             }
 
-            // Transport.
             Rectangle {
                 id: transport
                 anchors.bottom: timeline.top

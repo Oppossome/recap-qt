@@ -609,20 +609,32 @@ mod tests {
             .filter(|o| matches!(o, Op::Fill(_, c) if *c == s.colour))
             .count();
         assert_eq!(fills, 1, "the head is filled in the shape colour once");
-        assert!(matches!(dl.ops.last(), Some(Op::Stroke(_, pen)) if pen.colour == s.colour));
+        assert!(
+            dl.ops
+                .iter()
+                .any(|o| matches!(o, Op::Stroke(_, pen) if pen.colour == s.colour)),
+            "the shaft is stroked in the shape colour"
+        );
     }
 
     #[test]
     fn highlighter_is_translucent_and_wide() {
-        let s = shape(ShapeKind::Highlighter, &[(0.0, 0.0), (10.0, 0.0)]);
-        let mut dl = DisplayList::new();
-        s.draw(&mut dl, None);
-        let Op::Stroke(_, pen) = &dl.ops[0] else {
-            panic!("expected a stroke")
+        let stroke = |kind| {
+            let mut dl = DisplayList::new();
+            shape(kind, &[(0.0, 0.0), (10.0, 0.0)]).draw(&mut dl, None);
+            dl.ops.into_iter().find_map(|o| match o {
+                Op::Stroke(_, pen) => Some(pen),
+                _ => None,
+            })
         };
-        assert_eq!(pen.colour.a, 97);
-        assert_eq!(pen.width, 4.0 * 4.0 + 6.0);
-        assert_eq!(pen.cap, Cap::Butt);
+        let marker = stroke(ShapeKind::Highlighter).expect("a stroke");
+        let pen = stroke(ShapeKind::Pen).expect("a stroke");
+        assert!(marker.colour.a < 255, "translucent");
+        assert!(
+            marker.width > pen.width,
+            "wider than a pen of the same size"
+        );
+        assert_eq!(marker.cap, Cap::Butt);
     }
 
     #[test]
@@ -670,9 +682,14 @@ mod tests {
         let s = shape(ShapeKind::Pixelate, &[(-10.0, -10.0), (10.0, 30.0)]);
         let mut dl = DisplayList::new();
         s.draw(&mut dl, Some(&f));
-        let Op::Image(r, _) = &dl.ops[0] else {
-            panic!("expected an image")
-        };
-        assert_eq!(*r, RectF::new(0.0, 0.0, 10.0, 20.0));
+        let r = dl
+            .ops
+            .iter()
+            .find_map(|o| match o {
+                Op::Image(r, _) => Some(*r),
+                _ => None,
+            })
+            .expect("an image");
+        assert_eq!(r, RectF::new(0.0, 0.0, 10.0, 20.0));
     }
 }

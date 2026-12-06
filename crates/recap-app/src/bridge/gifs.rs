@@ -13,6 +13,7 @@ use std::time::Duration;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QString, QUrl};
 use recap_core::CaptureKind;
+use recap_core::settings::{Choice, GIF_FPS, GifDefaults, GifWidth};
 use recap_media::{ExportJob, ExportSpec, Format, JobState, MediaInfo, Quality, probe};
 
 use crate::bridge::native;
@@ -103,8 +104,8 @@ impl Default for GifsRust {
         Self {
             jobs: 0,
             generation: 0,
-            default_fps: 15,
-            default_width: QString::from("640"),
+            default_fps: GifDefaults::default().fps as i32,
+            default_width: QString::from(&GifDefaults::default().width.id()),
             default_loop: true,
             play_on_hover: true,
             running: HashMap::new(),
@@ -121,32 +122,30 @@ fn path_of(url: &QString) -> PathBuf {
     }
 }
 
-/// `480`/`640` → pixels, `full` → none.
-fn width_px(width: &QString) -> Option<u32> {
-    width.to_string().parse().ok()
-}
-
+/// A GIF of the whole of `source`, or `None` when `fps` and `width` are not among the
+/// [choices](recap_core::settings::choices) the popover offers.
 fn spec(
     source: &Path,
-    info: Option<&MediaInfo>,
+    info: &MediaInfo,
     fps: i32,
-    width: Option<u32>,
+    width: &QString,
     loop_forever: bool,
-) -> ExportSpec {
-    let duration = info.map_or(Duration::ZERO, |i| i.duration);
-    ExportSpec {
+) -> Option<ExportSpec> {
+    let fps = u32::try_from(fps).ok().filter(|f| GIF_FPS.contains(f))?;
+    let width = GifWidth::from_id(&width.to_string())?;
+    Some(ExportSpec {
         input: source.to_owned(),
         output: PathBuf::new(),
         start: Duration::ZERO,
-        end: duration,
+        end: info.duration,
         format: Format::Gif,
         quality: Quality::Original,
-        gif_fps: fps.clamp(1, 60) as u32,
-        gif_width: width.map(|w| info.map_or(w, |i| w.min(i.size.width))),
+        gif_fps: fps,
+        gif_width: width.for_source(info.size.width),
         gif_loop: loop_forever,
         audio: Vec::new(),
-        source_fps: info.map_or(30.0, |i| i.fps),
-    }
+        source_fps: info.fps,
+    })
 }
 
 impl cxx_qt::Initialize for qobject::Gifs {
@@ -159,12 +158,7 @@ impl qobject::Gifs {
     fn read_settings(mut self: Pin<&mut Self>) {
         let s = context::get().settings.get();
         let g = &s.quick_access.gif;
-        let width = QString::from(
-            g.width
-                .pixels()
-                .map_or("full".to_owned(), |w| w.to_string())
-                .as_str(),
-        );
+        let width = QString::from(&g.width.id());
         let mut r = self.as_mut().rust_mut();
         let changed = r.default_fps != g.fps as i32
             || r.default_width != width
@@ -215,13 +209,10 @@ impl qobject::Gifs {
         let Some(info) = self.info.get(&path) else {
             return QString::default();
         };
-        let s = spec(&path, Some(info), fps, width_px(width), true);
-        // "Full" estimates at the video's width.
-        let s = ExportSpec {
-            gif_width: Some(s.gif_width.unwrap_or(info.size.width)),
-            ..s
+        let Some(s) = spec(&path, info, fps, width, true) else {
+            return QString::default();
         };
-        let bytes = recap_media::export::estimate_bytes(&s, false, false);
+        let bytes = recap_media::export::estimate_bytes(&s);
         QString::from(
             format!(
                 "≈ {} · {} frames",
@@ -260,8 +251,10 @@ impl qobject::Gifs {
                 return false;
             }
         };
+        let Some(mut s) = spec(&source, &info, fps, width, loop_forever) else {
+            return false;
+        };
         let dir = context::get().settings.get().files.recordings_path();
-        let mut s = spec(&source, Some(&info), fps, width_px(width), loop_forever);
         s.output = trim::gif_path(&dir, &source);
         let w = s.gif_size(info.size).width;
         let label = format!("{} fps · {w}px", s.gif_fps);

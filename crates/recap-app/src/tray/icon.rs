@@ -138,9 +138,8 @@ mod tests {
 
     #[test]
     fn gradient_starts_purple_at_210_degrees() {
-        // 210° clockwise from up: down and to the left.
-        let a = 210f64.to_radians();
-        assert_eq!(gradient(a.sin(), -a.cos()), STOPS[0].1);
+        // 210° clockwise from up: down and to the left (y grows downwards).
+        assert_eq!(gradient(-0.5, 0.866), STOPS[0].1);
     }
 
     #[test]

@@ -7,9 +7,9 @@ use std::path::PathBuf;
 
 use ashpd::desktop::ResponseError;
 use ashpd::desktop::screenshot::Screenshot;
-use recap_core::{Frame, FrozenDesktop};
+use recap_core::Frame;
 
-use crate::{CaptureBackend, CaptureError, ScreenLayout, split_desktop};
+use crate::{CaptureBackend, CaptureError, Frozen, ScreenLayout, split_desktop};
 
 pub struct PortalBackend {
     runtime: tokio::runtime::Handle,
@@ -40,7 +40,7 @@ impl CaptureBackend for PortalBackend {
         "portal"
     }
 
-    fn freeze(&self, screens: &[ScreenLayout]) -> Result<FrozenDesktop, CaptureError> {
+    fn freeze(&self, screens: &[ScreenLayout]) -> Result<Frozen, CaptureError> {
         if screens.is_empty() {
             return Err(CaptureError::NoScreens);
         }
@@ -52,7 +52,10 @@ impl CaptureBackend for PortalBackend {
         // hand-over, so don't leave it behind.
         let _ = std::fs::remove_file(&path);
         let image = Frame::from_png(&bytes)?;
-        split_desktop(&image, screens)
+        Ok(Frozen {
+            desktop: split_desktop(&image, screens)?,
+            windows: Vec::new(),
+        })
     }
 
     fn screencast(

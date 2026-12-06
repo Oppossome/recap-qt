@@ -6,6 +6,7 @@
 //!
 //! [`WindowRegistry`]: self
 
+use recap_core::settings::SettingsSection;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -169,12 +170,10 @@ fn announce(w: Pin<&mut qobject::Windows>, id: i32) {
     }
 }
 
-/// Open a Trimmer on the video at `path`.
 pub fn open_trimmer(path: PathBuf) {
     open(OpenRequest::Trimmer(TrimmerInput { path }));
 }
 
-/// Open an Editor with `input`.
 pub fn open_editor(input: EditorInput) {
     open(OpenRequest::Editor(input));
 }
@@ -188,11 +187,17 @@ pub fn take(id: i32) -> Option<OpenRequest> {
     taken
 }
 
-/// Open Settings at `section` (empty: where it was). Any thread.
-pub fn open_settings(section: &str) {
-    let section = section.to_owned();
+/// Open Settings at `section` (`None`: where it was). Any thread.
+pub fn open_settings(section: Option<SettingsSection>) {
+    let section = section.map_or("", |s| s.id());
     if let Some(thread) = registry().thread.clone() {
-        let _ = thread.queue(move |w| w.show_settings(QString::from(&section)));
+        // Like `open`: an idle check queued before this must not end the process first.
+        // The window registers itself while `show_settings` is handled.
+        native::job_started();
+        let _ = thread.queue(move |w| {
+            w.show_settings(QString::from(section));
+            native::job_finished();
+        });
     }
 }
 

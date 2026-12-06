@@ -29,7 +29,7 @@ Window {
     width: cardWidth + popRoom
     height: Math.max(1, toastArea.height + list.contentHeight + (gifOpen > 0 ? 60 : 0))
 
-    // Everything is inside `page` so the dev grab (Main.qml) can render it.
+    // Everything is inside `page` so a dev grab (dev/GrabScene.qml) can render it.
     readonly property Item page: page
 
     Component.onCompleted: {
@@ -56,44 +56,12 @@ Window {
             width: parent.width
             height: toast.opacity > 0 ? toast.height + 10 : 0
 
-            Rectangle {
+            Toast {
                 id: toast
-                property string icon: "check"
-                property color iconColor: Theme.green
-
-                function show(text, icon, color) {
-                    label.text = text
-                    toast.icon = icon || "check"
-                    toast.iconColor = color || Theme.green
-                    toast.opacity = 1
-                    hideTimer.restart()
-                }
-
+                anchors.horizontalCenter: undefined
                 x: win.right ? parent.width - width : 0
-                width: Math.min(win.cardWidth, row.implicitWidth + 28)
-                height: 38
-                radius: 10
-                color: Theme.panel
-                border.color: Theme.line2
-                opacity: 0
-                visible: opacity > 0
-                Behavior on opacity { NumberAnimation { duration: 160 } }
-
-                Row {
-                    id: row
-                    anchors.centerIn: parent
-                    spacing: 9
-                    Icon { name: toast.icon; color: toast.iconColor; size: 16; anchors.verticalCenter: parent.verticalCenter }
-                    Text {
-                        id: label
-                        width: Math.min(implicitWidth, win.cardWidth - 28 - 25)
-                        elide: Text.ElideMiddle
-                        color: Theme.text
-                        font.pixelSize: Theme.fontSize
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                }
-                Timer { id: hideTimer; interval: Theme.toastMs; onTriggered: toast.opacity = 0 }
+                y: 0
+                maxWidth: win.cardWidth
             }
         }
 
@@ -190,14 +158,14 @@ Window {
     Connections {
         target: QuickAccess
         function onToast(text, icon, tone) {
-            toast.show(text, icon, tone === "error" ? Theme.red : tone === "info" ? Theme.amber : Theme.green)
+            toast.say(text, icon, tone)
         }
     }
     // Conversions started from these cards.
     Connections {
         target: Gifs
         function onToast(text, icon, tone) {
-            toast.show(text, icon, tone === "error" ? Theme.red : tone === "info" ? Theme.amber : Theme.green)
+            toast.say(text, icon, tone)
         }
     }
 }

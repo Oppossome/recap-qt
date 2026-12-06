@@ -11,9 +11,10 @@ use std::sync::Arc;
 use futures_util::StreamExt;
 use recap_core::settings::{Settings, ShortcutAction, Shortcuts};
 
-use crate::autostart::APP_ID;
+use crate::APP_ID;
+use crate::bridge::daemon::deliver;
+use crate::command::Command;
 use crate::context;
-use crate::daemon::{self, Command};
 
 /// Stable portal ids (`recap-capture-menu`…).
 fn portal_id(action: ShortcutAction) -> &'static str {
@@ -245,7 +246,7 @@ async fn portal(mut rx: Rx, mut pause: Pause) -> Result<(), ashpd::Error> {
                         .into_iter()
                         .find(|x| portal_id(*x) == a.shortcut_id())
                     {
-                        daemon::dispatch(Command::for_shortcut(action));
+                        deliver(Command::for_shortcut(action));
                     }
                 }
                 c = changed.next() => {
@@ -437,6 +438,23 @@ async fn run(kind: &Compositor, args: &[String]) {
 mod tests {
     use super::*;
 
+    /// The desktop keeps the user's bindings under these ids: a renamed one is unbound.
+    #[test]
+    fn portal_ids_are_stable() {
+        let ids: Vec<&str> = ShortcutAction::ALL.into_iter().map(portal_id).collect();
+        assert_eq!(
+            ids,
+            [
+                "capture-menu",
+                "screenshot",
+                "record",
+                "grab-text",
+                "pick-colour",
+                "history"
+            ]
+        );
+    }
+
     #[test]
     fn triggers() {
         assert_eq!(portal_trigger("Super+Shift+R"), "LOGO+SHIFT+r");
@@ -462,7 +480,15 @@ mod tests {
             record: None,
             ..Shortcuts::default()
         };
-        assert_eq!(bound(&unset).len(), 5);
+        let actions: Vec<ShortcutAction> = bound(&unset).into_iter().map(|(a, _)| a).collect();
+        assert!(
+            !actions.contains(&ShortcutAction::Record),
+            "unset: not bound"
+        );
+        let defaults = ShortcutAction::ALL
+            .into_iter()
+            .filter(|a| *a != ShortcutAction::Record && Shortcuts::default().get(*a).is_some());
+        assert!(defaults.into_iter().all(|a| actions.contains(&a)));
     }
 
     #[test]

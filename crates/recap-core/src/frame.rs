@@ -48,7 +48,6 @@ impl Frame {
         Ok(Self { size, data })
     }
 
-    /// A frame filled with one colour.
     pub fn filled(size: PxSize, rgba: [u8; 4]) -> Self {
         let n = size.width as usize * size.height as usize;
         let data: Vec<u8> = rgba.iter().copied().cycle().take(n * 4).collect();
@@ -113,12 +112,11 @@ impl Frame {
     /// that already fit are returned as is (cheap: the pixels are shared).
     pub fn thumbnail(&self, max: PxSize) -> Frame {
         let (w, h) = (self.size.width, self.size.height);
-        if max.is_empty() || self.size.is_empty() || (w <= max.width && h <= max.height) {
+        let fit = self.size.fit_within(max);
+        if fit == self.size {
             return self.clone();
         }
-        let k = (max.width as f64 / w as f64).min(max.height as f64 / h as f64);
-        let tw = ((w as f64 * k).round() as u32).max(1);
-        let th = ((h as f64 * k).round() as u32).max(1);
+        let (tw, th) = (fit.width, fit.height);
         let mut out = Vec::with_capacity(tw as usize * th as usize * 4);
         let stride = self.stride();
         for ty in 0..th {

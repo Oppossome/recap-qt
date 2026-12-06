@@ -21,9 +21,10 @@ use recap_annotate::{
 use recap_beautify::{Aspect, Beautify, Layout, PRESETS};
 use recap_core::selection::CursorHint;
 use recap_core::settings::ImageFormat;
-use recap_core::{Capture, Frame, PxRect, fsutil, naming};
+use recap_core::{Frame, PxRect, naming};
 
 use crate::bridge::{native, windows};
+use crate::captures::{self, Toast};
 use crate::context;
 use crate::controller;
 use crate::qt_painter::{QtPainter, qt_measure};
@@ -293,16 +294,16 @@ impl Default for EditorSessionRust {
             zoom: 100,
             dirty: false,
             cursor_shape: 0,
-            tool: QString::from("arrow"),
-            colour: QString::from("#ff4d5e"),
-            stroke_size: 4,
+            tool: QString::from(Style::default().tool.id()),
+            colour: QString::from(&Style::default().colour.to_hex()),
+            stroke_size: Style::default().size as i32,
             can_undo: false,
             can_redo: false,
             shape_selected: false,
             text_editing: false,
             text_pos: QPointF::default(),
             text_font_px: 16.0,
-            text_colour: QString::from("#ff4d5e"),
+            text_colour: QString::from(&Style::default().colour.to_hex()),
             cropping: false,
             crop_label: QString::default(),
             beautify: b.enabled,
@@ -769,23 +770,17 @@ impl qobject::EditorSession {
             None
         };
         // The clipboard needs the focused window: set it before the window closes.
-        if copy && !self.as_mut().copy_frame(&out) {
+        if copy && let Err(t) = captures::copy_image(&out) {
+            self.as_mut().say(t);
             return false;
         }
-        let size = out.size().label();
         let dest = match &saved {
             Some((p, _)) => p.clone(),
             None => self.planned_path().0,
         };
-        let message = match (copy, saved.is_some()) {
-            (true, true) => format!("Copied {size} · saved to {}", naming::contract_tilde(&dest)),
-            (true, false) => format!("Copied {size} to clipboard"),
-            _ => format!("Saved to {}", naming::contract_tilde(&dest)),
-        };
-        println!("{message}");
+        let toast = captures::done(copy, saved.is_some(), &out.size().label(), &dest);
         self.as_mut().set_dirty(false);
-        let icon = if copy { "check" } else { "save" };
-        finished(out, dest, saved.map(|(_, b)| b), Some((message, icon)));
+        finished(out, dest, saved.map(|(_, b)| b), Some(toast));
         true
     }
 
@@ -796,13 +791,7 @@ impl qobject::EditorSession {
         let Some((dest, bytes)) = self.as_mut().write_file(&out) else {
             return false;
         };
-        let msg = format!(
-            "Saved {} → {}",
-            out.size().label(),
-            naming::contract_tilde(&dest)
-        );
-        println!("{msg}");
-        self.as_mut().toast(qs(&msg), qs("save"), qs("ok"));
+        self.as_mut().say(captures::saved(&dest));
         self.as_mut().set_dirty(false);
         finished(out, dest, Some(bytes), None);
         true
@@ -812,10 +801,11 @@ impl qobject::EditorSession {
         let Some(out) = self.as_mut().composed() else {
             return;
         };
-        if self.as_mut().copy_frame(&out) {
-            let msg = format!("Copied {} to clipboard", out.size().label());
-            self.as_mut().toast(qs(&msg), qs("copy"), qs("ok"));
-        }
+        self.say(captures::copy_image(&out).unwrap_or_else(|t| t));
+    }
+
+    fn say(self: Pin<&mut Self>, t: Toast) {
+        self.toast(qs(&t.text), qs(t.icon), qs(t.tone));
     }
 
     /// `~/Pictures/Recap/<name>-edited.<ext>` (not taken yet) and the extension.
@@ -825,7 +815,7 @@ impl qobject::EditorSession {
         } else {
             "png"
         };
-        let stem = format!("{}-edited", stem_of(&self.name.to_string()));
+        let stem = naming::edited_stem(&stem_of(&self.name.to_string()));
         let dir = context::get().settings.get().files.screenshots_path();
         (naming::unique_path(&dir, &stem, ext), ext)
     }
@@ -842,38 +832,21 @@ impl qobject::EditorSession {
         } else {
             ("PNG", -1)
         };
-        let Some(bytes) = native::encode(out, fmt, quality) else {
-            self.as_mut()
-                .toast(qs("Could not encode the image"), qs("warn"), qs("error"));
-            return None;
-        };
-        if let Err(e) = fsutil::write_atomic(&dest, &bytes) {
-            eprintln!("recap: could not save {}: {e}", dest.display());
-            self.as_mut()
-                .toast(qs(&format!("Could not save: {e}")), qs("warn"), qs("error"));
-            return None;
-        }
-        Some((dest, bytes.len() as u64))
-    }
-
-    /// Put `out` on the clipboard. False, with an error toast, when that fails.
-    fn copy_frame(mut self: Pin<&mut Self>, out: &Frame) -> bool {
-        if native::set_clipboard_image(out) {
-            native::hold_clipboard();
-            true
-        } else {
-            self.as_mut().toast(
-                qs("Could not copy to the clipboard"),
-                qs("warn"),
-                qs("error"),
-            );
-            false
+        let bytes = native::encode(out, fmt, quality).ok_or("could not encode the image");
+        match captures::write(&dest, bytes) {
+            Ok(bytes) => Some((dest, bytes)),
+            Err(t) => {
+                self.as_mut().say(t);
+                None
+            }
         }
     }
 
     /// The gear button and Ctrl+, open Settings at the section for this window.
     fn open_settings(self: Pin<&mut Self>) {
-        crate::bridge::windows::open_settings("annotation");
+        crate::bridge::windows::open_settings(Some(
+            recap_core::settings::SettingsSection::Annotation,
+        ));
     }
 
     // ----- state → properties and scene ------------------------------------------------
@@ -1080,56 +1053,10 @@ impl qobject::EditorSession {
     }
 }
 
-/// An export finished: it goes to Quick access and History like any capture
-/// (architecture §05 › SessionEvent::CaptureFinished). `path` is where it was saved, or,
-/// when it was only copied (`bytes` is `None`), the name it would be saved under.
-/// `toast` goes above the cards, for when the window closes (Done).
-fn finished(
-    frame: Frame,
-    path: PathBuf,
-    bytes: Option<u64>,
-    toast: Option<(String, &'static str)>,
-) {
-    let settings = context::get().settings.get();
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let frame = Arc::new(frame);
-    let card = settings.quick_access.show_after_capture.then(|| {
-        controller::with(|c| {
-            let screen = c.quick_screen();
-            let (id, pushed_out) = c.add_capture(
-                Capture::Image {
-                    path: bytes.map(|_| path.clone()),
-                    frame: frame.clone(),
-                },
-                name.clone(),
-                path.clone(),
-                screen,
-            );
-            crate::bridge::quick_access::discard_files(&pushed_out);
-            if let Some(bytes) = bytes {
-                c.quick_mut(|q| q.mark_saved(id, path.clone(), bytes));
-            }
-            if let Some((text, icon)) = toast {
-                c.push_quick_toast(text, icon);
-            }
-            native::set_cards_shown(true);
-            id
-        })
-    });
-    // Captures that were only copied are kept only if Settings says so.
-    if bytes.is_some() || settings.history.keep_copied {
-        let saved = bytes.map(|b| (path, b));
-        crate::history_jobs::add_screenshot(frame, saved, name, move |entry| {
-            if let Some(card) = card {
-                // Linking happens on the GUI thread, where the controller lives.
-                windows::on_gui_thread(move || {
-                    controller::with(|c| c.quick_mut(|q| q.set_history_id(card, entry)));
-                });
-            }
-        });
-    }
-    windows::capture_finished();
+/// An export finished: it goes to Quick access and History like any capture. `path` is
+/// where it was saved, or, when it was only copied (`bytes` is `None`), the name it would be
+/// saved under. `toast` goes above the cards, for when the window closes (Done).
+fn finished(frame: Frame, path: PathBuf, bytes: Option<u64>, toast: Option<Toast>) {
+    let screen = controller::with(|c| c.quick_screen());
+    captures::screenshot_finished(Arc::new(frame), path, bytes, toast, screen);
 }

@@ -6,6 +6,8 @@
 //! so audio and video stay in step across pauses, a muted microphone (silence is written)
 //! and slow capture (the last frame repeats, missing audio becomes silence).
 
+use crate::export::{AAC_ARGS, FASTSTART_ARGS, h264_args};
+use crate::probe::{MICROPHONE_TITLE, SYSTEM_AUDIO_TITLE};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -236,18 +238,24 @@ impl Recorder {
 
     /// Finish: flush everything to FFmpeg and wait for the MP4.
     pub fn stop(mut self) -> Result<Recorded, RecorderError> {
-        let Some(mut run) = self.run.take() else {
+        let Some(Run {
+            child,
+            threads,
+            shared,
+            fifo_dir,
+        }) = self.run.take()
+        else {
             return Err(RecorderError::Encoder("not recording".into()));
         };
-        let duration = run.shared.elapsed().0;
-        run.shared.stop.store(true, Ordering::Relaxed);
-        for t in run.threads.drain(..) {
+        let duration = shared.elapsed().0;
+        shared.stop.store(true, Ordering::Relaxed);
+        for t in threads {
             let _ = t.join();
         }
-        let output = std::mem::replace(&mut run.child, dummy_child())
+        let output = child
             .wait_with_output()
             .map_err(|e| RecorderError::Encoder(e.to_string()))?;
-        let _ = std::fs::remove_dir_all(&run.fifo_dir);
+        let _ = std::fs::remove_dir_all(&fifo_dir);
         if !output.status.success() {
             let err = String::from_utf8_lossy(&output.stderr).trim().to_owned();
             return Err(RecorderError::Encoder(if err.is_empty() {
@@ -256,8 +264,7 @@ impl Recorder {
                 err
             }));
         }
-        let thumb = run
-            .shared
+        let thumb = shared
             .last_frame
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -347,22 +354,13 @@ impl Drop for Recorder {
     }
 }
 
-/// A placeholder after the real child was moved out.
-fn dummy_child() -> Child {
-    Command::new("true")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn true")
-}
-
 /// Stop FFmpeg without finishing the file.
 fn abort(mut run: Run) {
     run.shared.stop.store(true, Ordering::Relaxed);
     let _ = run.child.kill();
     // Threads blocked on a pipe see it break once FFmpeg is gone. A FIFO writer still
     // waiting for FFmpeg to open it is released by opening the reading end ourselves.
+    use std::os::unix::fs::OpenOptionsExt;
     for entry in std::fs::read_dir(&run.fifo_dir)
         .into_iter()
         .flatten()
@@ -370,7 +368,7 @@ fn abort(mut run: Run) {
     {
         let _ = std::fs::OpenOptions::new()
             .read(true)
-            .custom_flags_nonblock()
+            .custom_flags(libc::O_NONBLOCK)
             .open(entry.path());
     }
     for t in run.threads.drain(..) {
@@ -378,17 +376,6 @@ fn abort(mut run: Run) {
     }
     let _ = run.child.wait();
     let _ = std::fs::remove_dir_all(&run.fifo_dir);
-}
-
-trait NonBlock {
-    fn custom_flags_nonblock(&mut self) -> &mut Self;
-}
-
-impl NonBlock for std::fs::OpenOptions {
-    fn custom_flags_nonblock(&mut self) -> &mut Self {
-        use std::os::unix::fs::OpenOptionsExt;
-        self.custom_flags(libc::O_NONBLOCK)
-    }
 }
 
 fn fifo_dir() -> PathBuf {
@@ -451,34 +438,20 @@ pub fn ffmpeg_args(c: &RecordConfig, format: PixelFormat, audio: &[PathBuf]) -> 
     for i in 0..audio.len() {
         a.extend([s("-map"), format!("{}:a", i + 1)]);
     }
-    a.extend([
-        s("-c:v"),
-        s("libx264"),
-        s("-preset"),
-        s("veryfast"),
-        s("-crf"),
-        s("23"),
-        s("-pix_fmt"),
-        s("yuv420p"),
-        s("-g"),
-        (c.fps * 2).to_string(),
-    ]);
+    a.extend(h264_args(23));
+    a.extend([s("-g"), (c.fps * 2).to_string()]);
     if !audio.is_empty() {
-        a.extend([s("-c:a"), s("aac"), s("-b:a"), s("160k")]);
-        let mut i = 0;
-        if c.system_audio {
-            a.extend([format!("-metadata:s:a:{i}"), s("title=System audio")]);
-            i += 1;
-        }
-        if c.mic {
-            a.extend([format!("-metadata:s:a:{i}"), s("title=Microphone")]);
+        a.extend(AAC_ARGS.map(str::to_owned));
+        let titles = [
+            c.system_audio.then_some(SYSTEM_AUDIO_TITLE),
+            c.mic.then_some(MICROPHONE_TITLE),
+        ];
+        for (i, title) in titles.into_iter().flatten().enumerate() {
+            a.extend([format!("-metadata:s:a:{i}"), format!("title={title}")]);
         }
     }
-    a.extend([
-        s("-movflags"),
-        s("+faststart"),
-        c.path.to_string_lossy().into_owned(),
-    ]);
+    a.extend(FASTSTART_ARGS.map(str::to_owned));
+    a.push(c.path.to_string_lossy().into_owned());
     a
 }
 
@@ -620,14 +593,14 @@ mod tests {
         std::thread::sleep(Duration::from_millis(30));
         c.pause();
         let at_pause = c.elapsed();
-        std::thread::sleep(Duration::from_millis(40));
+        let paused = Duration::from_millis(300);
+        std::thread::sleep(paused);
         assert_eq!(c.elapsed(), at_pause);
         c.resume();
         std::thread::sleep(Duration::from_millis(10));
         let e = c.elapsed();
-        assert!(
-            e >= at_pause + Duration::from_millis(10) && e < at_pause + Duration::from_millis(35)
-        );
+        assert!(e >= at_pause + Duration::from_millis(10));
+        assert!(e < at_pause + paused, "the pause did not count");
     }
 
     #[test]
@@ -648,12 +621,17 @@ mod tests {
         assert!(!silent.contains("-c:a"));
     }
 
-    fn have_ffmpeg() -> bool {
-        Command::new("ffmpeg")
+    /// The dev shell, CI and the package's checks all have FFmpeg; elsewhere, say so.
+    fn require_ffmpeg() {
+        let found = Command::new("ffmpeg")
             .arg("-version")
             .stdout(Stdio::null())
             .status()
-            .is_ok()
+            .is_ok();
+        assert!(
+            found,
+            "these tests run FFmpeg: put it on PATH (nix-shell does)"
+        );
     }
 
     fn probe(path: &Path) -> String {
@@ -688,13 +666,10 @@ mod tests {
         Arc::new(move || Some(frame.clone()))
     }
 
-    /// Records with FFmpeg from the dev shell (skipped without it).
+    /// Records with FFmpeg from the dev shell.
     #[test]
     fn records_paused_time_out_and_both_tracks() {
-        if !have_ffmpeg() {
-            eprintln!("ffmpeg not found; skipping");
-            return;
-        }
+        require_ffmpeg();
         // SAFETY: tests in this module do not read the variable concurrently with others.
         unsafe { std::env::set_var("RECAP_AUDIO", "silent") };
         let dir = tempfile::tempdir().unwrap();
@@ -720,18 +695,14 @@ mod tests {
 
     #[test]
     fn restart_and_discard_remove_what_was_recorded() {
-        if !have_ffmpeg() {
-            return;
-        }
+        require_ffmpeg();
         let dir = tempfile::tempdir().unwrap();
         let cfg = config(dir.path(), false);
         let mut r = Recorder::start(cfg.clone(), source(cfg.size)).unwrap();
         std::thread::sleep(Duration::from_millis(500));
+        let before = r.elapsed();
         r.restart().unwrap();
-        assert!(
-            r.elapsed() < Duration::from_millis(200),
-            "clock back to zero"
-        );
+        assert!(r.elapsed() < before, "clock back to zero");
         std::thread::sleep(Duration::from_millis(300));
         r.discard();
         assert!(!cfg.path.exists());

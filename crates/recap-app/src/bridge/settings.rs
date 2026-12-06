@@ -7,7 +7,7 @@ use std::pin::Pin;
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
-use recap_core::settings::{ColourFormat, Settings, SettingsSection, ShortcutAction};
+use recap_core::settings::{Choice, SettingsSection};
 
 use crate::context;
 
@@ -30,6 +30,9 @@ pub mod qobject {
         #[qproperty(QString, version, READ, CONSTANT)]
         /// Every setting as JSON, keyed like `settings.toml` (`general.launch_at_login`…).
         #[qproperty(QString, values, READ, NOTIFY)]
+        /// What may be offered for each setting, as JSON keyed by dotted path
+        /// (`{"recording.fps": [{"v": 30, "l": "30 fps"}, …], "palette": […], …}`).
+        #[qproperty(QString, choices, READ, CONSTANT)]
         /// `~/.config/recap/settings.toml`.
         #[qproperty(QString, settings_path, READ, CONSTANT)]
         /// Settings fixed by the system configuration (`managed.toml`), as a JSON list of
@@ -100,6 +103,7 @@ pub struct AppSettingsRust {
     colour_format: QString,
     version: QString,
     values: QString,
+    choices: QString,
     settings_path: QString,
     managed: QString,
     system_shortcuts: QString,
@@ -116,6 +120,7 @@ impl Default for AppSettingsRust {
             colour_format: QString::default(),
             version: QString::from(env!("CARGO_PKG_VERSION")),
             values: QString::default(),
+            choices: QString::from(&recap_core::settings::choices().to_string()),
             settings_path: QString::default(),
             managed: QString::default(),
             system_shortcuts: QString::default(),
@@ -182,68 +187,40 @@ impl cxx_qt::Initialize for qobject::AppSettings {
     }
 }
 
-fn colour_format_id(f: ColourFormat) -> &'static str {
-    match f {
-        ColourFormat::Hex => "hex",
-        ColourFormat::Rgb => "rgb",
-        ColourFormat::Hsl => "hsl",
-    }
-}
-
 impl qobject::AppSettings {
-    fn set_system_audio(self: Pin<&mut Self>, value: bool) {
-        self.apply_at("recording.system_audio", |s| {
-            s.recording.system_audio = value;
-        });
+    fn set_system_audio(mut self: Pin<&mut Self>, value: bool) {
+        self.as_mut()
+            .write_or_reject("recording.system_audio", value.into());
     }
 
-    fn set_microphone(self: Pin<&mut Self>, value: bool) {
-        self.apply_at("recording.microphone", |s| s.recording.microphone = value);
+    fn set_microphone(mut self: Pin<&mut Self>, value: bool) {
+        self.as_mut()
+            .write_or_reject("recording.microphone", value.into());
     }
 
-    fn set_toasts(self: Pin<&mut Self>, value: bool) {
-        self.apply_at("general.toasts", |s| s.general.toasts = value);
+    fn set_toasts(mut self: Pin<&mut Self>, value: bool) {
+        self.as_mut()
+            .write_or_reject("general.toasts", value.into());
     }
 
-    fn set_colour_format(self: Pin<&mut Self>, value: QString) {
-        let format = match value.to_string().as_str() {
-            "hex" => ColourFormat::Hex,
-            "rgb" => ColourFormat::Rgb,
-            "hsl" => ColourFormat::Hsl,
-            other => {
-                self.rejected(QString::from(&format!("Unknown colour format {other}")));
-                return;
-            }
-        };
-        self.apply_at("text_colour.colour_format", |s| {
-            s.text_colour.colour_format = format;
-        });
+    fn set_colour_format(mut self: Pin<&mut Self>, value: QString) {
+        self.as_mut()
+            .write_or_reject("text_colour.colour_format", value.to_string().into());
     }
 
-    fn set(mut self: Pin<&mut Self>, path: &QString, json: &QString) -> QString {
-        let store = &context::get().settings;
-        if store.managed().covers(&path.to_string()) {
-            return QString::from(MANAGED_MESSAGE);
-        }
-        let next = match with_value(&store.get(), &path.to_string(), &json.to_string()) {
-            Ok(next) => next,
-            Err(e) => return QString::from(&e),
-        };
-        match store.update(|s| *s = next) {
-            Ok(changed) => {
-                if changed {
-                    self.as_mut().refresh();
-                }
-                QString::default()
-            }
-            Err(e) => QString::from(&clash_message(&path.to_string(), &e)),
-        }
+    fn set(self: Pin<&mut Self>, path: &QString, json: &QString) -> QString {
+        let result = parse(json).and_then(|v| self.write(&path.to_string(), v));
+        QString::from(&result.err().unwrap_or_default())
     }
 
     fn check(&self, path: &QString, json: &QString) -> QString {
         let current = context::get().settings.get();
-        let checked = with_value(&current, &path.to_string(), &json.to_string())
-            .and_then(|next| next.validate().map_err(|e| e.message));
+        let checked = parse(json).and_then(|v| {
+            current
+                .with_value(&path.to_string(), v)
+                .and_then(|next| next.validate())
+                .map_err(|e| e.message)
+        });
         QString::from(checked.err().unwrap_or_default().as_str())
     }
 
@@ -348,16 +325,21 @@ impl qobject::AppSettings {
         }
     }
 
-    /// Change the setting at `path` with `f`, unless the system configuration fixes it.
-    fn apply_at(mut self: Pin<&mut Self>, path: &str, f: impl FnOnce(&mut Settings)) {
-        if context::get().settings.managed().covers(path) {
-            self.as_mut().rejected(QString::from(MANAGED_MESSAGE));
-            return;
+    /// Set the setting at dotted `path`; the error is the message to show.
+    fn write(self: Pin<&mut Self>, path: &str, value: serde_json::Value) -> Result<(), String> {
+        match context::get().settings.set(path, value) {
+            Ok(true) => {
+                self.refresh();
+                Ok(())
+            }
+            Ok(false) => Ok(()),
+            Err(e) => Err(e.message),
         }
-        match context::get().settings.update(f) {
-            Ok(true) => self.refresh(),
-            Ok(false) => {}
-            Err(e) => self.as_mut().rejected(QString::from(&e.message)),
+    }
+
+    fn write_or_reject(mut self: Pin<&mut Self>, path: &str, value: serde_json::Value) {
+        if let Err(message) = self.as_mut().write(path, value) {
+            self.rejected(QString::from(&message));
         }
     }
 
@@ -377,7 +359,7 @@ impl qobject::AppSettings {
             self.as_mut().rust_mut().toasts = s.general.toasts;
             self.as_mut().toasts_changed();
         }
-        let fmt = QString::from(colour_format_id(s.text_colour.colour_format));
+        let fmt = QString::from(&s.text_colour.colour_format.id());
         if self.colour_format != fmt {
             self.as_mut().rust_mut().colour_format = fmt;
             self.as_mut().colour_format_changed();
@@ -390,78 +372,6 @@ impl qobject::AppSettings {
     }
 }
 
-/// Shown when a change touches a setting from `managed.toml` (a NixOS or Home Manager
-/// module, `programs.recap.settings`).
-const MANAGED_MESSAGE: &str = "Set by your system configuration";
-
-/// The store reports a duplicate shortcut on whichever action comes later ("Used by
-/// Record" on `shortcuts.history`). Changing `path`, the user needs the other one named.
-fn clash_message(path: &str, e: &recap_core::settings::Invalid) -> String {
-    let action = |field: &str| -> Option<ShortcutAction> {
-        let key = field.strip_prefix("shortcuts.")?;
-        serde_json::from_value(serde_json::Value::String(key.to_owned())).ok()
-    };
-    match (action(path), action(&e.field)) {
-        (Some(_), Some(other)) if e.field != path => format!("Used by {}", other.label()),
-        _ => e.message.clone(),
-    }
-}
-
-/// `settings` with the value at dotted `path` replaced by `json`. Errors are user-facing.
-fn with_value(settings: &Settings, path: &str, json: &str) -> Result<Settings, String> {
-    let value: serde_json::Value =
-        serde_json::from_str(json).map_err(|e| format!("Not a value: {e}"))?;
-    let mut tree = serde_json::to_value(settings).map_err(|e| e.to_string())?;
-    let pointer = format!("/{}", path.replace('.', "/"));
-    let slot = tree
-        .pointer_mut(&pointer)
-        .ok_or_else(|| format!("Unknown setting {path}"))?;
-    *slot = value;
-    serde_json::from_value(tree).map_err(|e| format!("Not a valid value for {path}: {e}"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use recap_core::settings::{AutoDismiss, ToolKind};
-
-    #[test]
-    fn values_by_path() {
-        let s = Settings::default();
-        let s = with_value(&s, "files.jpg_quality", "80").unwrap();
-        assert_eq!(s.files.jpg_quality, 80);
-        let s = with_value(&s, "quick_access.auto_dismiss", "\"never\"").unwrap();
-        assert_eq!(s.quick_access.auto_dismiss, AutoDismiss::Never);
-        let s = with_value(&s, "annotation.tool", "\"pen\"").unwrap();
-        assert_eq!(s.annotation.tool, ToolKind::Pen);
-        let s = with_value(&s, "shortcuts.record", "\"\"").unwrap();
-        assert_eq!(s.shortcuts.record, None, "an empty shortcut is unset");
-        assert!(with_value(&s, "files.nope", "1").is_err());
-        assert!(with_value(&s, "files.jpg_quality", "\"high\"").is_err());
-    }
-
-    #[test]
-    fn clashes_name_the_other_action() {
-        let s = Settings::default();
-        // Record takes History's keys: the store flags History (it comes later).
-        let next = with_value(&s, "shortcuts.record", "\"Super+Shift+H\"").unwrap();
-        let e = next.validate().unwrap_err();
-        assert_eq!(e.field, "shortcuts.history");
-        assert_eq!(
-            clash_message("shortcuts.record", &e),
-            "Used by Open history"
-        );
-        // History takes Record's: flagged on History itself.
-        let next = with_value(&s, "shortcuts.history", "\"Super+Shift+R\"").unwrap();
-        let e = next.validate().unwrap_err();
-        assert_eq!(clash_message("shortcuts.history", &e), "Used by Record");
-    }
-
-    #[test]
-    fn json_round_trip_keeps_everything() {
-        let s = Settings::default();
-        let json = serde_json::to_string(&s).unwrap();
-        let back: Settings = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, s);
-    }
+fn parse(json: &QString) -> Result<serde_json::Value, String> {
+    serde_json::from_str(&json.to_string()).map_err(|e| format!("Not a value: {e}"))
 }

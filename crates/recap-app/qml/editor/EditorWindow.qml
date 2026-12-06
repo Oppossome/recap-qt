@@ -11,7 +11,7 @@ ApplicationWindow {
     id: win
 
     required property int requestId
-    // Everything is inside `page` so the dev grab (Main.qml) can render it.
+    // Everything is inside `page` so a dev grab (dev/GrabScene.qml) can render it.
     readonly property Item page: page
     // Closing was confirmed (or nothing was unsaved).
     property bool closeConfirmed: false
@@ -388,7 +388,7 @@ ApplicationWindow {
     Connections {
         target: session
         function onToast(text, icon, tone) {
-            toast.show(text, icon, tone === "error" ? Theme.red : tone === "info" ? Theme.amber : Theme.green)
+            toast.say(text, icon, tone)
         }
     }
 }

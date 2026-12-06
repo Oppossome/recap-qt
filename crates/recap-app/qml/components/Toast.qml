@@ -6,6 +6,13 @@ Rectangle {
     id: root
     property string icon: "check"
     property color iconColor: Theme.green
+    // Longer texts are elided in the middle.
+    property real maxWidth: Infinity
+
+    // A toast as the Rust side sends it: `tone` is "ok", "info" or "error".
+    function say(text, icon, tone) {
+        show(text, icon, tone === "error" ? Theme.red : tone === "info" ? Theme.amber : Theme.green)
+    }
 
     function show(text, icon, color) {
         label.text = text
@@ -17,7 +24,7 @@ Rectangle {
 
     anchors.horizontalCenter: parent.horizontalCenter
     y: parent.height - height - 28
-    width: row.implicitWidth + 28
+    width: Math.min(maxWidth, row.implicitWidth + 28)
     height: 38
     radius: 10
     color: Theme.panel
@@ -31,7 +38,14 @@ Rectangle {
         anchors.centerIn: parent
         spacing: 9
         Icon { name: root.icon; color: root.iconColor; size: 16; anchors.verticalCenter: parent.verticalCenter }
-        Text { id: label; color: Theme.text; font.pixelSize: Theme.fontSize; anchors.verticalCenter: parent.verticalCenter }
+        Text {
+            id: label
+            width: Math.min(implicitWidth, root.maxWidth - 28 - 25)
+            elide: Text.ElideMiddle
+            color: Theme.text
+            font.pixelSize: Theme.fontSize
+            anchors.verticalCenter: parent.verticalCenter
+        }
     }
 
     Timer { id: hideTimer; interval: Theme.toastMs; onTriggered: root.state = "" }

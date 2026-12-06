@@ -31,9 +31,9 @@ pub mod ffi {
         #[namespace = "recap"]
         fn set_clipboard_image(rgba: &[u8], width: i32, height: i32) -> bool;
         #[namespace = "recap"]
-        fn set_clipboard_text(text: &QString) -> bool;
+        fn set_clipboard_text(text: &QString);
         #[namespace = "recap"]
-        fn set_clipboard_url(url: &QString) -> bool;
+        fn set_clipboard_url(url: &QString);
         #[namespace = "recap"]
         fn set_input_region(object_name: &QString, x: i32, y: i32, w: i32, h: i32);
         #[namespace = "recap"]

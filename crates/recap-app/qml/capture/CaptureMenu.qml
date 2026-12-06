@@ -159,7 +159,7 @@ Rectangle {
                     spacing: 4
                     Text {
                         text: "Audio"
-                        color: root.recordSelected ? "#ff8592" : Theme.dim
+                        color: root.recordSelected ? Theme.danger : Theme.dim
                         font.pixelSize: 12
                         Layout.rightMargin: 4
                     }

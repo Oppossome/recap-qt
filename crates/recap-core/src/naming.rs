@@ -43,14 +43,14 @@ pub fn now_local() -> DateTime {
     jiff::ZonedDateTime::now().datetime()
 }
 
-/// `<name>-edited.<ext>` for Editor output (FEATURES › 03 › Export).
-pub fn edited_name(original_stem: &str, ext: &str) -> String {
-    format!("{original_stem}-edited.{ext}")
+/// `<name>-edited` for Editor output (FEATURES › 03 › Export).
+pub fn edited_stem(original_stem: &str) -> String {
+    format!("{original_stem}-edited")
 }
 
-/// `<name> (trimmed).<ext>` for Trimmer output (FEATURES › 06 › Export dialog).
-pub fn trimmed_name(original_stem: &str, ext: &str) -> String {
-    format!("{original_stem} (trimmed).{ext}")
+/// `<name> (trimmed)` for Trimmer output (FEATURES › 06 › Export dialog).
+pub fn trimmed_stem(original_stem: &str) -> String {
+    format!("{original_stem} (trimmed)")
 }
 
 /// Pick a path in `dir` for `stem.ext` that does not exist yet, adding ` (2)`, ` (3)`… if needed.
@@ -209,14 +209,8 @@ mod tests {
 
     #[test]
     fn derived_names() {
-        assert_eq!(
-            edited_name("Screenshot x", "png"),
-            "Screenshot x-edited.png"
-        );
-        assert_eq!(
-            trimmed_name("Recording x", "mp4"),
-            "Recording x (trimmed).mp4"
-        );
+        assert_eq!(edited_stem("Screenshot x"), "Screenshot x-edited");
+        assert_eq!(trimmed_stem("Recording x"), "Recording x (trimmed)");
     }
 
     #[test]

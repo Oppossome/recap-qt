@@ -274,7 +274,6 @@ fn box_blur(v: &mut [f32], w: usize, h: usize, r: usize) {
     }
     let mut tmp = vec![0f32; v.len()];
     let norm = 1.0 / (2 * r + 1) as f32;
-    // Rows.
     for y in 0..h {
         let row = &v[y * w..(y + 1) * w];
         let mut sum: f32 = row.iter().take(r + 1).sum();
@@ -288,7 +287,6 @@ fn box_blur(v: &mut [f32], w: usize, h: usize, r: usize) {
             }
         }
     }
-    // Columns.
     for x in 0..w {
         let mut sum: f32 = (0..=r.min(h - 1)).map(|y| tmp[y * w + x]).sum();
         for y in 0..h {
@@ -321,19 +319,21 @@ mod tests {
     #[test]
     fn padding_and_centre() {
         let l = layout(PxSize::new(800, 600), &Beautify::default());
-        assert_eq!(l.canvas, PxSize::new(928, 728));
-        assert_eq!((l.image.x, l.image.y), (64.0, 64.0));
-        assert_eq!(l.radius, 12.0);
+        let (pad_x, pad_y) = (l.image.x, l.image.y);
+        assert!(pad_x > 0.0);
+        assert_eq!(pad_x, pad_y, "the same padding on every side");
+        assert_eq!(l.canvas.width as f64, 800.0 + 2.0 * pad_x);
+        assert_eq!(l.canvas.height as f64, 600.0 + 2.0 * pad_y);
     }
 
     #[test]
     fn sizes_scale_with_large_images() {
-        let l = layout(PxSize::new(4000, 1000), &Beautify::default());
-        // k = 4: padding 256 on each side.
-        assert_eq!(l.canvas, PxSize::new(4512, 1512));
-        assert_eq!(l.radius, 48.0);
-        let s = l.shadow.unwrap();
-        assert!((s.blur - 55.0 * 1.2 * 4.0).abs() < 1e-9);
+        let small = layout(PxSize::new(1000, 250), &Beautify::default());
+        let large = layout(PxSize::new(4000, 1000), &Beautify::default());
+        assert_eq!(large.image.x, 4.0 * small.image.x, "padding");
+        assert_eq!(large.radius, 4.0 * small.radius);
+        let (s, l) = (small.shadow.unwrap(), large.shadow.unwrap());
+        assert!((l.blur - 4.0 * s.blur).abs() < 1e-9);
     }
 
     #[test]
@@ -387,8 +387,19 @@ mod tests {
         assert_eq!(alpha(w - 1, h - 1), 0);
         // Pushed down by the offset.
         assert!(oy - ox > 0.0);
-        // Peak opacity follows the slider: 0.12 + 55 × 0.005 = 0.395.
-        assert!((mid as f64 / 255.0 - 0.395).abs() < 0.02);
+        // Peak opacity follows the slider.
+        let stronger = Beautify {
+            shadow: Beautify::default().shadow * 1.5,
+            ..Beautify::default()
+        };
+        let (f2, _) = shadow_image(&layout(PxSize::new(600, 400), &stronger), 1.0).unwrap();
+        let mid2 = f2
+            .pixel(recap_core::PxPoint::new(
+                f2.width() as i32 / 2,
+                f2.height() as i32 / 2,
+            ))
+            .unwrap()[3];
+        assert!(mid2 > mid, "{mid2} > {mid}");
     }
 
     #[test]

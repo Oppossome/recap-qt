@@ -137,11 +137,7 @@ impl KWinSource {
         *bus.waiting.lock().unwrap_or_else(|e| e.into_inner()) = Some((token.clone(), tx));
 
         let file = script_file()?;
-        let source = SCRIPT_SOURCE
-            .replace("@SERVICE@", &service)
-            .replace("@PATH@", RECEIVER_PATH)
-            .replace("@TOKEN@", &token);
-        std::fs::write(&file, source)
+        std::fs::write(&file, script(&service, &token))
             .map_err(|e| CaptureError::Windows(format!("{}: {e}", file.display())))?;
         let plugin = format!("recap-snap-{}", std::process::id());
 
@@ -276,6 +272,14 @@ pub fn parse(json: &Value) -> Vec<ListedWindow> {
         .collect()
 }
 
+/// The KWin script that answers `service` at [`RECEIVER_PATH`] with `token`.
+fn script(service: &str, token: &str) -> String {
+    SCRIPT_SOURCE
+        .replace("@SERVICE@", service)
+        .replace("@PATH@", RECEIVER_PATH)
+        .replace("@TOKEN@", token)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,10 +300,7 @@ mod tests {
 
     #[test]
     fn script_has_every_placeholder_filled() {
-        let s = SCRIPT_SOURCE
-            .replace("@SERVICE@", ":1.42")
-            .replace("@PATH@", RECEIVER_PATH)
-            .replace("@TOKEN@", "1-1");
+        let s = script(":1.42", "1-1");
         assert!(!s.contains('@'), "{s}");
         assert!(s.contains(r#"callDBus(":1.42", "/org/recap/SnapWindows""#));
     }

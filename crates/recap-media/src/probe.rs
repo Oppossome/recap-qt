@@ -16,6 +16,10 @@ pub enum ProbeError {
     Read(PathBuf, String),
 }
 
+/// Titles of the audio tracks Recap records, in the order it writes them.
+pub const SYSTEM_AUDIO_TITLE: &str = "System audio";
+pub const MICROPHONE_TITLE: &str = "Microphone";
+
 /// One audio track of a recording, in file order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioTrack {
@@ -27,6 +31,15 @@ pub struct AudioTrack {
 }
 
 impl AudioTrack {
+    /// A track of a file whose tracks are titled.
+    pub fn titled(index: usize, title: &str) -> Self {
+        Self {
+            index,
+            mic: title.eq_ignore_ascii_case(MICROPHONE_TITLE),
+            title: title.to_owned(),
+        }
+    }
+
     /// The microphone track. Recap's own tracks are titled; in untitled files the second
     /// track is taken to be the microphone.
     pub fn is_mic(&self) -> bool {
@@ -97,14 +110,13 @@ pub fn parse_probe(json: &str, bytes: u64) -> Option<MediaInfo> {
     let audio = titles
         .into_iter()
         .enumerate()
-        .map(|(index, title)| AudioTrack {
-            index,
-            mic: if titled {
-                title.eq_ignore_ascii_case("microphone")
-            } else {
-                index == 1
+        .map(|(index, title)| match titled {
+            true => AudioTrack::titled(index, &title),
+            false => AudioTrack {
+                index,
+                mic: index == 1,
+                title,
             },
-            title,
         })
         .collect();
     Some(MediaInfo {

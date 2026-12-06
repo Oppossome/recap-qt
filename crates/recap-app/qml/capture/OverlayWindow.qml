@@ -18,7 +18,7 @@ ApplicationWindow {
             && Overlay.activeScreen === index)
     readonly property bool recordingLive: recording && ["live", "paused", "saving"].indexOf(Overlay.recPhase) >= 0
     readonly property bool isFocusScreen: Overlay.focusScreen === index
-    // Everything is inside `page` so the dev grab (Main.qml) can render it.
+    // Everything is inside `page` so a dev grab (dev/GrabScene.qml) can render it.
     readonly property Item page: page
 
     screen: modelData
@@ -66,10 +66,6 @@ ApplicationWindow {
     onIsFocusScreenChanged: activate()
     onRecordingLiveChanged: activate()
 
-    function notBuilt(what) {
-        toast.show(what + " is not built yet", "info", Theme.amber)
-    }
-
     Item {
         id: page
         anchors.fill: parent
@@ -89,7 +85,7 @@ ApplicationWindow {
         // Capture menu: every screen dimmed, the menu on the one with the pointer.
         Rectangle {
             anchors.fill: parent
-            color: Qt.rgba(6 / 255, 8 / 255, 14 / 255, 0.48)
+            color: Theme.overlayDim(0.48)
             visible: Overlay.state === "menu"
         }
 
@@ -137,7 +133,6 @@ ApplicationWindow {
             visible: Overlay.state === "screenshot"
             enabled: visible
             onVisibleChanged: if (visible) forceActiveFocus()
-            onNotBuilt: (what) => win.notBuilt(what)
         }
 
         // The menu follows the pointer between screens.
@@ -156,13 +151,13 @@ ApplicationWindow {
         target: Overlay
         function onToast(text, icon, tone) {
             if (win.isFocusScreen)
-                toast.show(text, icon, tone === "error" ? Theme.red : tone === "info" ? Theme.amber : Theme.green)
+                toast.say(text, icon, tone)
         }
         // A problem found at start-up (a broken settings file) shows once, on the menu.
         function onStateChanged() {
             if (Overlay.state !== "menu" || Overlay.menuScreen !== win.index) return
             const warning = Daemon.takeStartupWarning()
-            if (warning !== "") toast.show(warning, "warn", Theme.amber)
+            if (warning !== "") toast.say(warning, "warn", "info")
         }
     }
 
@@ -170,7 +165,7 @@ ApplicationWindow {
         target: AppSettings
         function onRejected(message) {
             if (win.isFocusScreen)
-                toast.show(message, "warn", Theme.red)
+                toast.say(message, "warn", "error")
         }
     }
 }

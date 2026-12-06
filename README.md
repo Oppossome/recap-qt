@@ -149,6 +149,8 @@ Commands:
   stop               stop the recording in progress
   daemon             run the background service (started on demand)
   quit               stop the background service
+  help               show this help
+  version            show the version
 ```
 
 ## Development

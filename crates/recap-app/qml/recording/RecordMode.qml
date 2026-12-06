@@ -23,8 +23,8 @@ Item {
     readonly property rect sel: Overlay.selection
     readonly property rect hole: mine ? sel : hovering ? Overlay.hoverRect : Qt.rect(0, 0, 0, 0)
     readonly property color red: "#ff4d5e"
-    readonly property color tint: "#ff7a87"
-    readonly property color dim: Qt.rgba(6 / 255, 8 / 255, 14 / 255, 0.45)
+    readonly property color tint: Theme.modes.record.tint
+    readonly property color dim: Theme.overlayDim(0.45)
 
     Keys.onPressed: (e) => {
         const ctrl = e.modifiers & Qt.ControlModifier
@@ -43,16 +43,7 @@ Item {
     }
 
     // Dim outside the area while choosing and counting down.
-    Item {
-        anchors.fill: parent
-        visible: mode.choosing || mode.counting
-        readonly property rect h: mode.hole
-        readonly property bool none: h.width <= 0 || h.height <= 0
-        Rectangle { color: mode.dim; width: parent.width; height: parent.none ? parent.height : parent.h.y }
-        Rectangle { visible: !parent.none; color: mode.dim; y: parent.h.y + parent.h.height; width: parent.width; height: parent.height - y }
-        Rectangle { visible: !parent.none; color: mode.dim; y: parent.h.y; width: parent.h.x; height: parent.h.height }
-        Rectangle { visible: !parent.none; color: mode.dim; x: parent.h.x + parent.h.width; y: parent.h.y; width: parent.width - x; height: parent.h.height }
-    }
+    DimMask { anchors.fill: parent; visible: mode.choosing || mode.counting; hole: mode.hole; color: mode.dim }
 
     // Choosing: crosshair guides, the window under the pointer, the dragged area.
     Item {
@@ -136,7 +127,6 @@ Item {
                 dashOffset: border.offset
                 PathRectangle { x: 0; y: 0; width: border.width; height: border.height }
             }
-            // Corner brackets.
             ShapePath {
                 id: brackets
                 readonly property real l: Math.min(22, border.width / 4, border.height / 4)

@@ -5,10 +5,12 @@ use qt_build_utils::{QResource, QResourceFile, QResources};
 
 const QML_FILES: &[&str] = &[
     "qml/Main.qml",
+    "qml/dev/GrabScene.qml",
     "qml/components/Icon.qml",
     "qml/components/IconButton.qml",
     "qml/components/Kbd.qml",
     "qml/components/Toast.qml",
+    "qml/components/DimMask.qml",
     "qml/components/HintBar.qml",
     "qml/components/SizeLabel.qml",
     "qml/components/CaptureCard.qml",

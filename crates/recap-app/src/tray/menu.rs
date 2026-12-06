@@ -9,7 +9,8 @@ use recap_core::settings::{ShortcutAction, Shortcuts};
 use zbus::object_server::SignalEmitter;
 use zbus::{OwnedVariant, Type, Variant};
 
-use crate::daemon::{self, Command};
+use crate::bridge::daemon::deliver;
+use crate::command::Command;
 
 /// What the tray shows besides the menu.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -50,68 +51,52 @@ impl Entry {
     }
 }
 
+/// History does not open over a recording: the menu greys it out, a middle click does
+/// nothing.
+pub fn history_available(state: &TrayState) -> bool {
+    state.recording.is_none()
+}
+
 /// The menu for these shortcuts and this state. While recording, Stop replaces the capture
-/// items, and History is greyed out (it does not open over a recording).
+/// items. An item for a shortcut action does what that shortcut does and shows its keys.
 pub fn menu(shortcuts: &Shortcuts, state: &TrayState) -> Vec<Entry> {
-    let item = |id, label, action: Option<ShortcutAction>, command| {
+    let item = |id, label, command| {
         Entry::Item(Item {
             id,
             label,
-            shortcut: action.and_then(|a| shortcuts.get(a)).map(str::to_owned),
+            shortcut: None,
             enabled: true,
             command,
         })
     };
-    let recording = state.recording.is_some();
+    let action = |id, label, action: ShortcutAction| {
+        Entry::Item(Item {
+            id,
+            label,
+            shortcut: shortcuts.get(action).map(str::to_owned),
+            enabled: true,
+            command: Command::for_shortcut(action),
+        })
+    };
     let mut out = Vec::new();
-    if recording {
-        out.push(item(10, "Stop recording", None, Command::StopRecording));
+    if state.recording.is_some() {
+        out.push(item(10, "Stop recording", Command::StopRecording));
     } else {
-        out.push(item(
-            1,
-            "Capture…",
-            Some(ShortcutAction::CaptureMenu),
-            Command::Capture(None),
-        ));
-        out.push(item(
-            2,
-            "Screenshot",
-            Some(ShortcutAction::Screenshot),
-            Command::Capture(Some("screenshot")),
-        ));
-        out.push(item(
-            3,
-            "Record",
-            Some(ShortcutAction::Record),
-            Command::Capture(Some("record")),
-        ));
-        out.push(item(
-            4,
-            "Grab text",
-            Some(ShortcutAction::GrabText),
-            Command::Capture(Some("ocr")),
-        ));
-        out.push(item(
-            5,
-            "Pick colour",
-            Some(ShortcutAction::PickColour),
-            Command::Capture(Some("colour")),
-        ));
+        out.push(action(1, "Capture…", ShortcutAction::CaptureMenu));
+        out.push(action(2, "Screenshot", ShortcutAction::Screenshot));
+        out.push(action(3, "Record", ShortcutAction::Record));
+        out.push(action(4, "Grab text", ShortcutAction::GrabText));
+        out.push(action(5, "Pick colour", ShortcutAction::PickColour));
     }
     out.push(Entry::Separator(100));
-    let mut history = item(
-        20,
-        "History",
-        Some(ShortcutAction::History),
-        Command::History,
-    );
+    let mut history = action(20, "History", ShortcutAction::History);
     if let Entry::Item(i) = &mut history {
-        i.enabled = !recording;
+        i.enabled = history_available(state);
     }
     out.push(history);
-    out.push(item(21, "Settings…", None, Command::Settings(None)));
+    out.push(item(21, "Settings…", Command::Settings(None)));
     out.push(Entry::Separator(101));
-    out.push(item(30, "Quit Recap", None, Command::Quit));
+    out.push(item(30, "Quit Recap", Command::Quit));
     out
 }
 
@@ -269,14 +254,15 @@ impl DbusMenu {
 fn dispatch_after(delay: Duration, cmd: Command) {
     crate::context::get().runtime.spawn(async move {
         tokio::time::sleep(delay).await;
-        daemon::dispatch(cmd);
+        deliver(cmd);
     });
 }
 
-/// Captures wait for the menu to be gone from the screen; everything else runs at once.
+/// Commands that freeze the screens wait for the menu to be gone from them; everything
+/// else runs at once.
 fn click(clicks: &Arc<Mutex<Clicks>>, cmd: Command) {
-    if !matches!(cmd, Command::Capture(_)) {
-        daemon::dispatch(cmd);
+    if !cmd.freezes_screens() {
+        deliver(cmd);
         return;
     }
     let mut c = clicks.lock().unwrap_or_else(|e| e.into_inner());
@@ -295,7 +281,7 @@ fn click(clicks: &Arc<Mutex<Clicks>>, cmd: Command) {
         if c.pending.as_ref().is_some_and(|(_, t)| *t == token)
             && let Some((cmd, _)) = c.pending.take()
         {
-            daemon::dispatch(cmd);
+            deliver(cmd);
         }
     });
 }
@@ -523,9 +509,12 @@ mod tests {
                 paused: false,
             }),
         };
-        assert_eq!(
-            menu.set_entries(super::menu(&Shortcuts::default(), &rec)),
-            Some(2)
-        );
+        let first = menu
+            .set_entries(super::menu(&Shortcuts::default(), &rec))
+            .expect("a change bumps the revision");
+        let second = menu
+            .set_entries(super::menu(&Shortcuts::default(), &TrayState::default()))
+            .expect("a change bumps the revision");
+        assert!(second > first);
     }
 }

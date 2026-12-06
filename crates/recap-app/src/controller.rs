@@ -26,6 +26,7 @@ use recap_core::selection::{CursorHint, Phase, RegionSelect, SnapWindow};
 use recap_core::{Capture, Frame, FrozenDesktop, PxPoint, PxRect, PxSize};
 use recap_ocr::OcrResult;
 
+use crate::command::Mode;
 use crate::recording::{RecPhase, RecordSession};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,36 +53,6 @@ impl OverlayState {
             OverlayState::Ocr => "ocr",
             OverlayState::Colour => "colour",
             OverlayState::Record => "record",
-        }
-    }
-}
-
-/// A mode card in the Capture menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    Screenshot,
-    Record,
-    Ocr,
-    Colour,
-}
-
-impl Mode {
-    pub fn from_id(id: &str) -> Option<Mode> {
-        Some(match id {
-            "screenshot" => Mode::Screenshot,
-            "record" => Mode::Record,
-            "ocr" => Mode::Ocr,
-            "colour" => Mode::Colour,
-            _ => return None,
-        })
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Mode::Screenshot => "Screenshot",
-            Mode::Record => "Recording",
-            Mode::Ocr => "Grab text",
-            Mode::Colour => "Pick colour",
         }
     }
 }
@@ -143,7 +114,7 @@ pub struct AppController {
     measure: fn() -> Box<dyn TextMeasure>,
     quick: QuickAccessList,
     quick_screen: usize,
-    quick_toast: Option<(String, &'static str)>,
+    quick_toast: Option<crate::captures::Toast>,
     ocr: OcrSelect,
     record: RecordSession,
     /// Windows reported at the last freeze, global device px (snapping while recording).
@@ -285,7 +256,7 @@ impl AppController {
         self.record = RecordSession::new();
     }
 
-    /// A mode card was chosen. Returns false for modes that are not built yet.
+    /// A mode card was chosen. Returns false when the Capture menu is not showing.
     pub fn choose_mode(&mut self, mode: Mode) -> bool {
         if self.state != OverlayState::Menu {
             return false;
@@ -472,7 +443,6 @@ impl AppController {
         }
     }
 
-    /// The pointer shape for `screen`.
     pub fn cursor(&self, screen: usize) -> CursorHint {
         let Some(s) = self.selects.get(screen) else {
             return CursorHint::Arrow;
@@ -708,11 +678,11 @@ impl AppController {
     }
 
     /// A toast for Quick access to show: the overlay that took the capture is gone by then.
-    pub fn push_quick_toast(&mut self, text: String, icon: &'static str) {
-        self.quick_toast = Some((text, icon));
+    pub fn push_quick_toast(&mut self, toast: crate::captures::Toast) {
+        self.quick_toast = Some(toast);
     }
 
-    pub fn take_quick_toast(&mut self) -> Option<(String, &'static str)> {
+    pub fn take_quick_toast(&mut self) -> Option<crate::captures::Toast> {
         self.quick_toast.take()
     }
 
@@ -1114,8 +1084,9 @@ mod tests {
         assert!(pushed_out.is_empty());
         assert_eq!(c.quick_screen(), 1);
         assert_eq!(c.quick().get(id).unwrap().name, "Shot.png");
-        c.push_quick_toast("Copied".into(), "check");
-        assert_eq!(c.take_quick_toast(), Some(("Copied".into(), "check")));
+        let t = crate::captures::Toast::ok("Copied", "check");
+        c.push_quick_toast(t.clone());
+        assert_eq!(c.take_quick_toast(), Some(t));
         assert_eq!(c.take_quick_toast(), None);
     }
 

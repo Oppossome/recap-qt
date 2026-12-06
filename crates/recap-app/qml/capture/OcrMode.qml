@@ -15,8 +15,8 @@ Item {
     readonly property rect r: Overlay.ocrRect
     readonly property bool done: mine && Overlay.ocrState === "done"
     readonly property bool found: done && Overlay.ocrLineCount > 0
-    readonly property color tint: "#6cc4ff"
-    readonly property color dim: Qt.rgba(6 / 255, 8 / 255, 14 / 255, 0.55)
+    readonly property color tint: Theme.modes.ocr.tint
+    readonly property color dim: Theme.overlayDim(0.55)
 
     Keys.onPressed: (e) => {
         if (e.key === Qt.Key_Escape) {
@@ -25,15 +25,7 @@ Item {
         }
     }
 
-    // Dim everything outside the region.
-    Item {
-        anchors.fill: parent
-        readonly property bool none: !mode.mine || mode.r.width <= 0
-        Rectangle { color: mode.dim; width: parent.width; height: parent.none ? parent.height : mode.r.y }
-        Rectangle { visible: !parent.none; color: mode.dim; y: mode.r.y + mode.r.height; width: parent.width; height: parent.height - y }
-        Rectangle { visible: !parent.none; color: mode.dim; y: mode.r.y; width: mode.r.x; height: mode.r.height }
-        Rectangle { visible: !parent.none; color: mode.dim; x: mode.r.x + mode.r.width; y: mode.r.y; width: parent.width - x; height: mode.r.height }
-    }
+    DimMask { anchors.fill: parent; hole: mode.mine ? mode.r : Qt.rect(0, 0, 0, 0); color: mode.dim }
 
     MouseArea {
         anchors.fill: parent
