@@ -90,12 +90,16 @@ jobs:
             timeout 30 ./target/debug/recap --grab /tmp/recap-pin.png pin'
           test -s /tmp/recap-pin.png
       - name: Daemon
+        # A D-Bus hang would otherwise run until the job's 6 h limit.
+        timeout-minutes: 3
         run: |
           # A private session bus that starts no services: the CLI starts the daemon, a
           # second daemon is refused, quit ends it. Nothing changed, so no settings.toml.
+          # The receive rule is needed: without it the bus drops its own replies (even the
+          # one to Hello), and the CLI waits for them forever.
           printf '%s\n' '<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>' \
             '<auth>EXTERNAL</auth><policy context="default"><allow send_destination="*"/>' \
-            '<allow own="*"/></policy></busconfig>' > /tmp/recap-bus.conf
+            '<allow receive_sender="*"/><allow own="*"/></policy></busconfig>' > /tmp/recap-bus.conf
           nix-shell --run 'HOME=/tmp/recap-d XDG_CONFIG_HOME=/tmp/recap-d/config XDG_DATA_HOME=/tmp/recap-d/data \
             RECAP_BACKEND=test QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
             dbus-run-session --config-file=/tmp/recap-bus.conf -- sh -ec \

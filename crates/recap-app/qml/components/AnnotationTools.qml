@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic
 import Recap
 
 // Annotation tools, colour & stroke, undo / redo: the toolbar `annotate.js` builds
@@ -93,12 +94,23 @@ Grid {
             }
         }
 
-        StylePopover {
-            id: pop
-            target: root.target
+        // In a Popup so it is drawn and hit-tested in the window's overlay layer. As a plain
+        // child it sits outside the button's bounds, and Qt stops delivering clicks to it
+        // once the button has later siblings (undo / redo): they fell through to the canvas.
+        Popup {
+            id: popup
+            visible: pop.open
+            closePolicy: Popup.NoAutoClose
+            padding: 0
+            background: null
             x: root.popDirection === "right" ? parent.width + 17 : (parent.width - width) / 2
             y: root.popDirection === "right" ? -8
                 : root.popDirection === "up" ? -height - 17 : parent.height + 17
+
+            contentItem: StylePopover {
+                id: pop
+                target: root.target
+            }
         }
     }
 

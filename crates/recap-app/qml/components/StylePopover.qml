@@ -17,10 +17,10 @@ Rectangle {
     readonly property var sizes: [{ v: 2, l: "Thin" }, { v: 4, l: "Medium" }, { v: 8, l: "Thick" }]
     readonly property bool customColour: colours.indexOf(pop.target.colour) < 0
 
-    visible: open
     onOpenChanged: if (!open) customOpen = false
-    width: 220
-    height: column.implicitHeight + 24
+    // Implicit: the Popup that holds this (AnnotationTools) sizes itself from these.
+    implicitWidth: 220
+    implicitHeight: column.implicitHeight + 24
     radius: Theme.radius
     color: Theme.panelSolid
     border.color: Theme.line

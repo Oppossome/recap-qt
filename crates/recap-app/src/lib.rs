@@ -26,6 +26,7 @@ use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 
 /// The whole program: parse the arguments, then run a CLI command or the Qt process.
 pub fn run() {
+    use_portal_dialogs();
     // As a library, the linker would drop the bridges' registration unless something here
     // refers to it (cxx-qt › building a library used by a binary).
     cxx_qt::init_crate!(cxx_qt_lib);
@@ -105,4 +106,18 @@ pub fn run() {
     let code = app.as_mut().map(|app| app.exec()).unwrap_or(1);
     ctx.shutdown();
     std::process::exit(code);
+}
+
+/// Make QML's `FileDialog`/`FolderDialog` open the system file chooser.
+///
+/// Qt only uses a native dialog when the platform theme offers one, and the desktop themes
+/// mostly don't for a QGuiApplication (Plasma's needs QApplication; sway etc. have none), so
+/// Qt falls back to its own QML-drawn dialog. The `xdgdesktopportal` theme opens the
+/// FileChooser portal instead, and keeps the desktop's theme for everything else. Without a
+/// FileChooser portal Qt falls back as before. A theme the user chose is left alone.
+fn use_portal_dialogs() {
+    if std::env::var_os("QT_QPA_PLATFORMTHEME").is_none_or(|v| v.is_empty()) {
+        // SAFETY: first thing in `run`, before any other thread exists.
+        unsafe { std::env::set_var("QT_QPA_PLATFORMTHEME", "xdgdesktopportal") };
+    }
 }
