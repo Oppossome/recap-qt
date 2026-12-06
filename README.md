@@ -30,7 +30,7 @@ A screenshot, screen recording and annotation tool for Linux, built with Rust an
 
 Recap targets Wayland desktops. It captures the screen through xdg-desktop-portal and PipeWire.
 
-**Nix** (flake or `nix-build`):
+**Nix** (flake or `nix-build`; to add it to your NixOS or Home Manager config, see [In your own flake](#in-your-own-flake)):
 
 ```sh
 nix run github:Oppossome/recap-qt          # try it
@@ -46,6 +46,55 @@ flatpak run org.recap.Recap
 ```
 
 In the Flatpak on Sway, Recap can't bind keys from its sandbox: Settings › Shortcuts shows the `bindsym` lines to add to your Sway config instead.
+
+### In your own flake
+
+Add Recap as an input:
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    recap = {
+      url = "github:Oppossome/recap-qt";
+      # Build against your nixpkgs, so Recap shares your Qt. Leave it out to keep Recap's own pin.
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+}
+```
+
+Then enable it with the module for your setup. There is no binary cache, so the first build compiles Recap from source.
+
+**NixOS** installs the package and registers its D-Bus service:
+
+```nix
+nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
+  modules = [
+    ./configuration.nix
+    recap.nixosModules.default
+    { programs.recap.enable = true; }
+  ];
+};
+```
+
+Screen capture also needs `xdg.portal` (with your desktop's backend) and `services.pipewire`. KDE Plasma and GNOME turn both on. On other setups the module prints a warning while either is off.
+
+**Home Manager** does the same for one user:
+
+```nix
+homeConfigurations.me = home-manager.lib.homeManagerConfiguration {
+  # …
+  modules = [
+    recap.homeManagerModules.default   # also exported as recap.homeModules.default
+    { programs.recap.enable = true; }
+  ];
+};
+```
+
+Both modules take `programs.recap.package` to swap in another build. Without a module, add `recap.packages.${pkgs.stdenv.hostPlatform.system}.default` to `environment.systemPackages` or `home.packages`, or apply `recap.overlays.default` to get `pkgs.recap`.
+
+To start Recap at login, turn on Settings › General › **Launch Recap at login**. Its autostart entry runs the `recap` on your `PATH`, so it keeps working after updates.
 
 ## Building
 

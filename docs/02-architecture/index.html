@@ -286,7 +286,7 @@
 │           └── history/       <span class="c"># HistorySheet (08)</span>
 ├── assets/icons/              <span class="c"># SVGs ported from docs/01-design/ui.js</span>
 ├── packaging/                 <span class="c"># desktop files, D-Bus service, metainfo; flatpak/ manifest + cargo-sources.json</span>
-├── nix/                       <span class="c"># package.nix (the derivation), deps.nix (shared with shell.nix)</span>
+├── nix/                       <span class="c"># package.nix (the derivation), deps.nix (shared with shell.nix), NixOS + Home Manager modules</span>
 ├── default.nix, flake.nix     <span class="c"># wrappers around nix/package.nix</span>
 ├── docs/
 │   ├── 01-design/             <span class="c"># mockups + FEATURES.md (reference)</span>
@@ -564,7 +564,7 @@
 
     <h4>Nix</h4>
     <ul>
-      <li><b>One derivation</b>, <code>nix/package.nix</code>, written for <code>callPackage</code>, so it could go into nixpkgs unchanged. <code>default.nix</code> (<code>nix-build</code>) and <code>flake.nix</code> (<code>packages.default</code>, <code>apps.default</code>, <code>overlays.default</code>, <code>devShells.default</code> = <code>shell.nix</code>) are thin wrappers around it.</li>
+      <li><b>One derivation</b>, <code>nix/package.nix</code>, written for <code>callPackage</code>, so it could go into nixpkgs unchanged. <code>default.nix</code> (<code>nix-build</code>) and <code>flake.nix</code> (<code>packages.default</code>, <code>apps.default</code>, <code>overlays.default</code>, <code>devShells.default</code> = <code>shell.nix</code>, plus the modules below) are thin wrappers around it.</li>
       <li><b><code>rustPlatform.buildRustPackage</code></b> with <code>cargoLock.lockFile = ../Cargo.lock</code>: there are no git dependencies, so no output hashes to maintain. <code>cargoBuildFlags = ["-p" "recap"]</code> (the package in <code>crates/recap-app</code>). The source is a <code>lib.fileset</code> of what the build reads, so editing <code>docs/</code> does not rebuild.</li>
       <li><b>Build environment</b> as in <code>shell.nix</code>: the merged <code>qt.env</code> for <code>QMAKE</code> (cxx-qt asks qmake for every module), <code>LIBCLANG_PATH</code>, and <code>LAYER_SHELL_QT_INCLUDE</code>/<code>_LIB</code>, so layer shell is <b>always</b> linked in the package. To keep the two from drifting, the shared lists (inputs, env) live in <code>nix/deps.nix</code> and <code>shell.nix</code> imports it.</li>
       <li><b><code>wrapQtAppsHook</code></b> sets <code>QT_PLUGIN_PATH</code> and <code>QML2_IMPORT_PATH</code> (qtwayland, qtsvg, qtmultimedia, layer-shell-qt), which <code>shell.nix</code> does by hand for <code>cargo run</code>. <code>qtWrapperArgs</code> add:
@@ -576,7 +576,7 @@
       </li>
       <li><b>Autostart path.</b> Today the autostart entry's <code>Exec</code> is <code>current_exe()</code>. Under Nix that is <code>/nix/store/…-recap/bin/.recap-wrapped</code>: it skips the wrapper (no Qt plugins, no ffmpeg) and points at a store path that a later update garbage-collects. So the autostart entry and the Sway/Hyprland key bindings run <code>install::exec()</code>: <code>$RECAP_EXEC</code> when set, <code>current_exe()</code> otherwise. The wrapper sets it to <code>recap</code>, found on <code>PATH</code> at login through the user's profile.</li>
       <li><b>Tests in the build.</b> <code>checkPhase</code> runs <code>cargo test --workspace</code> with <code>QT_QPA_PLATFORM=offscreen</code>; the integration tests already start their own private <code>dbus-daemon</code> and scratch <code>HOME</code>, which fits the Nix sandbox. Live tests stay <code>#[ignore]</code>.</li>
-      <li><b>Not in scope:</b> a NixOS or home-manager module. Settings stay in <code>settings.toml</code>, written by Recap.</li>
+      <li><b>Modules for someone else's flake.</b> <code>nixosModules.default</code> (<code>nix/nixos-module.nix</code>) and <code>homeManagerModules.default</code> (<code>nix/home-module.nix</code>, also exported as <code>homeModules</code>) add <code>programs.recap.enable</code> and <code>programs.recap.package</code> (default: this flake's package). They install the package and register the <code>org.recap.Recap</code> D-Bus service (<code>services.dbus.packages</code> or Home Manager's <code>dbus.packages</code>). The NixOS module only <em>warns</em> when <code>xdg.portal</code> or PipeWire is off: the portal backend depends on the desktop, and NixOS refuses a portal without one. Settings and autostart stay Recap's own (<code>settings.toml</code>, Settings › General), so the modules write no config.</li>
     </ul>
 
     <h4>Flatpak</h4>
