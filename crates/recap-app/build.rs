@@ -79,6 +79,9 @@ fn main() {
     );
 
     let builder = CxxQtBuilder::new_qml_module(QmlModule::new("Recap").qml_files(qml_files))
+        // Export headers from cpp/ only. The default (the whole crate) makes cxx-qt-build watch
+        // every directory, so any edit in the crate reran this script (C++, moc, qmlcachegen).
+        .crate_include_root(Some("cpp".to_owned()))
         .qt_module("Gui")
         .qt_module("Quick")
         .qt_module("QuickControls2")
@@ -151,7 +154,11 @@ fn icon_resources(dir: &Path, out_dir: &Path) -> QResource {
     }
     js.push_str("};\n");
 
+    // qt-build-utils watches every qrc file, this one included. Rewriting it unchanged would
+    // make it newer than this script's last run, so every build would rerun the script.
     let js_path = out_dir.join("icons.js");
-    std::fs::write(&js_path, js).unwrap();
+    if std::fs::read_to_string(&js_path).ok().as_deref() != Some(js.as_str()) {
+        std::fs::write(&js_path, js).unwrap();
+    }
     resource.file(QResourceFile::new(&js_path).alias("icons.js"))
 }

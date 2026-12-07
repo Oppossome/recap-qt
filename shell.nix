@@ -26,7 +26,15 @@ pkgs.mkShell (
         rustfmt
         clippy
         rust-analyzer
+        # Linker for RUSTFLAGS below (the nixpkgs build is wrapped, so RUNPATH is kept)
+        mold
+        # Compiler cache for CXX below
+        ccache
       ]);
+
+    # cxx-qt otherwise picks gold, which links each Qt binary in ~5.6 s against mold's ~0.8 s.
+    # cxx-qt leaves the linker alone when RUSTFLAGS already sets -fuse-ld.
+    RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
 
     # Plus ffmpeg on PATH, as the package's wrapper adds it.
     buildInputs = deps.buildInputs ++ [ deps.ffmpeg ];
@@ -41,6 +49,10 @@ pkgs.mkShell (
 
     shellHook = ''
       export QMAKE="${deps.qmake}"
+      # cxx-qt-build regenerates and recompiles ~100 C++ files on every bridge or QML edit, and
+      # almost all of them are unchanged; ccache cuts that step from ~46 s to ~16 s. Set here, not
+      # as an attribute, because the cc-wrapper setup hook overwrites CXX.
+      export CXX="ccache $CXX"
       # Let `cargo run` find Qt plugins and QML modules without wrapping the binary
       export QT_PLUGIN_PATH="${deps.qtPluginPath}''${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
       export QML2_IMPORT_PATH="${deps.qmlImportPath}''${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}"

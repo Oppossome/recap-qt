@@ -6,7 +6,7 @@
 #[cxx_qt::bridge]
 pub mod ffi {
     unsafe extern "C++" {
-        include!("recap/cpp/native.h");
+        include!("recap/native.h");
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
         include!("cxx-qt-lib/qrect.h");
