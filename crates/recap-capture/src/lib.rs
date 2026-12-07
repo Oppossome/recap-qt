@@ -4,13 +4,15 @@
 //!
 //! | Backend | Freeze | Windows |
 //! |---------|--------|---------|
-//! | [`portal::PortalBackend`] (KDE, GNOME, Hyprland, fallback) | Portal Screenshot | none |
+//! | [`kwin::KwinBackend`] (KDE) | KWin ScreenShot2, else the portal | none |
+//! | [`portal::PortalBackend`] (GNOME, Hyprland, fallback) | Portal Screenshot | none |
 //! | [`test_pattern::TestBackend`] (offscreen, CI, `RECAP_BACKEND=test`) | synthetic desktop | its fake windows |
 //!
 //! Recording reads live frames through [`CaptureBackend::screencast`]: the ScreenCast portal
 //! and PipeWire, or a moving test pattern. The wlroots backend (wlr-screencopy, compositor
 //! IPC for windows) comes later. Window lists for snapping come from [`windows`], per desktop.
 
+pub mod kwin;
 pub mod portal;
 mod portal_cast;
 pub mod screencast;
@@ -95,19 +97,23 @@ pub trait CaptureBackend: Send + Sync {
 
 /// Pick the backend for this session.
 ///
-/// `RECAP_BACKEND=portal|test` forces one. Otherwise the offscreen Qt platform (CI, the
-/// `--grab` check) gets the test pattern and everything else the portal.
+/// `RECAP_BACKEND=portal|kwin|test` forces one. Otherwise the offscreen Qt platform (CI,
+/// the `--grab` check) gets the test pattern, KDE gets KWin and everything else the portal.
 pub fn probe(runtime: tokio::runtime::Handle) -> Arc<dyn CaptureBackend> {
     let forced = std::env::var("RECAP_BACKEND").ok();
     let offscreen = std::env::var("QT_QPA_PLATFORM").is_ok_and(|p| p == "offscreen");
     match forced.as_deref() {
         Some("test") => Arc::new(test_pattern::TestBackend::from_env()),
         Some("portal") => Arc::new(portal::PortalBackend::new(runtime)),
+        Some("kwin") => Arc::new(kwin::KwinBackend::new(runtime)),
         Some(other) => {
             eprintln!("recap: unknown RECAP_BACKEND '{other}', using the portal");
             Arc::new(portal::PortalBackend::new(runtime))
         }
         None if offscreen => Arc::new(test_pattern::TestBackend::from_env()),
+        None if windows::detect() == Some(windows::Desktop::Kde) => {
+            Arc::new(kwin::KwinBackend::new(runtime))
+        }
         None => Arc::new(portal::PortalBackend::new(runtime)),
     }
 }

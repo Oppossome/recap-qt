@@ -8,6 +8,7 @@ Icon=org.recap.Recap
 Categories=Utility;
 Keywords=screenshot;screen;record;capture;annotate;
 StartupNotify=false
+X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2
 Actions=Settings;History;
 
 [Desktop Action Settings]
