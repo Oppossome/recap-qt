@@ -1,9 +1,14 @@
 //! Settings › General › Launch at login: writes or removes
 //! `$XDG_CONFIG_HOME/autostart/recap.desktop` (architecture §04 › Settings store), or asks
-//! the Background portal in a Flatpak (§04 › Packaging). A dev build also writes the
-//! launcher entries ("Recap", "Recap Settings") the desktop needs to know the app: the
-//! GlobalShortcuts portal identifies Recap by its desktop file. Packages ship their own
-//! (`packaging/`).
+//! the Background portal in a Flatpak (§04 › Packaging). Packages ship the launcher entries
+//! ("Recap", "Recap Settings") in `packaging/`.
+//!
+//! A dev build writes nothing: an autostart entry or launcher running the build tree's binary
+//! outlives the dev shell, so at login it would run without the package's environment
+//! (`ffmpeg` on `PATH`) and, holding the daemon's name, keep the package's daemon from
+//! starting. It only removes what earlier dev builds wrote. Install the package to try
+//! "Launch at login", or the GlobalShortcuts portal on a desktop that identifies apps by
+//! their desktop file.
 
 use std::path::Path;
 
@@ -50,47 +55,6 @@ pub fn autostart_entry(exe: &Path) -> String {
     )
 }
 
-fn launcher_entry(exe: &Path) -> String {
-    format!(
-        "[Desktop Entry]\n\
-         Type=Application\n\
-         Name=Recap\n\
-         GenericName=Screenshot Tool\n\
-         Comment=Screenshots, screen recording and annotation\n\
-         Exec={exe} capture\n\
-         Icon={APP_ID}\n\
-         Categories=Utility;\n\
-         Keywords=screenshot;screen;record;capture;annotate;\n\
-         StartupNotify=false\n\
-         Actions=Settings;History;\n\
-         {MARK}\n\
-         \n\
-         [Desktop Action Settings]\n\
-         Name=Recap Settings\n\
-         Exec={exe} settings\n\
-         \n\
-         [Desktop Action History]\n\
-         Name=Open history\n\
-         Exec={exe} history\n",
-        exe = exec_quote(exe)
-    )
-}
-
-fn settings_entry(exe: &Path) -> String {
-    format!(
-        "[Desktop Entry]\n\
-         Type=Application\n\
-         Name=Recap Settings\n\
-         Comment=Shortcuts, folders and defaults for Recap\n\
-         Exec={} settings\n\
-         Icon={APP_ID}\n\
-         Categories=Settings;\n\
-         StartupNotify=false\n\
-         {MARK}\n",
-        exec_quote(exe)
-    )
-}
-
 /// Ours, or absent: safe to (over)write or remove.
 fn is_ours(path: &Path) -> bool {
     match std::fs::read_to_string(path) {
@@ -118,36 +82,11 @@ pub fn apply(enabled: bool, exe: &Path, file: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Launcher entries in `$XDG_DATA_HOME/applications`, unless the system has them (a
-/// package installed Recap).
-fn install_launchers(exe: &Path) {
-    let system =
-        std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
-    let installed = |name: &str| {
-        system
-            .split(':')
-            .filter(|d| !d.is_empty())
-            .any(|d| Path::new(d).join("applications").join(name).exists())
-    };
-    let dir = naming::applications_dir();
-    for (name, text) in [
-        (format!("{APP_ID}.desktop"), launcher_entry(exe)),
-        (format!("{APP_ID}.Settings.desktop"), settings_entry(exe)),
-    ] {
-        if installed(&name) {
-            continue;
-        }
-        if let Err(e) = write_entry(&dir.join(&name), &text) {
-            eprintln!("recap: could not write the launcher entry {name}: {e}");
-        }
-    }
-}
-
-/// Launcher entries a dev build left in `$XDG_DATA_HOME/applications`: they shadow the
-/// package's own and run the build tree's binary, without the package's environment
-/// (`ffmpeg` on `PATH`). A packaged daemon removes them.
-fn remove_dev_launchers() {
-    let dir = naming::applications_dir();
+/// Launcher entries earlier dev builds left in `$XDG_DATA_HOME/applications`: they shadow
+/// the package's own and run the build tree's binary, without the package's environment
+/// (`ffmpeg` on `PATH`). Neither a package nor a dev build writes them any more, so any
+/// marked as ours are stale.
+fn remove_dev_launchers(dir: &Path) {
     for name in [
         format!("{APP_ID}.desktop"),
         format!("{APP_ID}.Settings.desktop"),
@@ -162,8 +101,17 @@ fn remove_dev_launchers() {
     }
 }
 
-/// Daemon start: install launchers (dev builds only: a package ships its own, and removes
-/// any a dev build left), then apply the setting now and whenever it changes.
+/// The autostart entry this dev build would have written, if it is there: removed. One
+/// another build or the package wrote is left alone (a packaged daemon rewrites it).
+fn remove_dev_autostart(exe: &Path, file: &Path) -> std::io::Result<()> {
+    if std::fs::read_to_string(file).is_ok_and(|t| t == autostart_entry(exe)) {
+        std::fs::remove_file(file)?;
+    }
+    Ok(())
+}
+
+/// Daemon start: remove launchers dev builds left, then apply the setting now and whenever
+/// it changes. A dev build only cleans up its own autostart entry (see the module docs).
 pub fn follow() {
     let ctx = context::get();
     let kind = install::get();
@@ -174,13 +122,20 @@ pub fn follow() {
             None => return,
         },
     };
-    if kind == Install::Dev
-        && let Some(exe) = &exe
-    {
-        install_launchers(exe);
+    if kind != Install::Flatpak {
+        remove_dev_launchers(&naming::applications_dir());
     }
-    if kind == Install::Packaged {
-        remove_dev_launchers();
+    if kind == Install::Dev {
+        if let Some(exe) = &exe {
+            let file = naming::autostart_file();
+            if let Err(e) = remove_dev_autostart(exe, &file) {
+                eprintln!("recap: could not remove {}: {e}", file.display());
+            }
+        }
+        if ctx.settings.get().general.launch_at_login {
+            eprintln!("recap: dev build: Launch at login is left to the installed package");
+        }
+        return;
     }
     let mut rx = ctx.settings.subscribe();
     ctx.runtime.spawn(async move {
@@ -255,6 +210,36 @@ mod tests {
             std::fs::read_to_string(&file).unwrap(),
             "[Desktop Entry]\nExec=recap daemon\n"
         );
+    }
+
+    #[test]
+    fn dev_cleanup_removes_only_dev_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = Path::new("/home/me/recap/target/debug/recap");
+
+        // This build's autostart entry goes; the package's (`recap` on PATH) stays.
+        let file = dir.path().join("recap.desktop");
+        std::fs::write(&file, autostart_entry(exe)).unwrap();
+        remove_dev_autostart(exe, &file).unwrap();
+        assert!(!file.exists());
+        std::fs::write(&file, autostart_entry(Path::new("recap"))).unwrap();
+        remove_dev_autostart(exe, &file).unwrap();
+        assert!(file.exists());
+
+        // Marked launchers go; someone else's stays.
+        let apps = dir.path().join("applications");
+        std::fs::create_dir_all(&apps).unwrap();
+        let launcher = apps.join(format!("{APP_ID}.desktop"));
+        let settings = apps.join(format!("{APP_ID}.Settings.desktop"));
+        std::fs::write(
+            &launcher,
+            format!("[Desktop Entry]\nExec={} capture\n{MARK}\n", exe.display()),
+        )
+        .unwrap();
+        std::fs::write(&settings, "[Desktop Entry]\nExec=recap settings\n").unwrap();
+        remove_dev_launchers(&apps);
+        assert!(!launcher.exists());
+        assert!(settings.exists());
     }
 
     #[test]
