@@ -560,7 +560,7 @@ impl qobject::Overlay {
 
     fn prepare_window(&self, object_name: &QString) -> bool {
         // The screen with the menu takes the keyboard when it shows (set_keyboard).
-        native::setup_layer_fullscreen(object_name, false)
+        native::setup_layer_fullscreen(object_name, false, false)
     }
 
     fn set_keyboard(&self, object_name: &QString, keyboard: bool) {

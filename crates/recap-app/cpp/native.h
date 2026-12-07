@@ -58,15 +58,16 @@ void job_finished();
 void hold_clipboard();
 
 // Turn the window named `object_name` into a layer-shell surface in the bottom-left (or
-// bottom-right) corner, `margin` px from the edges, without stealing focus. Must run before
-// the window is first shown. Returns false where layer shell is unavailable; the window is
-// then positioned as a plain window.
+// bottom-right) corner of the active screen, `margin` px from the edges, without stealing
+// focus. Must run before the window is first shown. Returns false where layer shell is
+// unavailable; the window is then positioned as a plain window.
 bool setup_layer_window(const QString& object_name, bool right, int32_t margin);
 // A full-screen layer surface above everything, panels included: the capture overlay (one
 // per screen) and the History sheet (for its dim). `keyboard`: takes all keyboard input
-// while shown.
+// while shown. `active_screen`: the compositor picks the screen each time it is shown (the
+// one with the pointer or focus); otherwise it stays on the window's own screen.
 // Returns false where layer shell is unavailable (then a plain full-screen window).
-bool setup_layer_fullscreen(const QString& object_name, bool keyboard);
+bool setup_layer_fullscreen(const QString& object_name, bool keyboard, bool active_screen);
 // Give or take keyboard input (the overlay screen with the menu or selection has it).
 void set_layer_keyboard(const QString& object_name, bool keyboard);
 // Let pointer input and drops through the window (drag-out from History) or not.

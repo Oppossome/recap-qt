@@ -237,15 +237,35 @@ void hold_clipboard()
     });
 }
 
-bool setup_layer_window(const QString& object_name, bool right, int32_t margin)
+namespace {
+QWindow* window_named(const QString& object_name)
 {
-    QWindow* window = nullptr;
     for (auto* w : QGuiApplication::allWindows()) {
         if (w->objectName() == object_name) {
-            window = w;
-            break;
+            return w;
         }
     }
+    return nullptr;
+}
+
+#ifdef RECAP_LAYER_SHELL
+// Put the layer surface on the window's own screen, or with `active` on the screen the
+// user is at (the pointer's or focus's, as the compositor decides). Hiding destroys the
+// layer surface, so an active-screen window asks the compositor again on each show.
+void place_layer(LayerShellQt::Window* layer, QWindow* window, bool active)
+{
+    if (active) {
+        layer->setWantsToBeOnActiveScreen(true);
+    } else if (window->screen()) {
+        layer->setScreen(window->screen());
+    }
+}
+#endif
+} // namespace
+
+bool setup_layer_window(const QString& object_name, bool right, int32_t margin)
+{
+    QWindow* window = window_named(object_name);
     if (!window) {
         return false;
     }
@@ -265,9 +285,8 @@ bool setup_layer_window(const QString& object_name, bool right, int32_t margin)
             layer->setKeyboardInteractivity(Window::KeyboardInteractivityOnDemand);
             layer->setExclusiveZone(0);
             layer->setScope(object_name);
-            if (window->screen()) {
-                layer->setScreen(window->screen());
-            }
+            // It hides while an overlay is up, so each capture shows it on the current screen.
+            place_layer(layer, window, true);
             return true;
         }
     }
@@ -282,19 +301,7 @@ bool setup_layer_window(const QString& object_name, bool right, int32_t margin)
     return false;
 }
 
-namespace {
-QWindow* window_named(const QString& object_name)
-{
-    for (auto* w : QGuiApplication::allWindows()) {
-        if (w->objectName() == object_name) {
-            return w;
-        }
-    }
-    return nullptr;
-}
-} // namespace
-
-bool setup_layer_fullscreen(const QString& object_name, bool keyboard)
+bool setup_layer_fullscreen(const QString& object_name, bool keyboard, bool active_screen)
 {
     QWindow* window = window_named(object_name);
     if (!window) {
@@ -316,9 +323,7 @@ bool setup_layer_fullscreen(const QString& object_name, bool keyboard)
             // Cover panels too: the dim spans the whole screen.
             layer->setExclusiveZone(-1);
             layer->setScope(object_name);
-            if (window->screen()) {
-                layer->setScreen(window->screen());
-            }
+            place_layer(layer, window, active_screen);
             return true;
         }
     }
@@ -641,9 +646,7 @@ bool setup_layer_pinned(const QString& object_name, int32_t x, int32_t y)
             layer->setKeyboardInteractivity(Window::KeyboardInteractivityNone);
             layer->setExclusiveZone(0);
             layer->setScope(QStringLiteral("recap-pin"));
-            if (window->screen()) {
-                layer->setScreen(window->screen());
-            }
+            place_layer(layer, window, false);
             return true;
         }
     }
@@ -671,9 +674,7 @@ bool setup_layer_pin_drag(const QString& object_name)
             layer->setKeyboardInteractivity(Window::KeyboardInteractivityNone);
             layer->setExclusiveZone(0);
             layer->setScope(QStringLiteral("recap-pin-drag"));
-            if (window->screen()) {
-                layer->setScreen(window->screen());
-            }
+            place_layer(layer, window, false);
             return true;
         }
     }

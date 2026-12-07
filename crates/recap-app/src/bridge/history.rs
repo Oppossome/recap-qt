@@ -398,7 +398,8 @@ impl qobject::History {
     }
 
     fn prepare_window(&self, object_name: &QString) -> bool {
-        native::setup_layer_fullscreen(object_name, true)
+        // On the screen the user is at (the pointer's, on most compositors).
+        native::setup_layer_fullscreen(object_name, true, true)
     }
 
     fn set_passthrough(&self, object_name: &QString, on: bool) {

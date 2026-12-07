@@ -49,7 +49,8 @@ pub mod qobject {
         #[qml_singleton]
         #[base = QAbstractListModel]
         #[qproperty(i32, count, READ, NOTIFY)]
-        /// Screen index to show on (`Qt.application.screens`).
+        /// Screen index to show on (`Qt.application.screens`) without layer shell; with it the
+        /// compositor puts Quick access on the active screen.
         #[qproperty(i32, screen, READ, NOTIFY)]
         /// Bottom-right corner instead of bottom-left.
         #[qproperty(bool, right, READ, NOTIFY)]

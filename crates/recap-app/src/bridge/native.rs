@@ -47,7 +47,11 @@ pub mod ffi {
         #[namespace = "recap"]
         fn setup_layer_window(object_name: &QString, right: bool, margin: i32) -> bool;
         #[namespace = "recap"]
-        fn setup_layer_fullscreen(object_name: &QString, keyboard: bool) -> bool;
+        fn setup_layer_fullscreen(
+            object_name: &QString,
+            keyboard: bool,
+            active_screen: bool,
+        ) -> bool;
         #[namespace = "recap"]
         fn set_layer_keyboard(object_name: &QString, keyboard: bool);
         #[namespace = "recap"]

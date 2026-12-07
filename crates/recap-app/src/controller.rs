@@ -672,7 +672,8 @@ impl AppController {
         f(&mut self.quick)
     }
 
-    /// The screen Quick access shows on: where the last capture was taken.
+    /// Where the last capture was taken: the screen Quick access shows on without layer
+    /// shell (with it, the compositor picks the active screen).
     pub fn quick_screen(&self) -> usize {
         self.quick_screen
     }
