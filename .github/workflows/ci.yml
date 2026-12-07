@@ -94,7 +94,8 @@ jobs:
         timeout-minutes: 3
         run: |
           # A private session bus that starts no services: the CLI starts the daemon, a
-          # second daemon is refused, quit ends it. Nothing changed, so no settings.toml.
+          # second daemon is refused, quit ends it. Nothing changed, so no settings.toml, and
+          # a dev build writes no autostart entry.
           # The receive rule is needed: without it the bus drops its own replies (even the
           # one to Hello), and the CLI waits for them forever.
           printf '%s\n' '<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>' \
@@ -106,7 +107,7 @@ jobs:
             "./target/debug/recap settings about; sleep 3; ! ./target/debug/recap daemon; \
              ./target/debug/recap quit; sleep 2"'
           test ! -e /tmp/recap-d/config/recap/settings.toml
-          grep -q "daemon" /tmp/recap-d/config/autostart/recap.desktop
+          test ! -e /tmp/recap-d/config/autostart/recap.desktop
 
   # The packages (architecture §04 › Packaging): built on every push to main, then the same
   # smoke test runs against each installed result.
