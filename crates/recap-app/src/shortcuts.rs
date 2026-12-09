@@ -3,7 +3,8 @@
 //!
 //! Where the GlobalShortcuts portal exists (KDE, GNOME, Hyprland) the shortcuts are bound
 //! through it: the desktop has the final say and may ask the user to confirm. Otherwise, on
-//! Sway and Hyprland, they are bound in the compositor at runtime to run `recap <command>`.
+//! Sway and Hyprland, they are bound in the compositor at runtime to run `recap <command>`,
+//! and in an X11 session Recap grabs the keys itself (`XGrabKey`, [`crate::x11_keys`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -28,7 +29,8 @@ fn portal_id(action: ShortcutAction) -> &'static str {
     }
 }
 
-fn split(combo: &str) -> (Vec<&str>, &str) {
+/// `Super+Shift+R` → (`["Super", "Shift"]`, `"R"`).
+pub(crate) fn split(combo: &str) -> (Vec<&str>, &str) {
     let mut parts: Vec<&str> = combo.split('+').collect();
     let key = parts.pop().unwrap_or_default();
     (parts, key)
@@ -131,7 +133,11 @@ pub fn follow() {
                 if std::env::var_os("RECAP_DEBUG").is_some() {
                     eprintln!("recap: GlobalShortcuts portal unavailable ({e})");
                 }
-                compositor(rx, pause).await;
+                if recap_capture::x11::is_session() {
+                    x11(rx, pause).await;
+                } else {
+                    compositor(rx, pause).await;
+                }
             }
         }
     });
@@ -280,6 +286,61 @@ async fn portal(mut rx: Rx, mut pause: Pause) -> Result<(), ashpd::Error> {
             }
         }
         let _ = session.close().await;
+    }
+}
+
+type TakenTx = tokio::sync::watch::Sender<Vec<ShortcutAction>>;
+static TAKEN: std::sync::OnceLock<TakenTx> = std::sync::OnceLock::new();
+
+fn taken_tx() -> &'static TakenTx {
+    TAKEN.get_or_init(|| tokio::sync::watch::channel(Vec::new()).0)
+}
+
+/// Shortcuts another app already holds, so Recap could not bind them (X11: the key grab
+/// was refused). Empty elsewhere.
+pub fn taken() -> tokio::sync::watch::Receiver<Vec<ShortcutAction>> {
+    taken_tx().subscribe()
+}
+
+/// X11 without the portal: grab the keys on the root window, again whenever Settings ›
+/// Shortcuts or the keyboard layout changes.
+async fn x11(mut rx: Rx, mut pause: Pause) {
+    let keys = match tokio::task::spawn_blocking(crate::x11_keys::KeyGrabber::connect).await {
+        Ok(Some(k)) => k,
+        _ => return,
+    };
+    let remapped = keys.remapped.clone();
+    let mut current: Option<Vec<(ShortcutAction, String)>> = None;
+    let mut reread = false;
+    loop {
+        let shortcuts = rx.borrow_and_update().shortcuts.clone();
+        let paused = *pause.borrow_and_update();
+        let wanted = if paused {
+            Vec::new()
+        } else {
+            bound(&shortcuts)
+        };
+        if reread || current.as_ref() != Some(&wanted) {
+            // A few round trips to the local X server.
+            let taken = keys.set(&wanted, reread);
+            for a in &taken {
+                eprintln!(
+                    "recap: {} is taken by another app; choose other keys in Settings",
+                    a.label()
+                );
+            }
+            // While Settings records a key nothing is grabbed: keep showing what was taken.
+            if !paused {
+                taken_tx().send_replace(taken);
+            }
+            current = Some(wanted);
+            reread = false;
+        }
+        tokio::select! {
+            r = rx.changed() => if r.is_err() { break },
+            r = pause.changed() => if r.is_err() { break },
+            () = remapped.notified() => reread = true,
+        }
     }
 }
 

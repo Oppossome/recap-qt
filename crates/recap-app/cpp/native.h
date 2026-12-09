@@ -40,6 +40,12 @@ void set_clipboard_url(const QString& url);
 // Only this rectangle of the window takes pointer input (logical px); an empty one means
 // the whole window again. The recording overlay lets everything but its control bar through.
 void set_input_region(const QString& object_name, int32_t x, int32_t y, int32_t w, int32_t h);
+// X11 only: the window's X id (0 elsewhere, or before it is created) and its device pixel
+// ratio. Input shapes are set from Rust (recap_capture::x11): QWindow::setMask on X11 clips
+// what is drawn too.
+// Qt runs on X11 (the xcb platform).
+bool platform_is_x11();
+uint32_t x11_window(const QString& object_name, double& device_pixel_ratio);
 // Keyboard for a layer surface: 0 none, 1 exclusive, 2 on demand (after a click).
 void set_layer_keyboard_mode(const QString& object_name, int32_t mode);
 

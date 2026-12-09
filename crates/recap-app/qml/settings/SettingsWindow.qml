@@ -24,6 +24,8 @@ ApplicationWindow {
     property string current: "general"
     // The keys the desktop bound (GlobalShortcuts portal), or null when Recap binds its own.
     readonly property var systemKeys: AppSettings.systemShortcuts === "" ? null : JSON.parse(AppSettings.systemShortcuts)
+    // Shortcuts another app holds (X11 key grabs): Recap could not bind them.
+    readonly property var takenKeys: JSON.parse(AppSettings.shortcutsTaken)
     // Sections with no row matching the search (dimmed in the list).
     property var emptySections: []
     function sectionShown(id, shown) {
@@ -419,6 +421,14 @@ ApplicationWindow {
                                         anchors.verticalCenter: parent.verticalCenter
                                         Icon { name: "warn"; size: 14; color: Theme.amber; anchors.verticalCenter: parent.verticalCenter }
                                         Text { text: recorder.clash; color: Theme.amber; font.pixelSize: Theme.fontSmall; anchors.verticalCenter: parent.verticalCenter }
+                                    }
+                                    Row {
+                                        visible: recorder.clash === "" && !recorder.managed
+                                            && win.takenKeys.indexOf(modelData.k) >= 0
+                                        spacing: 5
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        Icon { name: "warn"; size: 14; color: Theme.amber; anchors.verticalCenter: parent.verticalCenter }
+                                        Text { text: "Taken by another app"; color: Theme.amber; font.pixelSize: Theme.fontSmall; anchors.verticalCenter: parent.verticalCenter }
                                     }
                                     KeyRecorder {
                                         id: recorder

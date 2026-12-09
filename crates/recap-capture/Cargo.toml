@@ -16,4 +16,6 @@ tokio = { workspace = true, features = ["rt", "time"] }
 ashpd.workspace = true
 pipewire.workspace = true
 serde_json.workspace = true
+libc.workspace = true
 zbus.workspace = true
+x11rb = { workspace = true, features = ["shm", "randr", "xfixes", "shape"] }

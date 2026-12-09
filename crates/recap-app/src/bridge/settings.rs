@@ -46,6 +46,9 @@ pub mod qobject {
         /// Lines to add to the compositor's config where Recap cannot bind keys itself (the
         /// Flatpak on Sway), one binding per line; empty otherwise.
         #[qproperty(QString, manual_bindings, READ, NOTIFY)]
+        /// Shortcuts another app already holds (X11 key grabs), as a JSON list of keys like
+        /// `shortcuts.*` (`["screenshot"]`).
+        #[qproperty(QString, shortcuts_taken, READ, NOTIFY)]
         type AppSettings = super::AppSettingsRust;
 
         // Custom setters: writes go through the store, which validates them.
@@ -109,6 +112,7 @@ pub struct AppSettingsRust {
     system_shortcuts: QString,
     shortcuts_configurable: bool,
     manual_bindings: QString,
+    shortcuts_taken: QString,
 }
 
 impl Default for AppSettingsRust {
@@ -126,6 +130,7 @@ impl Default for AppSettingsRust {
             system_shortcuts: QString::default(),
             shortcuts_configurable: false,
             manual_bindings: QString::default(),
+            shortcuts_taken: QString::from("[]"),
         }
     }
 }
@@ -179,6 +184,25 @@ impl cxx_qt::Initialize for qobject::AppSettings {
                     }
                 };
                 if thread.queue(update).is_err() || manual.changed().await.is_err() {
+                    break;
+                }
+            }
+        });
+        // And the keys another app holds (X11), so Settings can say so.
+        let thread = self.qt_thread();
+        let mut taken = crate::shortcuts::taken();
+        ctx.runtime.spawn(async move {
+            loop {
+                // Actions serialize as their `shortcuts.*` keys.
+                let json = serde_json::to_string(&*taken.borrow_and_update());
+                let json = QString::from(&json.unwrap_or_else(|_| "[]".into()));
+                let update = move |mut s: Pin<&mut qobject::AppSettings>| {
+                    if s.shortcuts_taken != json {
+                        s.as_mut().rust_mut().shortcuts_taken = json;
+                        s.as_mut().shortcuts_taken_changed();
+                    }
+                };
+                if thread.queue(update).is_err() || taken.changed().await.is_err() {
                     break;
                 }
             }

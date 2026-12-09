@@ -28,7 +28,11 @@ A screenshot, screen recording and annotation tool for Linux, built with Rust an
 
 ## Installing
 
-Recap targets Wayland desktops. It captures the screen through xdg-desktop-portal and PipeWire.
+Recap targets Wayland desktops first. It captures the screen through xdg-desktop-portal and PipeWire.
+
+It also runs in X11 sessions (Xorg: i3, XFCE, Openbox, Plasma or GNOME on Xorg…). There it reads the X server directly, with no permission dialogs, snaps to windows through EWMH and binds its shortcuts with key grabs unless the desktop offers the GlobalShortcuts portal. If another app already owns a key, Settings › Shortcuts says so. Without a compositing manager (bare i3 or Openbox) the recording area is chosen on the frozen screen, and History shows without its dim.
+
+On GNOME's default Wayland session, apps can't place their own windows, so Quick access and pinned images would open in the middle of the screen. Quick access is therefore off by default there (captures are still copied or saved); turn it on in Settings › Quick access, or use the "Ubuntu on Xorg" session to get it in the corner. The Flatpak on GNOME needs screenshot permission once: if captures do nothing, run `flatpak permission-set screenshot screenshot org.recap.Recap yes`.
 
 **Nix** (flake or `nix-build`; to add it to your NixOS or Home Manager config, see [In your own flake](#in-your-own-flake)):
 

@@ -22,6 +22,8 @@ ashpd = { version = "0.14", default-features = false, features = ["tokio", "scre
 pipewire = "0.9"
 libc = "0.2"
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
+# X11 sessions: capture, window list, input shapes (recap-capture) and key grabs (recap-app).
+x11rb = { version = "0.14", default-features = false }
 recap-capture = { path = "crates/recap-capture" }
 recap-annotate = { path = "crates/recap-annotate" }
 recap-beautify = { path = "crates/recap-beautify" }

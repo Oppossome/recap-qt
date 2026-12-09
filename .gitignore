@@ -1,5 +1,7 @@
 /target
 /result
+# Flatpak bundle built locally (flatpak build-bundle)
+/recap.flatpak
 .direnv/
 .vscode/
 # Written by cxx-qt-build for the QML language server; machine-specific paths

@@ -51,13 +51,17 @@ pub fn detect() -> Option<Desktop> {
         Some(Desktop::Sway)
     } else if env("HYPRLAND_INSTANCE_SIGNATURE") {
         Some(Desktop::Hyprland)
-    } else if std::env::var("XDG_CURRENT_DESKTOP")
-        .is_ok_and(|d| d.split(':').any(|p| p.eq_ignore_ascii_case("KDE")))
-    {
+    } else if desktop_is("KDE") {
         Some(Desktop::Kde)
     } else {
         None
     }
+}
+
+/// Whether `$XDG_CURRENT_DESKTOP` (a `:`-separated list, e.g. `ubuntu:GNOME`) names `name`.
+pub fn desktop_is(name: &str) -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP")
+        .is_ok_and(|d| d.split(':').any(|p| p.eq_ignore_ascii_case(name)))
 }
 
 /// The window source for this session, if the desktop has one.

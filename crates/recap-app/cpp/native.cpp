@@ -4,10 +4,13 @@
 #include <cstring>
 #include <atomic>
 
+#include <QtCore/QEvent>
 #include <QtCore/QMetaObject>
+#include <QtCore/QPointer>
 #include <QtCore/QMimeData>
 #include <QtCore/QUrl>
 #include <QtGui/QClipboard>
+#include <QtGui/QCursor>
 #include <QtGui/QFont>
 #include <QtGui/QFontMetricsF>
 #include <QtGui/QGuiApplication>
@@ -19,6 +22,7 @@
 #include <QtGui/QImage>
 #include <QtGui/QScreen>
 #include <QtGui/QWindow>
+#include <QtCore/QTimer>
 #include <QtQuick/QQuickWindow>
 #include <QtQuickControls2/QQuickStyle>
 
@@ -248,6 +252,68 @@ QWindow* window_named(const QString& object_name)
     return nullptr;
 }
 
+// X11 (architecture §04 › X11): no layer shell, so full-screen surfaces become
+// override-redirect windows. The window manager neither places, decorates nor focuses them;
+// they take the keyboard with a grab instead.
+bool is_x11()
+{
+    return QGuiApplication::platformName() == QLatin1String("xcb");
+}
+
+// The window holding our keyboard grab. Ungrabbing is per client, not per window, so only
+// this one may release it.
+QPointer<QWindow>& x11_grabber()
+{
+    static QPointer<QWindow> window;
+    return window;
+}
+
+void apply_x11_keyboard(QWindow* window, int attempt = 0)
+{
+    const bool want = window->property("recapKeyboard").toBool() && window->isVisible();
+    auto& grabber = x11_grabber();
+    if (!want) {
+        if (grabber == window) {
+            window->setKeyboardGrabEnabled(false);
+            grabber = nullptr;
+        }
+        return;
+    }
+    window->requestActivate();
+    if (window->setKeyboardGrabEnabled(true)) {
+        grabber = window;
+    } else if (attempt < 5) {
+        // Not viewable yet, or another client holds the keyboard for a moment.
+        QPointer<QWindow> later(window);
+        QTimer::singleShot(40, window, [later, attempt] {
+            if (later) {
+                apply_x11_keyboard(later, attempt + 1);
+            }
+        });
+    }
+}
+
+// Moves an override-redirect window to the pointer's screen before each show. The Show
+// event comes before the window is mapped, so it never shows on the old screen first.
+class X11FollowPointer : public QObject {
+public:
+    using QObject::QObject;
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::Show) {
+            auto* window = static_cast<QWindow*>(watched);
+            if (auto* screen = QGuiApplication::screenAt(QCursor::pos())) {
+                if (screen != window->screen()) {
+                    window->setScreen(screen);
+                }
+                window->setGeometry(screen->geometry());
+            }
+        }
+        return false;
+    }
+};
+
 #ifdef RECAP_LAYER_SHELL
 // Put the layer surface on the window's own screen, or with `active` on the screen the
 // user is at (the pointer's or focus's, as the compositor decides). Hiding destroys the
@@ -291,6 +357,10 @@ bool setup_layer_window(const QString& object_name, bool right, int32_t margin)
         }
     }
 #endif
+    if (is_x11()) {
+        // Clicks work, but it never takes the keyboard from the app being used.
+        window->setFlags(window->flags() | Qt::WindowDoesNotAcceptFocus);
+    }
     // No layer shell: a plain window in the corner (X11 honours the position; Wayland
     // compositors place it themselves).
     if (auto* screen = window->screen()) {
@@ -328,6 +398,23 @@ bool setup_layer_fullscreen(const QString& object_name, bool keyboard, bool acti
         }
     }
 #endif
+    if (is_x11()) {
+        // Above everything, panels included, at the screen's full size. The keyboard comes
+        // from set_layer_keyboard.
+        window->setFlags(window->flags() | Qt::X11BypassWindowManagerHint
+            | Qt::WindowStaysOnTopHint | Qt::FramelessWindowHint);
+        if (auto* screen = window->screen()) {
+            window->setGeometry(screen->geometry());
+        }
+        window->setProperty("recapKeyboard", keyboard);
+        // The keyboard grab follows whether it is shown.
+        QObject::connect(window, &QWindow::visibleChanged, window,
+            [window](bool) { apply_x11_keyboard(window); });
+        if (active_screen) {
+            window->installEventFilter(new X11FollowPointer(window));
+        }
+        return true;
+    }
     // No layer shell: a plain full-screen window.
     if (auto* screen = window->screen()) {
         window->setGeometry(screen->geometry());
@@ -351,6 +438,13 @@ static void commit_soon(QWindow* window)
 
 void set_layer_keyboard(const QString& object_name, bool keyboard)
 {
+    if (is_x11()) {
+        if (QWindow* window = window_named(object_name)) {
+            window->setProperty("recapKeyboard", keyboard);
+            apply_x11_keyboard(window);
+        }
+        return;
+    }
 #ifdef RECAP_LAYER_SHELL
     QWindow* window = window_named(object_name);
     if (!window || !QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
@@ -607,6 +701,11 @@ void set_input_region(const QString& object_name, int32_t x, int32_t y, int32_t 
 
 void set_layer_keyboard_mode(const QString& object_name, int32_t mode)
 {
+    if (is_x11()) {
+        // There is no "after a click" without a window manager: only exclusive grabs.
+        set_layer_keyboard(object_name, mode == 1);
+        return;
+    }
 #ifdef RECAP_LAYER_SHELL
     QWindow* window = window_named(object_name);
     if (!window || !QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
@@ -699,6 +798,28 @@ void move_layer_window(const QString& object_name, int32_t x, int32_t y)
 #endif
     const QPoint origin = window->screen() ? window->screen()->geometry().topLeft() : QPoint();
     window->setPosition(origin + QPoint(x, y));
+}
+
+} // namespace recap
+
+namespace recap {
+
+bool platform_is_x11()
+{
+    return is_x11();
+}
+
+uint32_t x11_window(const QString& object_name, double& device_pixel_ratio)
+{
+    if (!is_x11()) {
+        return 0;
+    }
+    QWindow* window = window_named(object_name);
+    if (!window || !window->handle()) {
+        return 0;
+    }
+    device_pixel_ratio = window->devicePixelRatio();
+    return static_cast<uint32_t>(window->winId());
 }
 
 } // namespace recap

@@ -525,10 +525,38 @@ pub struct QuickAccess {
     pub gif: GifDefaults,
 }
 
+/// Defaults that depend on the desktop Recap runs on. The app decides them once at start-up
+/// ([`set_desktop_defaults`]), before the settings are loaded, so they are true defaults:
+/// fields missing from `settings.toml` and Reset take them too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DesktopDefaults {
+    /// Quick access shows after each capture. Off where Recap cannot put it in its corner:
+    /// GNOME on Wayland has no layer shell, so it would open in the middle of the screen.
+    pub quick_access: bool,
+}
+
+impl Default for DesktopDefaults {
+    fn default() -> Self {
+        Self { quick_access: true }
+    }
+}
+
+static DESKTOP_DEFAULTS: std::sync::OnceLock<DesktopDefaults> = std::sync::OnceLock::new();
+
+/// Set the desktop's defaults. Only the first call counts; without one (tests, tools) the
+/// defaults are [`DesktopDefaults::default`].
+pub fn set_desktop_defaults(d: DesktopDefaults) {
+    let _ = DESKTOP_DEFAULTS.set(d);
+}
+
+fn desktop_defaults() -> DesktopDefaults {
+    DESKTOP_DEFAULTS.get().copied().unwrap_or_default()
+}
+
 impl Default for QuickAccess {
     fn default() -> Self {
         Self {
-            show_after_capture: true,
+            show_after_capture: desktop_defaults().quick_access,
             auto_dismiss: AutoDismiss::S10,
             corner: Corner::BottomLeft,
             play_on_hover: true,

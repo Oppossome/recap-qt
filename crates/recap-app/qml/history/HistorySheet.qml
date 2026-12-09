@@ -60,6 +60,19 @@ Window {
         up = false
         closeTimer.restart()
     }
+    // X11 without a compositing manager: the dim would show black instead of the desktop, so
+    // the window is cut down to the sheet (wherever it slides, it stays inside that rect),
+    // the toast above it and the Clear history dialog. The toast's band is where it sits
+    // over the open sheet, so the shape does not change on every frame of a slide.
+    readonly property var shapeRects: {
+        if (History.seeThrough || !visible) return []
+        const out = [[sheet.x, sheet.y, sheet.width, sheet.height]]
+        if (toast.visible) out.push([toast.x, sheet.y - toast.height - 12, toast.width, toast.height])
+        if (confirmingClear) out.push([confirmBox.x, confirmBox.y, confirmBox.width, confirmBox.height])
+        return out
+    }
+    onShapeRectsChanged: History.setShape(objectName, JSON.stringify(shapeRects))
+
     Timer { id: closeTimer; interval: win.slideOutMs + 20; onTriggered: History.hide() }
 
     // Drag-out: the sheet drops to a strip, the dim goes and input passes through to the
@@ -372,6 +385,7 @@ Window {
             color: Qt.rgba(0, 0, 0, 0.5)
             MouseArea { anchors.fill: parent; onClicked: win.confirmingClear = false }
             Rectangle {
+                id: confirmBox
                 anchors.centerIn: parent
                 width: 380
                 height: modal.implicitHeight + 40

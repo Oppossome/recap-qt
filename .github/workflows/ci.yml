@@ -108,6 +108,19 @@ jobs:
              ./target/debug/recap quit; sleep 2"'
           test ! -e /tmp/recap-d/config/recap/settings.toml
           test ! -e /tmp/recap-d/config/autostart/recap.desktop
+      - name: X11
+        # Architecture §04 › X11 on a real X server: the backend (freeze, EWMH, screencast),
+        # the key grabs, and the app freezing and recording through them.
+        timeout-minutes: 5
+        run: |
+          nix-shell --run "xvfb-run -a -s '-screen 0 1280x800x24' \
+            cargo test --workspace x11_live -- --ignored"
+          nix-shell --run "HOME=/tmp/recap-x11 XDG_DATA_HOME=/tmp/recap-x11/data RECAP_AUDIO=silent \
+            QT_QPA_PLATFORM=xcb xvfb-run -a -s '-screen 0 1280x800x24' sh -ec \
+            'timeout 30 ./target/debug/recap --grab /tmp/recap-x11-tool.png screenshot; \
+             timeout 60 ./target/debug/recap --grab /tmp/recap-x11-record.png record'"
+          test -s /tmp/recap-x11-tool.png
+          ls /tmp/recap-x11/Videos/Recap/*.mp4
 
   # The packages (architecture §04 › Packaging): built on every push to main, then the same
   # smoke test runs against each installed result.

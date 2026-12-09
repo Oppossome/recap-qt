@@ -132,6 +132,10 @@ pub mod qobject {
         #[qproperty(bool, rec_mic_muted, READ, NOTIFY)]
         /// Settings › Recording › Countdown.
         #[qproperty(bool, rec_countdown, READ, NOTIFY)]
+        /// Translucent parts of the overlay show the live screen. False on X11 without a
+        /// compositing manager: then the area is chosen on the frozen screen and the recording
+        /// overlay is cut down to what it draws (set_shape).
+        #[qproperty(bool, see_through, READ, NOTIFY)]
         type Overlay = super::OverlayRust;
 
         /// Freeze the screens and open the Capture menu, or go straight to `mode`
@@ -256,6 +260,10 @@ pub mod qobject {
         /// Only this rectangle of the window takes the pointer (empty: all of it).
         #[qinvokable]
         fn set_input_region(self: &Overlay, object_name: &QString, x: f64, y: f64, w: f64, h: f64);
+        /// X11 without a compositing manager: draw only `rects` of the window (JSON
+        /// `[[x, y, w, h], …]`, logical px); `[]`: all of it.
+        #[qinvokable]
+        fn set_shape(self: &Overlay, object_name: &QString, rects: &QString);
         /// Keyboard for the window: 0 none, 1 exclusive, 2 after a click.
         #[qinvokable]
         fn set_keyboard_mode(self: &Overlay, object_name: &QString, mode: i32);
@@ -320,6 +328,7 @@ pub struct OverlayRust {
     rec_mic: bool,
     rec_mic_muted: bool,
     rec_countdown: bool,
+    see_through: bool,
     /// The live screens while recording, and the recording itself.
     cast: Option<Arc<dyn Screencast>>,
     recorder: Option<Recorder>,
@@ -383,6 +392,7 @@ impl Default for OverlayRust {
             rec_mic: false,
             rec_mic_muted: false,
             rec_countdown: true,
+            see_through: true,
             cast: None,
             recorder: None,
             rec_starting: false,
@@ -475,6 +485,12 @@ impl qobject::Overlay {
     fn start(mut self: Pin<&mut Self>, mode: QString) {
         if !controller::with(|c| c.begin_freeze()) {
             return;
+        }
+        // Whether to choose the recording area over the live screen or the frozen one.
+        let see_through = native::see_through();
+        if self.see_through != see_through {
+            self.as_mut().rust_mut().see_through = see_through;
+            self.as_mut().see_through_changed();
         }
         self.as_mut().sync();
 
@@ -947,6 +963,10 @@ impl qobject::Overlay {
             w.ceil() as i32,
             h.ceil() as i32,
         );
+    }
+
+    fn set_shape(&self, object_name: &QString, rects: &QString) {
+        native::set_window_shape(object_name, rects);
     }
 
     fn set_keyboard_mode(&self, object_name: &QString, mode: i32) {

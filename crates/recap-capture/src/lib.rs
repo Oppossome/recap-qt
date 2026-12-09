@@ -6,10 +6,11 @@
 //! |---------|--------|---------|
 //! | [`kwin::KwinBackend`] (KDE) | KWin ScreenShot2, else the portal | none |
 //! | [`portal::PortalBackend`] (GNOME, Hyprland, fallback) | Portal Screenshot | none |
+//! | [`x11::X11Backend`] (X11 sessions) | MIT-SHM `GetImage` of the root window | EWMH |
 //! | [`test_pattern::TestBackend`] (offscreen, CI, `RECAP_BACKEND=test`) | synthetic desktop | its fake windows |
 //!
 //! Recording reads live frames through [`CaptureBackend::screencast`]: the ScreenCast portal
-//! and PipeWire, or a moving test pattern. The wlroots backend (wlr-screencopy, compositor
+//! and PipeWire, X11 grabs, or a moving test pattern. The wlroots backend (wlr-screencopy, compositor
 //! IPC for windows) comes later. Window lists for snapping come from [`windows`], per desktop.
 
 pub mod kwin;
@@ -18,6 +19,7 @@ mod portal_cast;
 pub mod screencast;
 pub mod test_pattern;
 pub mod windows;
+pub mod x11;
 
 use std::sync::Arc;
 
@@ -64,6 +66,8 @@ pub enum CaptureError {
     Portal(String),
     #[error("window list: {0}")]
     Windows(String),
+    #[error("X11: {0}")]
+    X11(String),
     #[error("could not read the screenshot: {0}")]
     Io(#[from] std::io::Error),
     #[error(transparent)]
@@ -97,23 +101,80 @@ pub trait CaptureBackend: Send + Sync {
 
 /// Pick the backend for this session.
 ///
-/// `RECAP_BACKEND=portal|kwin|test` forces one. Otherwise the offscreen Qt platform (CI,
-/// the `--grab` check) gets the test pattern, KDE gets KWin and everything else the portal.
+/// `RECAP_BACKEND=portal|kwin|x11|test` forces one. Otherwise the offscreen Qt platform (CI,
+/// the `--grab` check) gets the test pattern, an X11 session reads the X server directly,
+/// KDE on Wayland gets KWin and everything else the portal.
 pub fn probe(runtime: tokio::runtime::Handle) -> Arc<dyn CaptureBackend> {
     let forced = std::env::var("RECAP_BACKEND").ok();
-    let offscreen = std::env::var("QT_QPA_PLATFORM").is_ok_and(|p| p == "offscreen");
+    let platform = qt_platform();
     match forced.as_deref() {
         Some("test") => Arc::new(test_pattern::TestBackend::from_env()),
         Some("portal") => Arc::new(portal::PortalBackend::new(runtime)),
         Some("kwin") => Arc::new(kwin::KwinBackend::new(runtime)),
+        Some("x11") => x11_or_portal(runtime),
         Some(other) => {
             eprintln!("recap: unknown RECAP_BACKEND '{other}', using the portal");
             Arc::new(portal::PortalBackend::new(runtime))
         }
-        None if offscreen => Arc::new(test_pattern::TestBackend::from_env()),
+        None if platform == QtPlatform::Offscreen => {
+            Arc::new(test_pattern::TestBackend::from_env())
+        }
+        None if platform == QtPlatform::X11 => x11_or_portal(runtime),
         None if windows::detect() == Some(windows::Desktop::Kde) => {
             Arc::new(kwin::KwinBackend::new(runtime))
         }
+        None => Arc::new(portal::PortalBackend::new(runtime)),
+    }
+}
+
+/// The platform Qt runs on in this process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QtPlatform {
+    Wayland,
+    /// `xcb`: an X11 session (never Xwayland for capture: Qt only picks it when asked).
+    X11,
+    /// Tests and the `--grab` check: no display is touched.
+    Offscreen,
+    Other,
+}
+
+/// Which platform Qt picks here, from the environment, the way Qt does: the first entry of
+/// `QT_QPA_PLATFORM` (a `;`-separated list) whose display exists; Wayland, then X11, when
+/// unset. The one place session detection reads the platform.
+pub fn qt_platform() -> QtPlatform {
+    let var = |k| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+    resolve_platform(
+        &std::env::var("QT_QPA_PLATFORM").unwrap_or_default(),
+        var("WAYLAND_DISPLAY"),
+        var("DISPLAY"),
+    )
+}
+
+fn resolve_platform(list: &str, wayland: bool, x11: bool) -> QtPlatform {
+    let mut entries: Vec<&str> = list
+        .split(';')
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+        .collect();
+    if entries.is_empty() {
+        entries = vec!["wayland", "xcb"];
+    }
+    for entry in entries {
+        match entry {
+            "wayland" | "wayland-egl" if wayland => return QtPlatform::Wayland,
+            "xcb" if x11 => return QtPlatform::X11,
+            // No display for it: Qt tries the next one.
+            "wayland" | "wayland-egl" | "xcb" => {}
+            "offscreen" => return QtPlatform::Offscreen,
+            _ => return QtPlatform::Other,
+        }
+    }
+    QtPlatform::Other
+}
+
+fn x11_or_portal(runtime: tokio::runtime::Handle) -> Arc<dyn CaptureBackend> {
+    match x11::X11Backend::connect() {
+        Some(b) => Arc::new(b),
         None => Arc::new(portal::PortalBackend::new(runtime)),
     }
 }
@@ -147,25 +208,30 @@ pub fn split_desktop(
             let r = (((s.logical.right() - x0) as f64) * kx).round() as i32;
             let b = (((s.logical.bottom() - y0) as f64) * ky).round() as i32;
             let rect = PxRect::new(l, t, (r - l).max(0) as u32, (b - t).max(0) as u32);
-            // A screen outside the image (should not happen) gets a black frame rather
-            // than failing the whole capture.
-            let frame = image.crop(rect).unwrap_or_else(|| {
-                Frame::filled(
-                    PxSize::new(rect.width.max(1), rect.height.max(1)),
-                    [0, 0, 0, 255],
-                )
-            });
-            FrozenScreen {
-                output: Output {
-                    name: s.name.clone(),
-                    geometry: PxRect::from_origin_size(rect.origin(), frame.size()),
-                    scale: Scale(frame.width() as f64 / s.logical.width.max(1) as f64),
-                },
-                frame,
-            }
+            frozen_screen(s, rect, image.crop(rect))
         })
         .collect();
     Ok(FrozenDesktop { screens })
+}
+
+/// Screen `layout`, frozen at `rect` of the backend's device space. A screen the image did
+/// not cover (`None`: should not happen) gets a black frame rather than failing the whole
+/// capture.
+fn frozen_screen(layout: &ScreenLayout, rect: PxRect, frame: Option<Frame>) -> FrozenScreen {
+    let frame = frame.unwrap_or_else(|| {
+        Frame::filled(
+            PxSize::new(rect.width.max(1), rect.height.max(1)),
+            [0, 0, 0, 255],
+        )
+    });
+    FrozenScreen {
+        output: Output {
+            name: layout.name.clone(),
+            geometry: PxRect::from_origin_size(rect.origin(), frame.size()),
+            scale: Scale(frame.width() as f64 / layout.logical.width.max(1) as f64),
+        },
+        frame,
+    }
 }
 
 #[cfg(test)]
@@ -235,6 +301,20 @@ mod tests {
         .unwrap();
         assert_eq!(d.screens[0].output.geometry, PxRect::new(100, 0, 100, 100));
         assert_eq!(d.screens[1].output.geometry, PxRect::new(0, 50, 100, 100));
+    }
+
+    #[test]
+    fn the_platform_is_picked_as_qt_does() {
+        use QtPlatform::*;
+        assert_eq!(resolve_platform("", true, true), Wayland);
+        assert_eq!(resolve_platform("", false, true), X11);
+        assert_eq!(resolve_platform("xcb", true, true), X11);
+        // A list falls through to the first platform whose display exists.
+        assert_eq!(resolve_platform("wayland;xcb", false, true), X11);
+        assert_eq!(resolve_platform(" wayland-egl ; xcb", true, true), Wayland);
+        assert_eq!(resolve_platform("offscreen", true, true), Offscreen);
+        assert_eq!(resolve_platform("eglfs", true, true), Other);
+        assert_eq!(resolve_platform("", false, false), Other);
     }
 
     #[test]

@@ -317,7 +317,7 @@ An app window: top bar, section list on the left, settings in the middle.
 | **Capture** | Window snapping (on) · Crosshair guides (on) · Enter key does Copy / Save / Copy & save (Copy) |
 | **Annotation** | Starting tool (Arrow) · Starting colour, 9-colour palette (red) · Starting stroke Thin/Medium/Thick (Medium) · Remember last used (off) |
 | **Recording** | System audio (on) · Microphone (off) · Microphone device (System default) · Frame rate 30/60 (30) · Countdown before recording (on) |
-| **Quick access** | Show after capture (on) · Auto-dismiss Never/5s/10s/30s (10s) · Corner bottom left/right (left) · Play recordings on hover (on) · GIF defaults: fps 10/15/24 (15), width 480/640/Full (640), loop (on) |
+| **Quick access** | Show after capture (on; off on GNOME Wayland, which has no layer shell and would open the card mid-screen) · Auto-dismiss Never/5s/10s/30s (10s) · Corner bottom left/right (left) · Play recordings on hover (on) · GIF defaults: fps 10/15/24 (15), width 480/640/Full (640), loop (on) |
 | **Files** | Screenshots folder (`~/Pictures/Recap`) · Recordings & GIFs folder (`~/Videos/Recap`) · Screenshot and recording file-name patterns · Editor format PNG/JPG (PNG) · JPG quality 50–100 (92) |
 | **Text & colour** | Grab text languages, multi-select from installed Tesseract data (English) · Colour format HEX/RGB/HSL (HEX) |
 | **History** | Remember the last 10/25/50/100/250 (50) · Keep captures that were only copied (on) · Open history |

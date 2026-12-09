@@ -18,6 +18,10 @@ ApplicationWindow {
             && Overlay.activeScreen === index)
     readonly property bool recordingLive: recording && ["live", "paused", "saving"].indexOf(Overlay.recPhase) >= 0
     readonly property bool isFocusScreen: Overlay.focusScreen === index
+    // The frozen frame: not while recording, which happens over the live screen, except
+    // where nothing composites translucent windows (X11 without a compositing manager):
+    // there the area is chosen and counted down on the frozen screen.
+    readonly property bool frozenShown: !recording || (!Overlay.seeThrough && !recordingLive)
     // Everything is inside `page` so a dev grab (dev/GrabScene.qml) can render it.
     readonly property Item page: page
 
@@ -73,11 +77,11 @@ ApplicationWindow {
         Rectangle {
             anchors.fill: parent
             color: "black"
-            visible: !win.recording
+            visible: win.frozenShown
         }
         FrozenScreen {
             anchors.fill: parent
-            visible: !win.recording
+            visible: win.frozenShown
             screenIndex: win.index
             generation: Overlay.generation
         }

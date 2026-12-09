@@ -30,6 +30,8 @@ pkgs.mkShell (
         mold
         # Compiler cache for CXX below
         ccache
+        # X11 checks: the x11_live tests and --grab on the xcb platform (CI › X11)
+        xvfb-run
       ]);
 
     # cxx-qt otherwise picks gold, which links each Qt binary in ~5.6 s against mold's ~0.8 s.

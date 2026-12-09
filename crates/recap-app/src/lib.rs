@@ -20,6 +20,7 @@ mod recording;
 mod shortcuts;
 mod tray;
 mod trim;
+mod x11_keys;
 
 use bridge::native;
 

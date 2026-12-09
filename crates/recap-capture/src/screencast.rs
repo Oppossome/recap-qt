@@ -72,7 +72,8 @@ pub trait Screencast: Send + Sync {
     fn sizes(&self) -> Vec<Option<PxSize>>;
     /// Start (or stop, with `None`) delivering a region.
     fn set_crop(&self, crop: Option<Crop>);
-    /// The newest frame of the region since it was set.
+    /// The newest frame of the region since it was set. May block while it reads one (X11
+    /// grabs each frame when asked), so call it from the recorder's thread, not the GUI.
     fn latest(&self) -> Option<Arc<VideoFrame>>;
 }
 
@@ -84,7 +85,7 @@ pub struct CropSink {
     sizes: Mutex<Vec<Option<PxSize>>>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -130,21 +131,45 @@ impl CropSink {
         format: PixelFormat,
         data: &[u8],
     ) {
+        let whole = PxRect::new(0, 0, size.width, size.height);
+        self.offer_at(screen, whole, stride, format, data);
+    }
+
+    /// Part of a frame of `screen` arrived: `data` holds `at.height` rows of `stride` bytes
+    /// showing `at` (device px of that screen). Keep the wanted region of it.
+    pub fn offer_at(
+        &self,
+        screen: usize,
+        at: PxRect,
+        stride: usize,
+        format: PixelFormat,
+        data: &[u8],
+    ) {
         let Some(crop) = self.crop().filter(|c| c.screen == screen) else {
             return;
         };
-        let bounds = PxRect::new(0, 0, size.width, size.height);
-        let Some(r) = crop.rect.intersect(&bounds) else {
+        let Some(r) = crop.rect.intersect(&at) else {
             return;
         };
+        let (w, h) = (crop.rect.width as usize, crop.rect.height as usize);
+        let packed = w * 4;
+        // Exactly the region, rows packed (an X11 grab): one copy, no black fill first.
+        if r == crop.rect && at == crop.rect && stride == packed && data.len() >= packed * h {
+            *lock(&self.latest) = Some(Arc::new(VideoFrame {
+                size: crop.rect.size(),
+                format,
+                data: data[..packed * h].to_vec(),
+            }));
+            return;
+        }
         // Keep the requested size: the region may poke out of a frame of a different size
         // (resolution change); the rest stays black.
-        let (w, h) = (crop.rect.width as usize, crop.rect.height as usize);
         let mut out = vec![0u8; w * h * 4];
         let (ox, oy) = ((r.x - crop.rect.x) as usize, (r.y - crop.rect.y) as usize);
+        let (sx, sy) = ((r.x - at.x) as usize, (r.y - at.y) as usize);
         let row = r.width as usize * 4;
         for y in 0..r.height as usize {
-            let src = (r.y as usize + y) * stride + r.x as usize * 4;
+            let src = (sy + y) * stride + sx * 4;
             let dst = (oy + y) * w * 4 + ox * 4;
             if src + row <= data.len() {
                 out[dst..dst + row].copy_from_slice(&data[src..src + row]);
@@ -185,6 +210,15 @@ mod tests {
         let f = sink.latest().unwrap();
         assert_eq!(f.size, PxSize::new(2, 2));
         assert_eq!(f.data, [[1; 4], [2; 4], [11; 4], [12; 4]].concat());
+    }
+
+    #[test]
+    fn an_exact_region_is_taken_as_is() {
+        let sink = CropSink::new(1);
+        let rect = PxRect::new(5, 6, 2, 1);
+        sink.set_crop(Some(Crop { screen: 0, rect }));
+        sink.offer_at(0, rect, 8, PixelFormat::Bgrx, &[1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(sink.latest().unwrap().data, [1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
     #[test]

@@ -57,6 +57,9 @@ pub mod qobject {
         #[qproperty(QString, filter, READ, WRITE = set_filter, NOTIFY)]
         /// Shown instead of the cards when nothing matches; empty otherwise.
         #[qproperty(QString, empty_text, READ, NOTIFY)]
+        /// The dim shows the desktop under it. False on X11 without a compositing manager:
+        /// then the window is cut down to the sheet (set_shape).
+        #[qproperty(bool, see_through, READ, NOTIFY)]
         type History = super::HistoryRust;
 
         #[cxx_override]
@@ -84,6 +87,10 @@ pub mod qobject {
         /// While a card is dragged out, let drops through to the windows underneath.
         #[qinvokable]
         fn set_passthrough(self: &History, object_name: &QString, on: bool);
+        /// X11 without a compositing manager: draw only `rects` of the window (JSON
+        /// `[[x, y, w, h], …]`, logical px); `[]`: all of it.
+        #[qinvokable]
+        fn set_shape(self: &History, object_name: &QString, rects: &QString);
         /// Take the keyboard (exclusive) or let it go. After a drag the sheet lets go when
         /// the drop lands and takes it back once it has slid in again: two separate
         /// changes, so the compositor really hands focus back.
@@ -161,6 +168,7 @@ pub struct HistoryRust {
     pinned_count: i32,
     filter: QString,
     empty_text: QString,
+    see_through: bool,
     rows: Vec<Row>,
     /// The limit last applied to the store.
     applied_limit: usize,
@@ -175,6 +183,7 @@ impl Default for HistoryRust {
             pinned_count: 0,
             filter: QString::from("all"),
             empty_text: QString::default(),
+            see_through: true,
             rows: Vec::new(),
             applied_limit: 0,
         }
@@ -324,6 +333,11 @@ impl qobject::History {
 
     fn show(mut self: Pin<&mut Self>) {
         native::set_history_shown(true);
+        let see_through = native::see_through();
+        if self.see_through != see_through {
+            self.as_mut().rust_mut().see_through = see_through;
+            self.as_mut().see_through_changed();
+        }
         if !self.shown {
             self.as_mut().rust_mut().shown = true;
             self.as_mut().shown_changed();
@@ -404,6 +418,10 @@ impl qobject::History {
 
     fn set_passthrough(&self, object_name: &QString, on: bool) {
         native::set_input_passthrough(object_name, on);
+    }
+
+    fn set_shape(&self, object_name: &QString, rects: &QString) {
+        native::set_window_shape(object_name, rects);
     }
 
     fn set_keyboard(&self, object_name: &QString, keyboard: bool) {

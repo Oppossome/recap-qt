@@ -44,7 +44,11 @@ impl AppContext {
             recap_capture::windows::probe(runtime.handle().clone())
         };
         if std::env::var_os("RECAP_DEBUG").is_some() {
-            let name = windows.as_ref().map_or("none", |w| w.name());
+            let name = match &windows {
+                Some(w) => w.name(),
+                None if capture.lists_windows() => capture.name(),
+                None => "none",
+            };
             eprintln!("recap: window list for snapping: {name}");
         }
         let (history, load) = HistoryStore::open(recap_core::naming::history_dir());
@@ -54,6 +58,8 @@ impl AppContext {
                 backup.display()
             );
         }
+        // Before anything builds default settings.
+        recap_core::settings::set_desktop_defaults(desktop_defaults());
         // Settings fixed by the system configuration (NixOS / Home Manager `programs.recap.settings`).
         let (managed, managed_warning) =
             match Managed::load(&recap_core::naming::managed_settings_files()) {
@@ -123,4 +129,15 @@ pub fn install(ctx: AppContext) -> Arc<AppContext> {
 /// so they reach shared services through here.
 pub fn get() -> &'static Arc<AppContext> {
     CONTEXT.get().expect("AppContext not installed")
+}
+
+/// The desktop-dependent defaults for this session (see
+/// [`recap_core::settings::DesktopDefaults`]). GNOME with Qt on Wayland has no layer shell,
+/// so Recap cannot place Quick access; "Ubuntu on Xorg" and offscreen runs keep it.
+fn desktop_defaults() -> recap_core::settings::DesktopDefaults {
+    let gnome_wayland = recap_capture::windows::desktop_is("GNOME")
+        && recap_capture::qt_platform() == recap_capture::QtPlatform::Wayland;
+    recap_core::settings::DesktopDefaults {
+        quick_access: !gnome_wayland,
+    }
 }

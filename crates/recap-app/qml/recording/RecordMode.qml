@@ -105,6 +105,9 @@ Item {
         id: border
         visible: mode.mine && (mode.counting || mode.recording)
         readonly property real g: 4
+        // Stroke widths, also what the window keeps without a compositing manager (shapeRects).
+        readonly property real lineWidth: 2
+        readonly property real bracketWidth: 5
         readonly property bool dashed: mode.counting || mode.paused
         readonly property color colour: mode.paused ? Theme.amber : mode.red
         x: mode.sel.x - g
@@ -120,7 +123,7 @@ Item {
             anchors.fill: parent
             ShapePath {
                 strokeColor: border.colour
-                strokeWidth: 2
+                strokeWidth: border.lineWidth
                 fillColor: "transparent"
                 strokeStyle: border.dashed ? ShapePath.DashLine : ShapePath.SolidLine
                 dashPattern: [4, 3]
@@ -131,7 +134,7 @@ Item {
                 id: brackets
                 readonly property real l: Math.min(22, border.width / 4, border.height / 4)
                 strokeColor: border.colour
-                strokeWidth: 5
+                strokeWidth: border.bracketWidth
                 fillColor: "transparent"
                 capStyle: ShapePath.RoundCap
                 PathMove { x: 0; y: brackets.l }
@@ -243,6 +246,29 @@ Item {
         ? Qt.rect(bar.x, bar.y, bar.width, bar.height) : Qt.rect(0, 0, 0, 0)
     onInputRegionChanged: Overlay.setInputRegion(windowName, inputRegion.x, inputRegion.y,
                                                  inputRegion.width, inputRegion.height)
+
+    // X11 without a compositing manager: the transparent parts would show black, on screen
+    // and in the video. While recording the window is cut down to what it draws: the border
+    // line, its corner brackets (round caps) and the control bar.
+    readonly property var shapeRects: {
+        if (Overlay.seeThrough || !mode.mine || !mode.recording) return []
+        const s = mode.sel
+        const g = border.g
+        const x0 = s.x - g, y0 = s.y - g, x1 = s.x + s.width + g, y1 = s.y + s.height + g
+        // The line, centred on the border's edge.
+        const h = border.lineWidth / 2, w = border.lineWidth
+        const out = [[x0 - h, y0 - h, x1 - x0 + w, w], [x0 - h, y1 - h, x1 - x0 + w, w],
+                     [x0 - h, y0 - h, w, y1 - y0 + w], [x1 - h, y0 - h, w, y1 - y0 + w]]
+        // The brackets: each arm from the corner, its round cap reaching half a width further.
+        const t = Math.ceil(border.bracketWidth / 2), l = brackets.l + t
+        for (const [cx, cy, dx, dy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x0, y1, 1, -1], [x1, y1, -1, -1]]) {
+            out.push([dx > 0 ? cx - t : cx - l, cy - t, l + t, 2 * t])
+            out.push([cx - t, dy > 0 ? cy - t : cy - l, 2 * t, l + t])
+        }
+        if (bar.visible) out.push([bar.x, bar.y, bar.width, bar.height])
+        return out
+    }
+    onShapeRectsChanged: Overlay.setShape(windowName, JSON.stringify(shapeRects))
 
     // The timer, size and meters.
     Timer {
