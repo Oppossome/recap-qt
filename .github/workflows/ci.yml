@@ -116,7 +116,7 @@ jobs:
           nix-shell --run "xvfb-run -a -s '-screen 0 1280x800x24' \
             cargo test --workspace x11_live -- --ignored"
           nix-shell --run "HOME=/tmp/recap-x11 XDG_DATA_HOME=/tmp/recap-x11/data RECAP_AUDIO=silent \
-            QT_QPA_PLATFORM=xcb xvfb-run -a -s '-screen 0 1280x800x24' sh -ec \
+            QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software xvfb-run -a -s '-screen 0 1280x800x24' sh -ec \
             'timeout 30 ./target/debug/recap --grab /tmp/recap-x11-tool.png screenshot; \
              timeout 60 ./target/debug/recap --grab /tmp/recap-x11-record.png record'"
           test -s /tmp/recap-x11-tool.png

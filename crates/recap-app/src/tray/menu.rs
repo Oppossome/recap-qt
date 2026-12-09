@@ -158,10 +158,11 @@ pub struct Layout {
 
 pub const ROOT: i32 = 0;
 
-/// How long after the menu closes a capture waits, so the panel has repainted without it.
-const SETTLE: Duration = Duration::from_millis(50);
+/// How long after the menu closes a capture waits, so the panel has finished fading it out
+/// and repainted without it.
+const SETTLE: Duration = Duration::from_millis(300);
 /// A capture is dispatched after this even if the panel never says the menu closed.
-const CLOSE_TIMEOUT: Duration = Duration::from_millis(300);
+const CLOSE_TIMEOUT: Duration = Duration::from_millis(500);
 /// A `closed` this recent counts for a click that arrives just after it.
 const RECENT_CLOSE: Duration = Duration::from_millis(150);
 
