@@ -15,3 +15,26 @@ pub mod quick_access;
 pub mod settings;
 pub mod trimmer;
 pub mod windows;
+
+use cxx_qt_lib::QString;
+use recap_core::selection::CursorHint;
+
+pub(crate) fn qs(s: &str) -> QString {
+    QString::from(s)
+}
+
+/// The `Qt::CursorShape` value for a cursor hint.
+pub(crate) fn qt_cursor(c: CursorHint) -> i32 {
+    match c {
+        CursorHint::Arrow => 0,
+        CursorHint::Crosshair => 2,
+        CursorHint::Text => 4,
+        CursorHint::ResizeVertical => 5,
+        CursorHint::ResizeHorizontal => 6,
+        CursorHint::ResizeDiagonalUp => 7,
+        CursorHint::ResizeDiagonalDown => 8,
+        CursorHint::Move => 9,
+        CursorHint::Grab => 17,
+        CursorHint::Grabbing => 18,
+    }
+}

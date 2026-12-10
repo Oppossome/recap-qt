@@ -8,6 +8,7 @@
 
 use crate::export::{AAC_ARGS, FASTSTART_ARGS, h264_args};
 use crate::probe::{MICROPHONE_TITLE, SYSTEM_AUDIO_TITLE};
+use recap_core::sync::MutexExt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -109,7 +110,7 @@ struct Shared {
 
 impl Shared {
     fn elapsed(&self) -> (Duration, bool) {
-        let c = self.clock.lock().unwrap_or_else(|e| e.into_inner());
+        let c = self.clock.locked();
         (c.elapsed(), c.is_paused())
     }
 }
@@ -174,13 +175,13 @@ impl Recorder {
 
     pub fn pause(&self) {
         if let Some(s) = self.shared() {
-            s.clock.lock().unwrap_or_else(|e| e.into_inner()).pause();
+            s.clock.locked().pause();
         }
     }
 
     pub fn resume(&self) {
         if let Some(s) = self.shared() {
-            s.clock.lock().unwrap_or_else(|e| e.into_inner()).resume();
+            s.clock.locked().resume();
         }
     }
 
@@ -266,8 +267,7 @@ impl Recorder {
         }
         let thumb = shared
             .last_frame
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .locked()
             .take()
             .and_then(|f| Frame::new(f.size, f.to_rgba()).ok());
         Ok(Recorded {
@@ -481,13 +481,9 @@ fn spawn_video(
                 }
                 let latest = frames().filter(|f| f.size == size && f.format == format);
                 if let Some(f) = &latest {
-                    *shared.last_frame.lock().unwrap_or_else(|e| e.into_inner()) = Some(f.clone());
+                    *shared.last_frame.locked() = Some(f.clone());
                 }
-                let last = shared
-                    .last_frame
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
+                let last = shared.last_frame.locked().clone();
                 let data = last.as_ref().map_or(&black[..], |f| &f.data[..]);
                 // Catch up with repeats if capture was slow (FFmpeg blocked, etc.).
                 while written < due {

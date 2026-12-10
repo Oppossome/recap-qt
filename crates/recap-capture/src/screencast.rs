@@ -5,6 +5,7 @@
 //! out of each incoming frame ([`CropSink`]); the recorder takes the newest one whenever it
 //! needs a frame.
 
+use recap_core::sync::MutexExt;
 use std::sync::{Arc, Mutex};
 
 use recap_core::{PxRect, PxSize};
@@ -85,10 +86,6 @@ pub struct CropSink {
     sizes: Mutex<Vec<Option<PxSize>>>,
 }
 
-pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 impl CropSink {
     pub fn new(screens: usize) -> Arc<Self> {
         Arc::new(Self {
@@ -98,26 +95,26 @@ impl CropSink {
     }
 
     pub fn sizes(&self) -> Vec<Option<PxSize>> {
-        lock(&self.sizes).clone()
+        self.sizes.locked().clone()
     }
 
     pub fn set_size(&self, screen: usize, size: PxSize) {
-        if let Some(s) = lock(&self.sizes).get_mut(screen) {
+        if let Some(s) = self.sizes.locked().get_mut(screen) {
             *s = Some(size);
         }
     }
 
     pub fn set_crop(&self, crop: Option<Crop>) {
-        *lock(&self.crop) = crop;
-        *lock(&self.latest) = None;
+        *self.crop.locked() = crop;
+        *self.latest.locked() = None;
     }
 
     pub fn crop(&self) -> Option<Crop> {
-        *lock(&self.crop)
+        *self.crop.locked()
     }
 
     pub fn latest(&self) -> Option<Arc<VideoFrame>> {
-        lock(&self.latest).clone()
+        self.latest.locked().clone()
     }
 
     /// A whole frame of `screen` arrived: keep the wanted region of it.
@@ -155,7 +152,7 @@ impl CropSink {
         let packed = w * 4;
         // Exactly the region, rows packed (an X11 grab): one copy, no black fill first.
         if r == crop.rect && at == crop.rect && stride == packed && data.len() >= packed * h {
-            *lock(&self.latest) = Some(Arc::new(VideoFrame {
+            *self.latest.locked() = Some(Arc::new(VideoFrame {
                 size: crop.rect.size(),
                 format,
                 data: data[..packed * h].to_vec(),
@@ -175,7 +172,7 @@ impl CropSink {
                 out[dst..dst + row].copy_from_slice(&data[src..src + row]);
             }
         }
-        *lock(&self.latest) = Some(Arc::new(VideoFrame {
+        *self.latest.locked() = Some(Arc::new(VideoFrame {
             size: crop.rect.size(),
             format,
             data: out,

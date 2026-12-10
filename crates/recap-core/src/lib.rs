@@ -12,6 +12,7 @@ pub mod naming;
 pub mod quick_access;
 pub mod selection;
 pub mod settings;
+pub mod sync;
 
 pub use capture::{AudioTracks, Capture, CaptureKind};
 pub use frame::{Frame, FrozenDesktop, FrozenScreen, Output, PngError};

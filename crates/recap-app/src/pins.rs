@@ -1,6 +1,7 @@
 //! Pinned images (FEATURES › 02 › Pin to screen): the frames of the open pinned windows,
 //! by id. The `PinnedWindow` QML draws one through `CaptureThumb { source: "pin:<id>" }`.
 
+use recap_core::sync::MutexExt;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -28,7 +29,7 @@ static PINS: Mutex<Pins> = Mutex::new(Pins {
 });
 
 fn pins() -> std::sync::MutexGuard<'static, Pins> {
-    PINS.lock().unwrap_or_else(|e| e.into_inner())
+    PINS.locked()
 }
 
 /// Keep `pin` until its window closes; returns its id.

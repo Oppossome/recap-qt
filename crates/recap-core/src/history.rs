@@ -14,6 +14,7 @@
 //! of a saved file deletes the entry and its thumbnail, never the file. Every change is
 //! written straight away (atomically): changes are rare, and Recap may exit right after one.
 
+use crate::sync::MutexExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
@@ -261,7 +262,7 @@ impl HistoryStore {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+        self.inner.locked()
     }
 
     /// Add an entry at the top, then prune to `limit`. Returns its id and the entries

@@ -7,6 +7,7 @@
 //! [`WindowRegistry`]: self
 
 use recap_core::settings::SettingsSection;
+use recap_core::sync::MutexExt;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -140,7 +141,7 @@ static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
 });
 
 fn registry() -> std::sync::MutexGuard<'static, Registry> {
-    REGISTRY.lock().unwrap_or_else(|e| e.into_inner())
+    REGISTRY.locked()
 }
 
 /// Ask for a window. Any thread. The process stays up until the window has taken it.

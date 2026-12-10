@@ -5,6 +5,7 @@
 //! [`Ring`] per source; the recorder takes them at its own pace, and the meters read each
 //! ring's level.
 
+use recap_core::sync::MutexExt;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -31,7 +32,7 @@ impl Ring {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<f32>> {
-        self.samples.lock().unwrap_or_else(|e| e.into_inner())
+        self.samples.locked()
     }
 
     /// Add samples (interleaved stereo) and update the level.
