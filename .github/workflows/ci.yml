@@ -1,7 +1,11 @@
 name: CI
 
 on:
+  # Branches are checked through their pull request; pushes only for main and releases,
+  # which the packaging and release jobs run on.
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -122,12 +126,9 @@ jobs:
           test -s /tmp/recap-x11-tool.png
           ls /tmp/recap-x11/Videos/Recap/*.mp4
 
-  # The packages (architecture §04 › Packaging): built on every push to main, then the same
-  # smoke test runs against each installed result.
+  # The packages (architecture §04 › Packaging): built for every pull request and every push to
+  # main, then the same smoke test runs against each installed result.
   nix:
-    if: &packaging >-
-      github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') ||
-      github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -138,7 +139,6 @@ jobs:
         run: packaging/smoke-test.sh nix ./result
 
   flatpak:
-    if: *packaging
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
