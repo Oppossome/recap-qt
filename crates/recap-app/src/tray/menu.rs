@@ -1,6 +1,7 @@
 //! The tray menu: a pure model built from the settings and the recording state, and the
 //! `com.canonical.dbusmenu` object that serves it (architecture §02 › System tray icon).
 
+use recap_core::sync::MutexExt;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -266,7 +267,7 @@ fn click(clicks: &Arc<Mutex<Clicks>>, cmd: Command) {
         deliver(cmd);
         return;
     }
-    let mut c = clicks.lock().unwrap_or_else(|e| e.into_inner());
+    let mut c = clicks.locked();
     if c.last_closed.is_some_and(|t| t.elapsed() < RECENT_CLOSE) {
         c.last_closed = None;
         dispatch_after(SETTLE, cmd);
@@ -278,7 +279,7 @@ fn click(clicks: &Arc<Mutex<Clicks>>, cmd: Command) {
     let clicks = clicks.clone();
     crate::context::get().runtime.spawn(async move {
         tokio::time::sleep(CLOSE_TIMEOUT).await;
-        let mut c = clicks.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = clicks.locked();
         if c.pending.as_ref().is_some_and(|(_, t)| *t == token)
             && let Some((cmd, _)) = c.pending.take()
         {
@@ -288,7 +289,7 @@ fn click(clicks: &Arc<Mutex<Clicks>>, cmd: Command) {
 }
 
 fn closed(clicks: &Arc<Mutex<Clicks>>) {
-    let mut c = clicks.lock().unwrap_or_else(|e| e.into_inner());
+    let mut c = clicks.locked();
     match c.pending.take() {
         Some((cmd, _)) => dispatch_after(SETTLE, cmd),
         None => c.last_closed = Some(Instant::now()),

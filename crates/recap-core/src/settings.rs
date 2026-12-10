@@ -4,6 +4,7 @@
 //! validates, commits, notifies subscribers and schedules a debounced, atomic write of
 //! `settings.toml`.
 
+use crate::sync::MutexExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -1119,7 +1120,7 @@ struct DiskView {
 
 impl DiskView {
     fn of(&self, effective: &Settings) -> Settings {
-        let user = self.user.lock().unwrap_or_else(|e| e.into_inner());
+        let user = self.user.locked();
         self.managed.restore(effective, &user)
     }
 }
@@ -1199,7 +1200,7 @@ impl SettingsStore {
         &self,
         f: impl FnOnce(&mut Settings) -> Result<(), Invalid>,
     ) -> Result<bool, Invalid> {
-        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = self.write_lock.locked();
         let mut next = (*self.get()).clone();
         f(&mut next)?;
         next.version = SETTINGS_VERSION;
@@ -1235,14 +1236,10 @@ impl SettingsStore {
     /// Reset a section, or everything with `None`. Managed settings keep their values; the
     /// user's own values for them are reset too.
     pub fn reset(&self, section: Option<SettingsSection>) {
-        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = self.write_lock.locked();
         let mut next = (*self.get()).clone();
         next.reset(section);
-        self.disk
-            .user
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .reset(section);
+        self.disk.user.locked().reset(section);
         self.commit(self.disk.managed.apply(&next));
     }
 
@@ -1257,7 +1254,7 @@ impl SettingsStore {
             return Ok(());
         };
         let current = self.get();
-        let mut saved = p.saved.lock().unwrap_or_else(|e| e.into_inner());
+        let mut saved = p.saved.locked();
         if **saved == *current {
             return Ok(());
         }
@@ -1331,7 +1328,7 @@ impl Persister {
                     let due = dirty_since.is_some_and(|t| t.elapsed() >= debounce);
                     if dirty_since.is_some() && (due || stopping) {
                         let snapshot = rx.borrow().clone();
-                        let mut saved = thread_saved.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut saved = thread_saved.locked();
                         if **saved != *snapshot {
                             match save_file(&thread_path, &disk.of(&snapshot)) {
                                 Ok(()) => *saved = snapshot,

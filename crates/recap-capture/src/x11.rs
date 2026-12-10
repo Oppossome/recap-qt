@@ -27,8 +27,9 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::rust_connection::RustConnection;
 
-use crate::screencast::{Crop, CropSink, PixelFormat, Screencast, VideoFrame, lock};
+use crate::screencast::{Crop, CropSink, PixelFormat, Screencast, VideoFrame};
 use crate::{CaptureBackend, CaptureError, Frozen, ScreenLayout, WindowInfo};
+use recap_core::sync::MutexExt;
 
 /// Whether Qt runs on X11 here ([`crate::qt_platform`]). Xwayland is never used for
 /// capture, and an offscreen run (tests) never touches the X server.
@@ -198,7 +199,7 @@ impl Display {
         let (w, h) = (rect.width as u16, rect.height as u16);
         let size = rect.width as usize * rect.height as usize * 4;
         if self.shm_ok.load(Ordering::Relaxed) {
-            let mut slot = lock(&self.shm);
+            let mut slot = self.shm.locked();
             if slot.as_ref().is_some_and(|s| s.size < size) {
                 slot.take().expect("checked").release(&self.conn);
             }

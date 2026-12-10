@@ -4,6 +4,7 @@
 //!
 //! The estimates are the ones the mockups show (rough bytes per second for each format).
 
+use recap_core::sync::MutexExt;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -260,7 +261,7 @@ impl ExportJob {
         std::thread::Builder::new()
             .name("recap-export".into())
             .spawn(move || {
-                let set = |s: JobState| *state.lock().unwrap_or_else(|e| e.into_inner()) = s;
+                let set = |s: JobState| *state.locked() = s;
                 if let Some(dir) = spec.output.parent()
                     && let Err(e) = std::fs::create_dir_all(dir)
                 {
@@ -282,7 +283,7 @@ impl ExportJob {
                 };
                 let stdout = child.stdout.take().expect("piped stdout");
                 let mut stderr = child.stderr.take().expect("piped stderr");
-                *child_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+                *child_slot.locked() = Some(child);
                 // `frame=N` lines from -progress.
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                     if let Some(n) = line
@@ -294,11 +295,7 @@ impl ExportJob {
                 }
                 let mut err = String::new();
                 let _ = std::io::Read::read_to_string(&mut stderr, &mut err);
-                let status = child_slot
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .take()
-                    .map(|mut c| c.wait());
+                let status = child_slot.locked().take().map(|mut c| c.wait());
                 if cancel.load(Ordering::Relaxed) {
                     let _ = std::fs::remove_file(&spec.output);
                     set(JobState::Cancelled);
@@ -330,18 +327,13 @@ impl ExportJob {
     }
 
     pub fn state(&self) -> JobState {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.state.locked().clone()
     }
 
     /// Stop; the partial file is deleted.
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
-        if let Some(c) = self
-            .child
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_mut()
-        {
+        if let Some(c) = self.child.locked().as_mut() {
             let _ = c.kill();
         }
     }

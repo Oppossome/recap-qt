@@ -23,7 +23,7 @@ use recap_core::selection::CursorHint;
 use recap_core::settings::ImageFormat;
 use recap_core::{Frame, PxRect, naming};
 
-use crate::bridge::{native, windows};
+use crate::bridge::{native, qs, qt_cursor, windows};
 use crate::captures::{self, Toast};
 use crate::context;
 use crate::controller;
@@ -356,26 +356,7 @@ impl cxx_qt::Constructor<()> for qobject::EditorSession {
     }
 }
 
-fn qs(s: &str) -> QString {
-    QString::from(s)
-}
-
 /// `Qt::CursorShape` values.
-fn qt_cursor(c: CursorHint) -> i32 {
-    match c {
-        CursorHint::Arrow => 0,
-        CursorHint::Crosshair => 2,
-        CursorHint::Text => 4,
-        CursorHint::Move => 9,
-        CursorHint::Grab => 17,
-        CursorHint::Grabbing => 18,
-        CursorHint::ResizeVertical => 5,
-        CursorHint::ResizeHorizontal => 6,
-        CursorHint::ResizeDiagonalUp => 7,
-        CursorHint::ResizeDiagonalDown => 8,
-    }
-}
-
 fn stem_of(name: &str) -> String {
     Path::new(name)
         .file_stem()

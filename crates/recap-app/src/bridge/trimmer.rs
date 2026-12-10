@@ -17,7 +17,7 @@ use recap_core::settings::{Choice, GIF_FPS, GifDefaults, GifWidth};
 use recap_core::{CaptureKind, PxSize, fsutil, naming};
 use recap_media::{ExportJob, ExportSpec, Format, JobState, MediaInfo, Quality, probe};
 
-use crate::bridge::{native, quick_access, windows};
+use crate::bridge::{native, qs, quick_access, windows};
 use crate::context;
 use crate::trim::{self, TrimRange};
 
@@ -236,10 +236,6 @@ impl Drop for TrimmerSessionRust {
         }
         let _ = std::fs::remove_file(filmstrip_path(self.id));
     }
-}
-
-fn qs(s: &str) -> QString {
-    QString::from(s)
 }
 
 fn filmstrip_path(id: u32) -> PathBuf {

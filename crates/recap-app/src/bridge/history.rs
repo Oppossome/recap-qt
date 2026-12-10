@@ -20,7 +20,7 @@ use jiff::tz::TimeZone;
 use recap_core::history::{DayGroup, EntryId, HistoryEntry, day_group};
 use recap_core::{CaptureKind, Frame, naming};
 
-use crate::bridge::native;
+use crate::bridge::{native, qs};
 use crate::captures::{self, Toast};
 use crate::context;
 
@@ -188,10 +188,6 @@ impl Default for HistoryRust {
             applied_limit: 0,
         }
     }
-}
-
-fn qs(s: &str) -> QString {
-    QString::from(s)
 }
 
 fn entry_id(id: i32) -> EntryId {

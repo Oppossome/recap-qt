@@ -15,12 +15,12 @@ use recap_annotate::{Rgba, STROKE_SIZES, Style, Tool};
 use recap_capture::screencast::{Crop, Screencast};
 use recap_capture::{CaptureError, WindowInfo};
 use recap_core::colour::format_colour;
-use recap_core::selection::{CursorHint, Phase};
+use recap_core::selection::Phase;
 use recap_core::settings::{AnnotationDefaults, ColourFormat, Stroke};
 use recap_core::{Capture, Frame, FrozenDesktop, PxPoint, PxRect, naming};
 use recap_media::{RecordConfig, Recorded, Recorder};
 
-use crate::bridge::native;
+use crate::bridge::{native, qs, qt_cursor};
 use crate::captures::{self, Toast};
 use crate::command::Mode;
 use crate::context;
@@ -418,21 +418,6 @@ fn stroke_for(size: f64) -> Stroke {
 }
 
 /// `Qt::CursorShape` values.
-fn qt_cursor(c: CursorHint) -> i32 {
-    match c {
-        CursorHint::Arrow => 0,
-        CursorHint::Crosshair => 2,
-        CursorHint::ResizeVertical => 5,
-        CursorHint::ResizeHorizontal => 6,
-        CursorHint::ResizeDiagonalUp => 7,
-        CursorHint::ResizeDiagonalDown => 8,
-        CursorHint::Grab => 17,
-        CursorHint::Grabbing => 18,
-        CursorHint::Move => 9,
-        CursorHint::Text => 4,
-    }
-}
-
 fn to_logical(r: PxRect, scale: f64) -> QRectF {
     QRectF::new(
         r.x as f64 / scale,
@@ -613,14 +598,9 @@ impl qobject::Overlay {
 
     // ----- Recording (04) ---------------------------------------------------------------
 
-    fn qs(s: &str) -> QString {
-        QString::from(s)
-    }
-
     fn error(mut self: Pin<&mut Self>, text: &str) {
         eprintln!("recap: {text}");
-        self.as_mut()
-            .toast(Self::qs(text), Self::qs("warn"), Self::qs("error"));
+        self.as_mut().toast(qs(text), qs("warn"), qs("error"));
     }
 
     /// Record was chosen: ask for the live screens (the portal may show its dialog; the
@@ -783,9 +763,9 @@ impl qobject::Overlay {
         });
         if paused {
             self.as_mut().toast(
-                Self::qs("Paused — press Space to resume"),
-                Self::qs("pause"),
-                Self::qs("info"),
+                qs("Paused — press Space to resume"),
+                qs("pause"),
+                qs("info"),
             );
         }
         self.as_mut().record_tick();
@@ -804,8 +784,7 @@ impl qobject::Overlay {
         } else {
             ("Microphone live", "mic")
         };
-        self.as_mut()
-            .toast(Self::qs(text), Self::qs(icon), Self::qs("ok"));
+        self.as_mut().toast(qs(text), qs(icon), qs("ok"));
         self.as_mut().record_tick();
     }
 
@@ -818,7 +797,7 @@ impl qobject::Overlay {
                 self.as_mut().rust_mut().recorder = Some(r);
                 controller::with(|c| c.record_mut().phase = crate::recording::RecPhase::Live);
                 self.as_mut()
-                    .toast(Self::qs("Restarted"), Self::qs("restart"), Self::qs("ok"));
+                    .toast(qs("Restarted"), qs("restart"), qs("ok"));
             }
             Err(e) => {
                 controller::with(|c| c.record_mut().reselect());
@@ -837,11 +816,8 @@ impl qobject::Overlay {
         if let Some(cast) = &self.cast {
             cast.set_crop(None);
         }
-        self.as_mut().toast(
-            Self::qs("Recording discarded"),
-            Self::qs("trash"),
-            Self::qs("ok"),
-        );
+        self.as_mut()
+            .toast(qs("Recording discarded"), qs("trash"), qs("ok"));
     }
 
     fn record_discard(mut self: Pin<&mut Self>) {
@@ -948,8 +924,8 @@ impl qobject::Overlay {
                 }
             }};
         }
-        set!(rec_time, Self::qs(&time), rec_time_changed);
-        set!(rec_meta, Self::qs(&meta), rec_meta_changed);
+        set!(rec_time, qs(&time), rec_time_changed);
+        set!(rec_meta, qs(&meta), rec_meta_changed);
         set!(rec_level_system, levels.0 as f64, rec_level_system_changed);
         set!(rec_level_mic, levels.1 as f64, rec_level_mic_changed);
         set!(rec_mic_muted, muted, rec_mic_muted_changed);

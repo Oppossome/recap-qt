@@ -19,7 +19,7 @@ use recap_core::quick_access::{Card, CardId};
 use recap_core::settings::Corner;
 use recap_core::{Capture, CaptureKind, Frame, PxSize, fsutil, naming};
 
-use crate::bridge::native;
+use crate::bridge::{native, qs};
 use crate::captures::{self, Toast};
 use crate::context;
 use crate::controller;
@@ -206,10 +206,6 @@ impl Default for QuickAccessRust {
 
 fn card_id(id: i32) -> CardId {
     id.max(0) as CardId
-}
-
-fn qs(s: &str) -> QString {
-    QString::from(s)
 }
 
 /// Delete the session copies and drag pictures of cards that left.

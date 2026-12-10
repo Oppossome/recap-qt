@@ -6,6 +6,7 @@
 //! taken (Settings shows it) and stays unbound. Key presses are read on a thread of their
 //! own; the grabs are changed from the async side on the same connection.
 
+use recap_core::sync::MutexExt;
 use std::sync::{Arc, Mutex};
 
 use recap_core::settings::ShortcutAction;
@@ -207,7 +208,8 @@ impl KeyGrabber {
                                 continue;
                             }
                             let state = u16::from(k.state) & relevant();
-                            let action = lock(&grabs)
+                            let action = grabs
+                                .locked()
                                 .iter()
                                 .find(|g| g.keycode == k.detail && g.mods == state)
                                 .map(|g| g.action);
@@ -234,12 +236,12 @@ impl KeyGrabber {
         reread_keymap: bool,
     ) -> Vec<ShortcutAction> {
         if reread_keymap && let Ok(k) = Keymap::read(&self.conn) {
-            *lock(&self.keymap) = k;
+            *self.keymap.locked() = k;
         }
-        let keymap = lock(&self.keymap);
+        let keymap = self.keymap.locked();
         let variants = lock_variants(keymap.numlock);
         let conn = &*self.conn;
-        let mut grabs = lock(&self.grabs);
+        let mut grabs = self.grabs.locked();
         for g in grabs.drain(..) {
             for v in variants {
                 let _ = conn.ungrab_key(g.keycode, self.root, (g.mods | v).into());
@@ -300,10 +302,6 @@ impl KeyGrabber {
         let _ = conn.flush();
         taken
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 #[cfg(test)]
@@ -387,7 +385,7 @@ mod tests {
             (ShortcutAction::History, "Ctrl+Alt+F8".to_owned()),
         ];
         assert_eq!(keys.set(&wanted, false), [ShortcutAction::Screenshot]);
-        assert_eq!(lock(&keys.grabs).len(), 1);
+        assert_eq!(keys.grabs.locked().len(), 1);
 
         // F8 is ours now: the other client is refused it.
         let f8 = keymap.keycode(parse("F8").unwrap().1).unwrap();

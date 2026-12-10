@@ -1,6 +1,7 @@
 //! `Daemon` QML singleton: where commands from D-Bus and global shortcuts reach QML
 //! (Main.qml runs them). Commands that arrive before QML is loaded wait here.
 
+use recap_core::sync::MutexExt;
 use std::pin::Pin;
 use std::sync::Mutex;
 
@@ -68,7 +69,7 @@ pub fn set_resident(resident: bool) {
 /// Run `cmd` on the GUI thread, now or once QML is up. Any thread.
 pub fn deliver(cmd: Command) {
     let thread = {
-        let mut g = GATE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut g = GATE.locked();
         match &g.thread {
             Some(t) => t.clone(),
             None => {
@@ -89,7 +90,7 @@ impl cxx_qt::Initialize for qobject::Daemon {
     fn initialize(self: Pin<&mut Self>) {
         let thread = self.qt_thread();
         let pending = {
-            let mut g = GATE.lock().unwrap_or_else(|e| e.into_inner());
+            let mut g = GATE.locked();
             g.thread = Some(thread.clone());
             std::mem::take(&mut g.pending)
         };
@@ -106,11 +107,7 @@ impl qobject::Daemon {
     }
 
     fn take_startup_warning(&self) -> QString {
-        let warning = context::get()
-            .startup_warning
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
+        let warning = context::get().startup_warning.locked().take();
         QString::from(warning.as_deref().unwrap_or_default())
     }
 }

@@ -4,6 +4,7 @@
 //! session-bus connection (by unique name, so no well-known name is needed). The script
 //! is unloaded again before returning.
 
+use recap_core::sync::MutexExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -69,7 +70,7 @@ struct Receiver {
 impl Receiver {
     /// Only the answer to the request in progress is taken.
     fn windows(&self, token: &str, json: String) {
-        let mut w = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        let mut w = self.waiting.locked();
         if w.as_ref().is_some_and(|(t, _)| t == token)
             && let Some((_, tx)) = w.take()
         {
@@ -134,7 +135,7 @@ impl KWinSource {
             self.next_token.fetch_add(1, Ordering::Relaxed)
         );
         let (tx, rx) = oneshot::channel();
-        *bus.waiting.lock().unwrap_or_else(|e| e.into_inner()) = Some((token.clone(), tx));
+        *bus.waiting.locked() = Some((token.clone(), tx));
 
         let file = script_file()?;
         std::fs::write(&file, script(&service, &token))
@@ -154,7 +155,7 @@ impl KWinSource {
             )),
         };
         // Always clean up, also after a timeout; KWin keeps a loaded script otherwise.
-        *bus.waiting.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *bus.waiting.locked() = None;
         let _ = tokio::time::timeout(
             std::time::Duration::from_millis(200),
             unload(&bus.conn, &plugin),
