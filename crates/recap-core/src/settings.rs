@@ -526,9 +526,10 @@ pub struct QuickAccess {
     pub gif: GifDefaults,
 }
 
-/// Defaults that depend on the desktop Recap runs on. The app decides them once at start-up
-/// ([`set_desktop_defaults`]), before the settings are loaded, so they are true defaults:
-/// fields missing from `settings.toml` and Reset take them too.
+/// Defaults that depend on the desktop Recap runs on. The app decides them at start-up and
+/// opens its [`SettingsStore`] with them ([`SettingsStore::open_managed`]), so they are true
+/// defaults: fields missing from `settings.toml` and Reset take them too. [`Settings::default`]
+/// is the same everywhere, as if on a desktop with no such limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DesktopDefaults {
     /// Quick access shows after each capture. Off where Recap cannot put it in its corner:
@@ -542,22 +543,19 @@ impl Default for DesktopDefaults {
     }
 }
 
-static DESKTOP_DEFAULTS: std::sync::OnceLock<DesktopDefaults> = std::sync::OnceLock::new();
-
-/// Set the desktop's defaults. Only the first call counts; without one (tests, tools) the
-/// defaults are [`DesktopDefaults::default`].
-pub fn set_desktop_defaults(d: DesktopDefaults) {
-    let _ = DESKTOP_DEFAULTS.set(d);
-}
-
-fn desktop_defaults() -> DesktopDefaults {
-    DESKTOP_DEFAULTS.get().copied().unwrap_or_default()
+impl DesktopDefaults {
+    /// Every setting's default on this desktop.
+    pub fn settings(self) -> Settings {
+        let mut s = Settings::default();
+        s.quick_access.show_after_capture = self.quick_access;
+        s
+    }
 }
 
 impl Default for QuickAccess {
     fn default() -> Self {
         Self {
-            show_after_capture: desktop_defaults().quick_access,
+            show_after_capture: true,
             auto_dismiss: AutoDismiss::S10,
             corner: Corner::BottomLeft,
             play_on_hover: true,
@@ -719,9 +717,9 @@ impl SettingsSection {
 }
 
 impl Settings {
-    /// Put one section (or everything) back to defaults.
-    pub fn reset(&mut self, section: Option<SettingsSection>) {
-        let d = Settings::default();
+    /// Put one section (or everything) back to `defaults`.
+    pub fn reset(&mut self, section: Option<SettingsSection>, defaults: &Settings) {
+        let d = defaults.clone();
         match section {
             None => *self = d,
             Some(SettingsSection::General) => self.general = d.general,
@@ -1103,6 +1101,8 @@ pub enum LoadOutcome {
 /// The single owner of the settings (architecture §04 › Settings store).
 pub struct SettingsStore {
     tx: watch::Sender<Arc<Settings>>,
+    /// What Reset and missing fields go back to (see [`DesktopDefaults`]).
+    defaults: Arc<Settings>,
     /// Serialises `update`/`reset` so read-modify-write cannot interleave.
     write_lock: Mutex<()>,
     persist: Option<Persister>,
@@ -1135,6 +1135,7 @@ impl SettingsStore {
         let (tx, _) = watch::channel(Arc::new(settings));
         Self {
             tx,
+            defaults: Arc::new(Settings::default()),
             write_lock: Mutex::new(()),
             persist: None,
             disk: DiskView::default(),
@@ -1144,22 +1145,31 @@ impl SettingsStore {
     /// Load `path` (see [`LoadOutcome`]) and write every later change back to it,
     /// debounced by `debounce` (architecture: ~300 ms).
     pub fn open(path: impl Into<PathBuf>, debounce: Duration) -> (Self, LoadOutcome) {
-        Self::open_managed(path, Managed::default(), debounce)
+        Self::open_managed(
+            path,
+            Managed::default(),
+            DesktopDefaults::default(),
+            debounce,
+        )
     }
 
-    /// [`open`](Self::open) with `managed` settings in effect over the file's.
+    /// [`open`](Self::open) with `managed` settings in effect over the file's, and the
+    /// `desktop`'s defaults.
     pub fn open_managed(
         path: impl Into<PathBuf>,
         managed: Managed,
+        desktop: DesktopDefaults,
         debounce: Duration,
     ) -> (Self, LoadOutcome) {
         let path = path.into();
-        let (user, outcome) = load_file(&path);
+        let defaults = desktop.settings();
+        let (user, outcome) = load_file(&path, &defaults);
         // Both layers are valid on their own, every rule but shortcut uniqueness is per
         // setting, and `apply` clears clashing shortcuts: the result is valid too.
         let effective = managed.apply(&user);
         debug_assert_eq!(effective.validate(), Ok(()));
         let mut store = Self::with_settings(effective);
+        store.defaults = Arc::new(defaults);
         store.disk = DiskView {
             managed: Arc::new(managed),
             user: Arc::new(Mutex::new(user)),
@@ -1238,8 +1248,8 @@ impl SettingsStore {
     pub fn reset(&self, section: Option<SettingsSection>) {
         let _guard = self.write_lock.locked();
         let mut next = (*self.get()).clone();
-        next.reset(section);
-        self.disk.user.locked().reset(section);
+        next.reset(section, &self.defaults);
+        self.disk.user.locked().reset(section, &self.defaults);
         self.commit(self.disk.managed.apply(&next));
     }
 
@@ -1359,31 +1369,39 @@ impl Persister {
     }
 }
 
-fn load_file(path: &Path) -> (Settings, LoadOutcome) {
+/// Settings from `path`; fields it leaves out, and everything when it is missing or broken,
+/// come from `defaults`.
+fn load_file(path: &Path, defaults: &Settings) -> (Settings, LoadOutcome) {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return (Settings::default(), LoadOutcome::Missing);
+            return (defaults.clone(), LoadOutcome::Missing);
         }
-        Err(e) => return broken(path, e.to_string()),
+        Err(e) => return broken(path, e.to_string(), defaults),
     };
-    match toml::from_str::<Settings>(&text) {
+    let parsed = toml::from_str::<toml::Table>(&text).and_then(|file| {
+        let mut tree = toml::Table::try_from(defaults).expect("settings serialize");
+        merge_tables(&mut tree, file);
+        toml::Value::Table(tree).try_into::<Settings>()
+    });
+    match parsed {
         Ok(s) if s.version > SETTINGS_VERSION => broken(
             path,
             format!("written by a newer Recap (version {})", s.version),
+            defaults,
         ),
         Ok(s) => match s.validate() {
             Ok(()) => (s, LoadOutcome::Loaded),
-            Err(e) => broken(path, e.to_string()),
+            Err(e) => broken(path, e.to_string(), defaults),
         },
-        Err(e) => broken(path, e.message().to_owned()),
+        Err(e) => broken(path, e.message().to_owned(), defaults),
     }
 }
 
-fn broken(path: &Path, reason: String) -> (Settings, LoadOutcome) {
+fn broken(path: &Path, reason: String, defaults: &Settings) -> (Settings, LoadOutcome) {
     let backup = path.with_extension("toml.bak");
     let _ = std::fs::copy(path, &backup);
-    (Settings::default(), LoadOutcome::Broken { reason, backup })
+    (defaults.clone(), LoadOutcome::Broken { reason, backup })
 }
 
 /// Atomic write: temp file in the same directory, then rename.
@@ -1614,6 +1632,44 @@ mod tests {
     }
 
     #[test]
+    fn desktop_defaults_fill_missing_fields_and_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let no_quick_access = DesktopDefaults {
+            quick_access: false,
+        };
+        let open = || {
+            SettingsStore::open_managed(
+                &path,
+                Managed::default(),
+                no_quick_access,
+                Duration::from_millis(20),
+            )
+            .0
+        };
+
+        // No file: the desktop's defaults.
+        let store = open();
+        assert!(!store.get().quick_access.show_after_capture);
+        drop(store);
+
+        // A file without the field takes the desktop's default; one with it keeps its own.
+        std::fs::write(&path, "[quick_access]\ncorner = \"bottom_right\"\n").unwrap();
+        let store = open();
+        assert!(!store.get().quick_access.show_after_capture);
+        assert_eq!(store.get().quick_access.corner, Corner::BottomRight);
+        drop(store);
+        std::fs::write(&path, "[quick_access]\nshow_after_capture = true\n").unwrap();
+        let store = open();
+        assert!(store.get().quick_access.show_after_capture);
+
+        // Reset goes back to the desktop's default, not the generic one.
+        store.reset(Some(SettingsSection::QuickAccess));
+        assert!(!store.get().quick_access.show_after_capture);
+        assert!(Settings::default().quick_access.show_after_capture);
+    }
+
+    #[test]
     fn open_missing_broken_and_persist() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("recap/settings.toml");
@@ -1786,8 +1842,12 @@ mod tests {
         let m =
             Managed::from_toml("[files]\njpg_quality = 60\n[shortcuts]\nscreenshot = \"Print\"\n")
                 .unwrap();
-        let (store, outcome) =
-            SettingsStore::open_managed(&path, m.clone(), Duration::from_secs(60));
+        let (store, outcome) = SettingsStore::open_managed(
+            &path,
+            m.clone(),
+            DesktopDefaults::default(),
+            Duration::from_secs(60),
+        );
         assert_eq!(outcome, LoadOutcome::Loaded);
         assert_eq!(store.get().files.jpg_quality, 60);
         assert!(store.managed().covers("files.jpg_quality"));

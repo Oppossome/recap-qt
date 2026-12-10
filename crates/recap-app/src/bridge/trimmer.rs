@@ -17,7 +17,8 @@ use recap_core::settings::{Choice, GIF_FPS, GifDefaults, GifWidth};
 use recap_core::{CaptureKind, PxSize, fsutil, naming};
 use recap_media::{ExportJob, ExportSpec, Format, JobState, MediaInfo, Quality, probe};
 
-use crate::bridge::{native, qs, quick_access, windows};
+use crate::bridge::native::JobGuard;
+use crate::bridge::{qs, quick_access, windows};
 use crate::context;
 use crate::trim::{self, TrimRange};
 
@@ -185,7 +186,9 @@ pub struct TrimmerSessionRust {
     path: PathBuf,
     info: Option<MediaInfo>,
     range: TrimRange,
-    job: Option<ExportJob>,
+    /// The export in progress; the process stays up while it runs. Dropping the job cancels
+    /// it and deletes its partial file.
+    job: Option<(ExportJob, JobGuard)>,
 }
 
 impl Default for TrimmerSessionRust {
@@ -230,10 +233,6 @@ impl Default for TrimmerSessionRust {
 
 impl Drop for TrimmerSessionRust {
     fn drop(&mut self) {
-        // The job cancels itself (and deletes its partial file) when dropped.
-        if self.job.take().is_some() {
-            native::job_finished();
-        }
         let _ = std::fs::remove_file(filmstrip_path(self.id));
     }
 }
@@ -272,12 +271,12 @@ impl qobject::TrimmerSession {
         let thread = self.qt_thread();
         let path = input.path;
         let session = self.id;
-        native::job_started();
+        let guard = JobGuard::start();
         context::get().runtime.spawn_blocking(move || {
             let info = probe::probe(&path);
             let info2 = info.as_ref().ok().cloned();
             let _ = thread.queue(move |s| s.probed(info.map_err(|e| e.to_string())));
-            native::job_finished();
+            drop(guard);
             let Some(info) = info2 else { return };
             // Filmstrip and waveforms, for the timeline.
             let ar = info.size.width as f64 / info.size.height.max(1) as f64;
@@ -525,10 +524,10 @@ impl qobject::TrimmerSession {
         };
         let dir = context::get().settings.get().files.recordings_path();
         spec.output = trim::output_path(&dir, &self.path, spec.format.id());
-        native::job_started();
+        let guard = JobGuard::start();
         let job = ExportJob::start(spec);
         let (_, total) = job.progress();
-        self.as_mut().rust_mut().job = Some(job);
+        self.as_mut().rust_mut().job = Some((job, guard));
         self.as_mut().set_export_progress(0.0);
         self.as_mut()
             .set_export_frames(qs(&format!("Frame 0 / {total}")));
@@ -536,14 +535,14 @@ impl qobject::TrimmerSession {
     }
 
     fn cancel_export(mut self: Pin<&mut Self>) {
-        if let Some(j) = &self.job {
+        if let Some((j, _)) = &self.job {
             j.cancel();
         }
         self.as_mut().poll_export();
     }
 
     fn poll_export(mut self: Pin<&mut Self>) {
-        let Some(job) = &self.job else {
+        let Some((job, _)) = &self.job else {
             return;
         };
         let (done, total) = job.progress();
@@ -563,7 +562,6 @@ impl qobject::TrimmerSession {
             return;
         }
         self.as_mut().rust_mut().job = None;
-        native::job_finished();
         match state {
             JobState::Done { bytes } => {
                 let name = output

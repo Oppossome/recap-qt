@@ -1,4 +1,5 @@
-//! Still images: [`Frame`], monitor [`Output`]s and the [`FrozenDesktop`].
+//! Images: still [`Frame`]s, monitor [`Output`]s, the [`FrozenDesktop`], and the
+//! [`VideoFrame`]s a screencast delivers for recording.
 
 use std::sync::Arc;
 
@@ -243,6 +244,49 @@ impl FrozenDesktop {
 
     pub fn screen(&self, name: &str) -> Option<&FrozenScreen> {
         self.screens.iter().find(|s| s.output.name == name)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Video frames
+// ---------------------------------------------------------------------------------------------
+
+/// Byte order of 4-byte pixels as they come from the compositor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PixelFormat {
+    Bgrx,
+    Bgra,
+    Rgbx,
+    Rgba,
+}
+
+impl PixelFormat {
+    /// `[r, g, b]` of one pixel in this format.
+    pub fn rgb(self, px: &[u8]) -> [u8; 3] {
+        match self {
+            PixelFormat::Bgrx | PixelFormat::Bgra => [px[2], px[1], px[0]],
+            PixelFormat::Rgbx | PixelFormat::Rgba => [px[0], px[1], px[2]],
+        }
+    }
+}
+
+/// One cropped frame: rows packed (`width * 4` bytes each).
+#[derive(Debug, Clone)]
+pub struct VideoFrame {
+    pub size: PxSize,
+    pub format: PixelFormat,
+    pub data: Vec<u8>,
+}
+
+impl VideoFrame {
+    /// As RGBA8 (thumbnails).
+    pub fn to_rgba(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.data.len());
+        for px in self.data.as_chunks::<4>().0 {
+            let [r, g, b] = self.format.rgb(px);
+            out.extend([r, g, b, 255]);
+        }
+        out
     }
 }
 

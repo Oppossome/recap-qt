@@ -15,14 +15,13 @@ use std::sync::Arc;
 
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QPainter, QPointF, QString, QUrl};
-use recap_annotate::{
-    Annotator, DisplayList, DrawOptions, Pt, RectF, Rgba, STROKE_SIZES, Style, Tool,
-};
+use recap_annotate::{Annotator, DisplayList, DrawOptions, Pt, RectF, Rgba, Style, Tool};
 use recap_beautify::{Aspect, Beautify, Layout, PRESETS};
 use recap_core::selection::CursorHint;
 use recap_core::settings::ImageFormat;
 use recap_core::{Frame, PxRect, naming};
 
+use crate::bridge::annotation_host::{self, AnnotationHost};
 use crate::bridge::{native, qs, qt_cursor, windows};
 use crate::captures::{self, Toast};
 use crate::context;
@@ -342,11 +341,7 @@ impl cxx_qt::Constructor<()> for qobject::EditorSession {
         let settings = context::get().settings.get();
         let a = &settings.annotation;
         let mut s = EditorSessionRust {
-            style: Style {
-                tool: Tool::from(a.tool),
-                colour: Rgba::parse_hex(&a.colour).unwrap_or(Style::default().colour),
-                size: a.stroke.width() as f64,
-            },
+            style: annotation_host::style_from_settings(a),
             ..EditorSessionRust::default()
         };
         if settings.files.editor_format == ImageFormat::Jpg {
@@ -512,81 +507,46 @@ impl qobject::EditorSession {
         }
     }
 
-    // ----- annotations ------------------------------------------------------------------
-
-    /// Change the annotations through `f`; marks the image changed if shapes or the base
-    /// did, then redraws.
-    fn edit<R>(mut self: Pin<&mut Self>, f: impl FnOnce(&mut Annotator) -> R) -> Option<R> {
-        let (r, changed) = {
-            let mut rust = self.as_mut().rust_mut();
-            let a = rust.ann.as_mut()?;
-            let before = (a.shapes().to_vec(), a.base().map(Frame::size));
-            let r = f(a);
-            let changed =
-                a.shapes() != before.0.as_slice() || a.base().map(Frame::size) != before.1;
-            (r, changed)
-        };
-        if changed {
-            self.as_mut().set_dirty(true);
-        }
-        self.refresh();
-        Some(r)
-    }
+    // ----- annotations: the shared controls (see `annotation_host`) ---------------------
 
     fn set_tool(self: Pin<&mut Self>, tool: QString) {
-        if let Some(t) = Tool::from_id(&tool.to_string()) {
-            self.edit(|a| a.set_tool(t));
-        }
+        annotation_host::set_tool(self, &tool);
     }
 
     fn tool_key(self: Pin<&mut Self>, key: QString) -> bool {
-        let key = key.to_string();
-        let mut chars = key.chars();
-        let (Some(k), None) = (chars.next(), chars.next()) else {
-            return false;
-        };
-        self.edit(|a| a.key(k)).unwrap_or(false)
+        annotation_host::tool_key(self, &key)
     }
 
     fn set_colour(self: Pin<&mut Self>, colour: QString) {
-        if let Some(c) = Rgba::parse_hex(&colour.to_string()) {
-            self.edit(|a| a.set_colour(c));
-        }
+        annotation_host::set_colour(self, &colour);
     }
 
     fn set_stroke_size(self: Pin<&mut Self>, size: i32) {
-        let size = size as f64;
-        if STROKE_SIZES.contains(&size) {
-            self.edit(|a| a.set_size(size));
-        }
+        annotation_host::set_stroke_size(self, size);
     }
 
     fn undo(self: Pin<&mut Self>) {
-        self.edit(|a| a.undo());
+        annotation_host::undo(self);
     }
 
     fn redo(self: Pin<&mut Self>) {
-        self.edit(|a| a.redo());
+        annotation_host::redo(self);
     }
 
     fn delete_selected(self: Pin<&mut Self>) -> bool {
-        self.edit(|a| a.delete_selected()).unwrap_or(false)
+        annotation_host::delete_selected(self)
     }
 
-    fn set_draft_text(mut self: Pin<&mut Self>, text: QString) {
-        // The editor box draws the text while typing; nothing to redraw.
-        let text = text.to_string();
-        if let Some(a) = self.as_mut().rust_mut().ann.as_mut() {
-            a.set_text(&text);
-        }
+    fn set_draft_text(self: Pin<&mut Self>, text: QString) {
+        annotation_host::set_draft_text(self, &text);
     }
 
     fn commit_text(self: Pin<&mut Self>) {
-        self.edit(|a| a.commit_text());
+        annotation_host::commit_text(self);
     }
 
     fn cancel_text(self: Pin<&mut Self>) {
-        self.edit(|a| a.cancel_text());
+        annotation_host::cancel_text(self);
     }
 
     fn apply_crop(mut self: Pin<&mut Self>) -> bool {
@@ -969,6 +929,7 @@ impl qobject::EditorSession {
         });
         if let Some(a) = a {
             self.as_mut().rust_mut().style = a.style;
+            annotation_host::remember_style(a.style);
             set!(tool, qs(a.style.tool.id()), tool_changed);
             set!(colour, qs(&a.style.colour.to_hex()), colour_changed);
             set!(stroke_size, a.style.size as i32, stroke_size_changed);
@@ -1040,4 +1001,31 @@ impl qobject::EditorSession {
 fn finished(frame: Frame, path: PathBuf, bytes: Option<u64>, toast: Option<Toast>) {
     let screen = controller::with(|c| c.quick_screen());
     captures::screenshot_finished(Arc::new(frame), path, bytes, toast, screen);
+}
+
+impl AnnotationHost for qobject::EditorSession {
+    /// Change the annotations through `f`; marks the image changed if shapes or the base
+    /// did, then redraws.
+    fn edit<R>(mut self: Pin<&mut Self>, f: impl FnOnce(&mut Annotator) -> R) -> Option<R> {
+        let (r, changed) = {
+            let mut rust = self.as_mut().rust_mut();
+            let a = rust.ann.as_mut()?;
+            let before = (a.shapes().to_vec(), a.base().map(Frame::size));
+            let r = f(a);
+            let changed =
+                a.shapes() != before.0.as_slice() || a.base().map(Frame::size) != before.1;
+            (r, changed)
+        };
+        if changed {
+            self.as_mut().set_dirty(true);
+        }
+        self.refresh();
+        Some(r)
+    }
+
+    fn edit_quietly(mut self: Pin<&mut Self>, f: impl FnOnce(&mut Annotator)) {
+        if let Some(a) = self.as_mut().rust_mut().ann.as_mut() {
+            f(a);
+        }
+    }
 }

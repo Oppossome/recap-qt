@@ -10,54 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use recap_core::{PxRect, PxSize};
 
-/// Byte order of 4-byte pixels as they come from the compositor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PixelFormat {
-    Bgrx,
-    Bgra,
-    Rgbx,
-    Rgba,
-}
-
-impl PixelFormat {
-    /// FFmpeg's name for it (`-pix_fmt`).
-    pub fn ffmpeg(self) -> &'static str {
-        match self {
-            PixelFormat::Bgrx => "bgr0",
-            PixelFormat::Bgra => "bgra",
-            PixelFormat::Rgbx => "rgb0",
-            PixelFormat::Rgba => "rgba",
-        }
-    }
-
-    /// `[r, g, b]` of one pixel in this format.
-    pub fn rgb(self, px: &[u8]) -> [u8; 3] {
-        match self {
-            PixelFormat::Bgrx | PixelFormat::Bgra => [px[2], px[1], px[0]],
-            PixelFormat::Rgbx | PixelFormat::Rgba => [px[0], px[1], px[2]],
-        }
-    }
-}
-
-/// One cropped frame: rows packed (`width * 4` bytes each).
-#[derive(Debug, Clone)]
-pub struct VideoFrame {
-    pub size: PxSize,
-    pub format: PixelFormat,
-    pub data: Vec<u8>,
-}
-
-impl VideoFrame {
-    /// As RGBA8 (thumbnails).
-    pub fn to_rgba(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.data.len());
-        for px in self.data.as_chunks::<4>().0 {
-            let [r, g, b] = self.format.rgb(px);
-            out.extend([r, g, b, 255]);
-        }
-        out
-    }
-}
+pub use recap_core::{PixelFormat, VideoFrame};
 
 /// The part of the screens to deliver: `rect` (device px) of screen `screen`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

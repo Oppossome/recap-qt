@@ -8,7 +8,6 @@ publish.workspace = true
 
 [dependencies]
 recap-core.workspace = true
-recap-capture.workspace = true
 thiserror.workspace = true
 pipewire.workspace = true
 libc.workspace = true

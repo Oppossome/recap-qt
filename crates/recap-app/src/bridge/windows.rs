@@ -17,7 +17,7 @@ use cxx_qt::{CxxQtThread, CxxQtType, Threading};
 use cxx_qt_lib::QString;
 use recap_core::Frame;
 
-use crate::bridge::native;
+use crate::bridge::native::{self, JobGuard};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -130,14 +130,20 @@ pub struct WindowsRust {
 
 struct Registry {
     next: i32,
-    pending: BTreeMap<i32, OpenRequest>,
+    /// Requests no window has taken yet; each keeps the process up until one does.
+    pending: BTreeMap<i32, (OpenRequest, JobGuard)>,
     thread: Option<CxxQtThread<qobject::Windows>>,
+    /// Work for the GUI thread posted before `thread` was known ([`on_gui_thread`]).
+    deferred: Vec<GuiTask>,
 }
+
+type GuiTask = Box<dyn FnOnce() + Send>;
 
 static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
     next: 1,
     pending: BTreeMap::new(),
     thread: None,
+    deferred: Vec::new(),
 });
 
 fn registry() -> std::sync::MutexGuard<'static, Registry> {
@@ -150,10 +156,9 @@ pub fn open(request: OpenRequest) {
         let mut r = registry();
         let id = r.next;
         r.next += 1;
-        r.pending.insert(id, request);
+        r.pending.insert(id, (request, JobGuard::start()));
         (id, r.thread.clone())
     };
-    native::job_started();
     let Some(thread) = thread else {
         // QML has not created the registry yet; it picks pending requests up when it does.
         return;
@@ -163,7 +168,10 @@ pub fn open(request: OpenRequest) {
 
 /// Tell QML to create the window request `id` is for.
 fn announce(w: Pin<&mut qobject::Windows>, id: i32) {
-    let trimmer = matches!(registry().pending.get(&id), Some(OpenRequest::Trimmer(_)));
+    let trimmer = matches!(
+        registry().pending.get(&id),
+        Some((OpenRequest::Trimmer(_), _))
+    );
     if trimmer {
         w.open_trimmer(id);
     } else {
@@ -181,11 +189,7 @@ pub fn open_editor(input: EditorInput) {
 
 /// A session takes its request.
 pub fn take(id: i32) -> Option<OpenRequest> {
-    let taken = registry().pending.remove(&id);
-    if taken.is_some() {
-        native::job_finished();
-    }
-    taken
+    registry().pending.remove(&id).map(|(request, _)| request)
 }
 
 /// Open Settings at `section` (`None`: where it was). Any thread.
@@ -194,10 +198,10 @@ pub fn open_settings(section: Option<SettingsSection>) {
     if let Some(thread) = registry().thread.clone() {
         // Like `open`: an idle check queued before this must not end the process first.
         // The window registers itself while `show_settings` is handled.
-        native::job_started();
+        let guard = JobGuard::start();
         let _ = thread.queue(move |w| {
             w.show_settings(QString::from(section));
-            native::job_finished();
+            drop(guard);
         });
     }
 }
@@ -222,15 +226,18 @@ pub fn capture_finished() {
 
 impl cxx_qt::Initialize for qobject::Windows {
     fn initialize(self: Pin<&mut Self>) {
-        let pending: Vec<i32> = {
+        let (pending, deferred) = {
             let mut r = registry();
             r.thread = Some(self.qt_thread());
             let ids: Vec<i32> = r.pending.keys().copied().collect();
-            ids
+            (ids, std::mem::take(&mut r.deferred))
         };
         let thread = self.qt_thread();
         for id in pending {
             let _ = thread.queue(move |w| announce(w, id));
+        }
+        for f in deferred {
+            let _ = thread.queue(move |_| f());
         }
     }
 }
@@ -357,9 +364,18 @@ impl qobject::Windows {
     }
 }
 
-/// Run `f` on the GUI thread (where the controller lives). Any thread.
+/// Run `f` on the GUI thread (where the controller lives). Any thread. Posted before QML is
+/// up, it waits and runs once the registry is created.
 pub fn on_gui_thread(f: impl FnOnce() + Send + 'static) {
-    if let Some(thread) = registry().thread.clone() {
-        let _ = thread.queue(move |_| f());
-    }
+    let thread = {
+        let mut r = registry();
+        match &r.thread {
+            Some(t) => t.clone(),
+            None => {
+                r.deferred.push(Box::new(f));
+                return;
+            }
+        }
+    };
+    let _ = thread.queue(move |_| f());
 }

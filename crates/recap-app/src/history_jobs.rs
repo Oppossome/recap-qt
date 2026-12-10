@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use recap_core::Frame;
 use recap_core::history::EntryId;
 
-use crate::bridge::native;
+use crate::bridge::native::JobGuard;
 use crate::context;
 
 /// Add a screenshot. `saved` is the file the user saved and its size, if any. `then` runs
@@ -20,10 +20,11 @@ pub fn add_screenshot(
     then: impl FnOnce(EntryId) + Send + 'static,
 ) {
     let ctx = context::get().clone();
-    native::job_started();
+    let guard = JobGuard::start();
     ctx.runtime.spawn_blocking({
         let ctx = ctx.clone();
         move || {
+            let _guard = guard;
             let result = ctx.history.add_image(
                 &frame,
                 saved.as_ref().map(|(p, b)| (p.as_path(), *b)),
@@ -35,7 +36,6 @@ pub fn add_screenshot(
                 Ok((entry, _pruned)) => then(entry),
                 Err(e) => eprintln!("recap: could not add to history: {e}"),
             }
-            native::job_finished();
         }
     });
 }
@@ -50,10 +50,11 @@ pub fn add_media(
     thumb: Option<Frame>,
 ) {
     let ctx = context::get().clone();
-    native::job_started();
+    let guard = JobGuard::start();
     ctx.runtime.spawn_blocking({
         let ctx = ctx.clone();
         move || {
+            let _guard = guard;
             ctx.history.add_media(
                 kind,
                 &path,
@@ -64,7 +65,6 @@ pub fn add_media(
                 SystemTime::now(),
                 ctx.history_limit(),
             );
-            native::job_finished();
         }
     });
 }

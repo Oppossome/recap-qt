@@ -2,6 +2,7 @@
 //! emit signals (architecture §04 › recap-app).
 
 pub mod annotation_canvas;
+pub mod annotation_host;
 pub mod capture_thumb;
 pub mod daemon;
 pub mod editor_session;

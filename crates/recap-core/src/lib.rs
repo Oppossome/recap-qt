@@ -15,6 +15,6 @@ pub mod settings;
 pub mod sync;
 
 pub use capture::{AudioTracks, Capture, CaptureKind};
-pub use frame::{Frame, FrozenDesktop, FrozenScreen, Output, PngError};
+pub use frame::{Frame, FrozenDesktop, FrozenScreen, Output, PixelFormat, PngError, VideoFrame};
 pub use geometry::{PxPoint, PxRect, PxSize, Scale};
 pub use settings::{Settings, SettingsSection, SettingsStore};
