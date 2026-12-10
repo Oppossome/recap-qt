@@ -11,20 +11,23 @@ use std::time::{Duration, Instant};
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QList, QPointF, QRectF, QString, QStringList};
-use recap_annotate::{Rgba, STROKE_SIZES, Style, Tool};
+use recap_annotate::{Annotator, Style};
 use recap_capture::screencast::{Crop, Screencast};
 use recap_capture::{CaptureError, WindowInfo};
 use recap_core::colour::format_colour;
 use recap_core::selection::Phase;
-use recap_core::settings::{AnnotationDefaults, ColourFormat, Stroke};
+use recap_core::settings::ColourFormat;
 use recap_core::{Capture, Frame, FrozenDesktop, PxPoint, PxRect, naming};
 use recap_media::{RecordConfig, Recorded, Recorder};
 
+use crate::bridge::annotation_host::{self, AnnotationHost};
+use crate::bridge::native::JobGuard;
 use crate::bridge::{native, qs, qt_cursor};
 use crate::captures::{self, Toast};
 use crate::command::Mode;
 use crate::context;
 use crate::controller::{self, EscapeOutcome, OverlayState};
+use crate::recording::RecordSession;
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -400,23 +403,6 @@ impl Default for OverlayRust {
     }
 }
 
-/// The starting style from Settings › Annotation.
-fn style_from_settings(d: &AnnotationDefaults) -> Style {
-    Style {
-        tool: Tool::from(d.tool),
-        colour: Rgba::parse_hex(&d.colour).unwrap_or(Style::default().colour),
-        size: d.stroke.width() as f64,
-    }
-}
-
-fn stroke_for(size: f64) -> Stroke {
-    match size as u32 {
-        0..=2 => Stroke::Thin,
-        3..=4 => Stroke::Medium,
-        _ => Stroke::Thick,
-    }
-}
-
 /// `Qt::CursorShape` values.
 fn to_logical(r: PxRect, scale: f64) -> QRectF {
     QRectF::new(
@@ -544,7 +530,7 @@ impl qobject::Overlay {
         let Some(mode) = Mode::from_id(&mode.to_string()) else {
             return;
         };
-        let style = style_from_settings(&context::get().settings.get().annotation);
+        let style = annotation_host::style_from_settings(&context::get().settings.get().annotation);
         let chosen = controller::with(|c| {
             if mode == Mode::Screenshot {
                 c.set_style(style);
@@ -624,8 +610,8 @@ impl qobject::Overlay {
                 });
                 let _ = thread.queue(move |mut o| {
                     let still_wanted = controller::with(|c| {
-                        c.state() == OverlayState::Record
-                            && c.record().phase == crate::recording::RecPhase::Starting
+                        c.record()
+                            .is_some_and(|r| r.phase == crate::recording::RecPhase::Starting)
                     });
                     match result {
                         Ok(_) if !still_wanted => {}
@@ -665,7 +651,8 @@ impl qobject::Overlay {
     }
 
     fn is_shared(&self, screen: i32) -> bool {
-        screen_index(screen).is_some_and(|s| controller::with(|c| c.record().is_shared(s)))
+        screen_index(screen)
+            .is_some_and(|s| controller::with(|c| c.record().is_some_and(|r| r.is_shared(s))))
     }
 
     /// An area was chosen: the countdown runs in QML, or recording starts now.
@@ -677,10 +664,9 @@ impl qobject::Overlay {
 
     fn record_begin(mut self: Pin<&mut Self>) {
         let region = controller::with(|c| {
-            (c.state() == OverlayState::Record
-                && c.record().phase == crate::recording::RecPhase::Countdown)
-                .then(|| c.record().region)
-                .flatten()
+            c.record()
+                .filter(|r| r.phase == crate::recording::RecPhase::Countdown)
+                .and_then(|r| r.region)
         });
         let (Some((screen, rect)), Some(cast)) = (region, self.cast.clone()) else {
             return;
@@ -717,8 +703,8 @@ impl qobject::Overlay {
             let _ = thread.queue(move |mut o| {
                 o.as_mut().rust_mut().rec_starting = false;
                 let still_wanted = controller::with(|c| {
-                    c.state() == OverlayState::Record
-                        && c.record().phase == crate::recording::RecPhase::Countdown
+                    c.record()
+                        .is_some_and(|r| r.phase == crate::recording::RecPhase::Countdown)
                 });
                 match result {
                     Ok(r) if still_wanted => {
@@ -729,12 +715,14 @@ impl qobject::Overlay {
                         o.as_mut().rust_mut().rec_mic = mic;
                         o.as_mut().rec_mic_changed();
                         controller::with(|c| {
-                            c.record_mut().phase = crate::recording::RecPhase::Live
+                            if let Some(r) = c.record_mut() {
+                                r.phase = crate::recording::RecPhase::Live;
+                            }
                         });
                     }
                     Ok(r) => r.discard(),
                     Err(e) => {
-                        controller::with(|c| c.record_mut().reselect());
+                        controller::with(|c| c.record_mut().map(RecordSession::reselect));
                         o.as_mut().error(&format!("Could not start recording: {e}"));
                     }
                 }
@@ -755,11 +743,13 @@ impl qobject::Overlay {
             true
         };
         controller::with(|c| {
-            c.record_mut().phase = if paused {
-                RecPhase::Paused
-            } else {
-                RecPhase::Live
-            };
+            if let Some(r) = c.record_mut() {
+                r.phase = if paused {
+                    RecPhase::Paused
+                } else {
+                    RecPhase::Live
+                };
+            }
         });
         if paused {
             self.as_mut().toast(
@@ -795,12 +785,16 @@ impl qobject::Overlay {
         match r.restart() {
             Ok(()) => {
                 self.as_mut().rust_mut().recorder = Some(r);
-                controller::with(|c| c.record_mut().phase = crate::recording::RecPhase::Live);
+                controller::with(|c| {
+                    if let Some(r) = c.record_mut() {
+                        r.phase = crate::recording::RecPhase::Live;
+                    }
+                });
                 self.as_mut()
                     .toast(qs("Restarted"), qs("restart"), qs("ok"));
             }
             Err(e) => {
-                controller::with(|c| c.record_mut().reselect());
+                controller::with(|c| c.record_mut().map(RecordSession::reselect));
                 self.as_mut().error(&format!("Could not restart: {e}"));
             }
         }
@@ -821,9 +815,9 @@ impl qobject::Overlay {
     }
 
     fn record_discard(mut self: Pin<&mut Self>) {
-        let recording = controller::with(|c| c.record().phase.is_recording());
+        let recording = controller::with(|c| c.record().is_some_and(|r| r.phase.is_recording()));
         if recording {
-            controller::with(|c| c.record_mut().reselect());
+            controller::with(|c| c.record_mut().map(RecordSession::reselect));
             self.as_mut().throw_away_recording();
             self.as_mut().sync();
         }
@@ -834,20 +828,22 @@ impl qobject::Overlay {
             return;
         };
         let screen = controller::with(|c| {
-            c.record_mut().phase = crate::recording::RecPhase::Saving;
-            c.record().region.map_or(0, |(s, _)| s)
-        });
+            let r = c.record_mut()?;
+            r.phase = crate::recording::RecPhase::Saving;
+            Some(r.region.map_or(0, |(s, _)| s))
+        })
+        .unwrap_or(0);
         self.as_mut().sync();
         let thread = self.qt_thread();
-        native::job_started();
+        let guard = JobGuard::start();
         context::get().runtime.spawn_blocking(move || {
             let result = r.stop();
             let _ = thread.queue(move |mut o| {
-                native::job_finished();
+                drop(guard);
                 match result {
                     Ok(done) => o.as_mut().recording_saved(done, screen),
                     Err(e) => {
-                        controller::with(|c| c.record_mut().reselect());
+                        controller::with(|c| c.record_mut().map(RecordSession::reselect));
                         o.as_mut().sync();
                         o.as_mut()
                             .error(&format!("Could not save the recording: {e}"));
@@ -883,8 +879,7 @@ impl qobject::Overlay {
 
     /// Tell the tray whether a recording is running (architecture §02 › System tray icon).
     fn publish_tray(&self) {
-        let phase =
-            controller::with(|c| (c.state() == OverlayState::Record).then(|| c.record().phase));
+        let phase = controller::with(|c| c.record().map(|r| r.phase));
         let recording = phase
             .filter(|p| p.is_recording())
             .zip(self.recorder.as_ref())
@@ -1007,7 +1002,9 @@ impl qobject::Overlay {
             let p = Self::device_point(c, screen, x, y);
             c.pointer_moved(screen, p, shift);
             c.ocr_motion(screen, p);
-            c.record_mut().motion(screen, p);
+            if let Some(r) = c.record_mut() {
+                r.motion(screen, p);
+            }
         });
         self.as_mut().rust_mut().pointer = QPointF::new(x, y);
         self.as_mut().pointer_changed();
@@ -1022,7 +1019,9 @@ impl qobject::Overlay {
             let p = Self::device_point(c, screen, x, y);
             c.pointer_pressed(screen, p);
             c.ocr_press(screen, p);
-            c.record_mut().press(screen, p);
+            if let Some(r) = c.record_mut() {
+                r.press(screen, p);
+            }
         });
         self.as_mut().sync();
     }
@@ -1034,7 +1033,7 @@ impl qobject::Overlay {
         let (read, chosen) = controller::with(|c| {
             let p = Self::device_point(c, screen, x, y);
             c.pointer_released(screen, p);
-            let chosen = c.record_mut().release(screen, p);
+            let chosen = c.record_mut().is_some_and(|r| r.release(screen, p));
             (c.ocr_release(screen, p), chosen)
         });
         if chosen {
@@ -1186,7 +1185,7 @@ impl qobject::Overlay {
         };
         let chosen = controller::with(|c| {
             c.select_full(screen);
-            c.record_mut().select_full(screen)
+            c.record_mut().is_some_and(|r| r.select_full(screen))
         });
         if chosen {
             self.as_mut().area_chosen();
@@ -1194,105 +1193,46 @@ impl qobject::Overlay {
         self.as_mut().sync();
     }
 
-    fn set_tool(mut self: Pin<&mut Self>, tool: QString) {
-        if let Some(t) = Tool::from_id(&tool.to_string()) {
-            controller::with(|c| c.annotate(|a| a.set_tool(t)));
-            self.as_mut().sync();
-        }
+    // ----- annotations: the shared controls (see `annotation_host`) ---------------------
+
+    fn set_tool(self: Pin<&mut Self>, tool: QString) {
+        annotation_host::set_tool(self, &tool);
     }
 
-    fn tool_key(mut self: Pin<&mut Self>, key: QString) -> bool {
-        let key = key.to_string();
-        let mut chars = key.chars();
-        let (Some(k), None) = (chars.next(), chars.next()) else {
-            return false;
-        };
-        let chosen = controller::with(|c| c.annotate(|a| a.key(k))).unwrap_or(false);
-        if chosen {
-            self.as_mut().sync();
-        }
-        chosen
+    fn tool_key(self: Pin<&mut Self>, key: QString) -> bool {
+        annotation_host::tool_key(self, &key)
     }
 
-    fn set_colour(mut self: Pin<&mut Self>, colour: QString) {
-        let Some(c) = Rgba::parse_hex(&colour.to_string()) else {
-            return;
-        };
-        controller::with(|ctl| ctl.annotate(|a| a.set_colour(c)));
-        self.as_mut().sync();
+    fn set_colour(self: Pin<&mut Self>, colour: QString) {
+        annotation_host::set_colour(self, &colour);
     }
 
-    fn set_stroke_size(mut self: Pin<&mut Self>, size: i32) {
-        let size = size as f64;
-        if !STROKE_SIZES.contains(&size) {
-            return;
-        }
-        controller::with(|c| c.annotate(|a| a.set_size(size)));
-        self.as_mut().sync();
+    fn set_stroke_size(self: Pin<&mut Self>, size: i32) {
+        annotation_host::set_stroke_size(self, size);
     }
 
-    fn undo(mut self: Pin<&mut Self>) {
-        controller::with(|c| c.annotate(|a| a.undo()));
-        self.as_mut().sync();
+    fn undo(self: Pin<&mut Self>) {
+        annotation_host::undo(self);
     }
 
-    fn redo(mut self: Pin<&mut Self>) {
-        controller::with(|c| c.annotate(|a| a.redo()));
-        self.as_mut().sync();
+    fn redo(self: Pin<&mut Self>) {
+        annotation_host::redo(self);
     }
 
-    fn delete_selected(mut self: Pin<&mut Self>) -> bool {
-        let removed = controller::with(|c| c.annotate(|a| a.delete_selected())).unwrap_or(false);
-        self.as_mut().sync();
-        removed
+    fn delete_selected(self: Pin<&mut Self>) -> bool {
+        annotation_host::delete_selected(self)
     }
 
     fn set_draft_text(self: Pin<&mut Self>, text: QString) {
-        // Not drawn by the canvas (the editor shows it), so no redraw or sync.
-        let text = text.to_string();
-        controller::with(|c| {
-            if let Some(a) = c.annotator()
-                && a.text_draft().is_some_and(|t| t.text != text)
-            {
-                c.annotate(|a| a.set_text(&text));
-            }
-        });
+        annotation_host::set_draft_text(self, &text);
     }
 
-    fn commit_text(mut self: Pin<&mut Self>) {
-        controller::with(|c| c.annotate(|a| a.commit_text()));
-        self.as_mut().sync();
+    fn commit_text(self: Pin<&mut Self>) {
+        annotation_host::commit_text(self);
     }
 
-    fn cancel_text(mut self: Pin<&mut Self>) {
-        controller::with(|c| c.annotate(|a| a.cancel_text()));
-        self.as_mut().sync();
-    }
-
-    /// With "Remember last used" on, the style in use becomes the next starting style.
-    fn remember_style(style: Style) {
-        let settings = &context::get().settings;
-        let current = settings.get();
-        if !current.annotation.remember_last_used {
-            return;
-        }
-        let colour = style.colour.to_hex();
-        let stroke = stroke_for(style.size);
-        let tool = style.tool.to_kind().unwrap_or(current.annotation.tool);
-        let a = &current.annotation;
-        if a.tool == tool && a.colour == colour && a.stroke == stroke {
-            return;
-        }
-        if let Err(e) = settings.update(|s| {
-            s.annotation.tool = tool;
-            s.annotation.colour = colour;
-            s.annotation.stroke = stroke;
-        }) {
-            eprintln!(
-                "recap: could not remember the annotation style: {}",
-                e.message
-            );
-        }
+    fn cancel_text(self: Pin<&mut Self>) {
+        annotation_host::cancel_text(self);
     }
 
     fn confirm(self: Pin<&mut Self>) {
@@ -1417,36 +1357,28 @@ impl qobject::Overlay {
                     t.colour.to_hex(),
                 ))
             });
-            let recording = c.state() == OverlayState::Record;
             // While recording, the area and hover come from the recording session.
-            let sel = |i: usize| {
-                if recording {
-                    c.record().select(i)
-                } else {
-                    c.select(i)
-                }
+            let record = c.record();
+            let sel = |i: usize| match record {
+                Some(r) => r.select(i),
+                None => c.select(i),
             };
-            let scale = |i: usize| {
-                if recording {
-                    c.record_scale(i)
-                } else {
-                    c.scale(i)
-                }
+            let scale = |i: usize| match record {
+                Some(_) => c.record_scale(i),
+                None => c.scale(i),
             };
-            let active = if recording {
-                c.record().active_screen()
-            } else {
-                c.active_screen()
+            let active = match record {
+                Some(r) => r.active_screen(),
+                None => c.active_screen(),
             };
             let pointer = c.pointer_screen();
             let (phase, selection, size_label, dragging) = active
                 .and_then(|i| Some((i, sel(i)?)))
                 .and_then(|(i, s)| {
                     // A chosen recording area is the region, not the drag.
-                    let r = if recording {
-                        c.record().region.map(|(_, r)| r).or(s.selection())?
-                    } else {
-                        s.selection()?
+                    let r = match record {
+                        Some(rec) => rec.region.map(|(_, r)| r).or(s.selection())?,
+                        None => s.selection()?,
                     };
                     let phase = if s.phase() == Phase::Edit {
                         "edit"
@@ -1551,17 +1483,11 @@ impl qobject::Overlay {
         // Last, so the editor is placed before it shows.
         set!(text_editing, v.text.is_some(), text_editing_changed);
         if self.state.to_string() == "screenshot" {
-            Self::remember_style(v.style);
+            annotation_host::remember_style(v.style);
         }
 
         // Recording.
-        let rec_phase = controller::with(|c| {
-            if c.state() == OverlayState::Record {
-                c.record().phase.id()
-            } else {
-                ""
-            }
-        });
+        let rec_phase = controller::with(|c| c.record().map_or("", |r| r.phase.id()));
         set!(rec_phase, QString::from(rec_phase), rec_phase_changed);
         let countdown = context::get().settings.get().recording.countdown;
         set!(rec_countdown, countdown, rec_countdown_changed);
@@ -1582,7 +1508,9 @@ impl qobject::Overlay {
             boxes: Vec<QRectF>,
         }
         let o = controller::with(|c| {
-            let sel = c.ocr();
+            // Outside Grab text: nothing to show.
+            let none = controller::OcrSelect::default();
+            let sel = c.ocr().unwrap_or(&none);
             let scale = c.scale(sel.screen);
             let result = sel.result.as_ref();
             Ocr {
@@ -1626,5 +1554,17 @@ impl qobject::Overlay {
             boxes.append(b.clone());
         }
         set!(ocr_boxes, boxes, ocr_boxes_changed);
+    }
+}
+
+impl AnnotationHost for qobject::Overlay {
+    fn edit<R>(mut self: Pin<&mut Self>, f: impl FnOnce(&mut Annotator) -> R) -> Option<R> {
+        let r = controller::with(|c| c.annotate(f))?;
+        self.as_mut().sync();
+        Some(r)
+    }
+
+    fn edit_quietly(self: Pin<&mut Self>, f: impl FnOnce(&mut Annotator)) {
+        controller::with(|c| c.annotate(f));
     }
 }

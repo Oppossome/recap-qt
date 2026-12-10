@@ -1,6 +1,6 @@
 //! Recording, probing and export (architecture §04 › recap-media).
 //!
-//! Recording: frames come from a [`recap_capture::screencast::Screencast`], system audio and
+//! Recording: frames come from a screencast (`recap_capture::screencast`), system audio and
 //! the microphone from PipeWire ([`audio`]); [`recorder::Recorder`] feeds them to FFmpeg on
 //! a clock that skips pauses, which writes H.264 video with one AAC track per audio source.
 //!

@@ -194,10 +194,29 @@ pub mod ffi {
 }
 
 pub use ffi::{
-    hold_clipboard, init_application, job_finished, job_started, quit_application, quit_when_idle,
-    set_cards_shown, set_clipboard_text, set_clipboard_url, set_history_shown, set_layer_keyboard,
+    hold_clipboard, init_application, quit_application, quit_when_idle, set_cards_shown,
+    set_clipboard_text, set_clipboard_url, set_history_shown, set_layer_keyboard,
     set_layer_keyboard_mode, setup_layer_fullscreen, setup_layer_window,
 };
+
+/// Background work the process must finish before it may quit. The work counts from
+/// [`JobGuard::start`] until the guard is dropped, however that happens: finished, failed,
+/// panicked, or a queued closure that holds it thrown away. Any thread.
+#[must_use = "the job ends when the guard is dropped"]
+pub struct JobGuard(());
+
+impl JobGuard {
+    pub fn start() -> Self {
+        ffi::job_started();
+        JobGuard(())
+    }
+}
+
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        ffi::job_finished();
+    }
+}
 
 use cxx_qt_lib::QString;
 use recap_capture::ScreenLayout;

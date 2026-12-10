@@ -16,8 +16,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use recap_capture::screencast::{PixelFormat, VideoFrame};
 use recap_core::{AudioTracks, Frame, PxSize};
+use recap_core::{PixelFormat, VideoFrame};
 
 use crate::audio::{AudioCapture, CHANNELS, RATE, Ring};
 
@@ -402,6 +402,16 @@ fn mkfifo(path: &Path) -> std::io::Result<()> {
 }
 
 /// The FFmpeg command line: raw video on stdin, one raw audio FIFO per track.
+/// FFmpeg's name for a pixel format (`-pix_fmt`).
+fn pix_fmt(format: PixelFormat) -> &'static str {
+    match format {
+        PixelFormat::Bgrx => "bgr0",
+        PixelFormat::Bgra => "bgra",
+        PixelFormat::Rgbx => "rgb0",
+        PixelFormat::Rgba => "rgba",
+    }
+}
+
 pub fn ffmpeg_args(c: &RecordConfig, format: PixelFormat, audio: &[PathBuf]) -> Vec<String> {
     let s = |v: &str| v.to_owned();
     let mut a = vec![
@@ -412,7 +422,7 @@ pub fn ffmpeg_args(c: &RecordConfig, format: PixelFormat, audio: &[PathBuf]) -> 
         s("-f"),
         s("rawvideo"),
         s("-pix_fmt"),
-        s(format.ffmpeg()),
+        s(pix_fmt(format)),
         s("-video_size"),
         format!("{}x{}", c.size.width, c.size.height),
         s("-framerate"),

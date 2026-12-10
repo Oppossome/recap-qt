@@ -16,7 +16,7 @@ use recap_core::CaptureKind;
 use recap_core::settings::{Choice, GIF_FPS, GifDefaults, GifWidth};
 use recap_media::{ExportJob, ExportSpec, Format, JobState, MediaInfo, Quality, probe};
 
-use crate::bridge::native;
+use crate::bridge::native::JobGuard;
 use crate::{context, trim};
 
 #[cxx_qt::bridge]
@@ -85,6 +85,7 @@ pub mod qobject {
 struct Job {
     job: ExportJob,
     label: String,
+    _guard: JobGuard,
 }
 
 pub struct GifsRust {
@@ -258,12 +259,12 @@ impl qobject::Gifs {
         s.output = trim::gif_path(&dir, &source);
         let w = s.gif_size(info.size).width;
         let label = format!("{} fps · {w}px", s.gif_fps);
-        native::job_started();
+        let _guard = JobGuard::start();
         let job = ExportJob::start(s);
         {
             let mut r = self.as_mut().rust_mut();
             r.info.insert(source.clone(), info);
-            r.running.insert(source, Job { job, label });
+            r.running.insert(source, Job { job, label, _guard });
         }
         self.as_mut().set_jobs();
         self.bump();
@@ -316,7 +317,6 @@ impl qobject::Gifs {
             .collect();
         for (src, state, output) in finished {
             self.as_mut().rust_mut().running.remove(&src);
-            native::job_finished();
             match state {
                 JobState::Done { bytes } => {
                     let msg = format!("GIF ready · {}", recap_core::capture::format_bytes(bytes));

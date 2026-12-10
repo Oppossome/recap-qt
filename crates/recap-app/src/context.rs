@@ -58,8 +58,6 @@ impl AppContext {
                 backup.display()
             );
         }
-        // Before anything builds default settings.
-        recap_core::settings::set_desktop_defaults(desktop_defaults());
         // Settings fixed by the system configuration (NixOS / Home Manager `programs.recap.settings`).
         let (managed, managed_warning) =
             match Managed::load(&recap_core::naming::managed_settings_files()) {
@@ -75,6 +73,7 @@ impl AppContext {
         let (settings, outcome) = SettingsStore::open_managed(
             recap_core::naming::settings_file(),
             managed,
+            desktop_defaults(),
             SETTINGS_DEBOUNCE,
         );
         let settings_warning = match outcome {

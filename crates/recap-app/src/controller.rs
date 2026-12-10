@@ -95,8 +95,37 @@ pub enum EscapeOutcome {
     Ignored,
 }
 
+/// What the overlay is doing, holding what only that mode has: whatever a mode leaves
+/// behind goes with it.
+// One lives for the whole process, so the size gap between variants costs nothing.
+#[allow(clippy::large_enum_variant)]
+enum Session {
+    Idle,
+    Freezing,
+    Menu,
+    /// The annotations on the chosen region; `None` until a region is chosen.
+    Screenshot(Option<Annotator>),
+    Ocr(OcrSelect),
+    Colour,
+    Record(RecordSession),
+}
+
+impl Session {
+    fn state(&self) -> OverlayState {
+        match self {
+            Session::Idle => OverlayState::Idle,
+            Session::Freezing => OverlayState::Freezing,
+            Session::Menu => OverlayState::Menu,
+            Session::Screenshot(_) => OverlayState::Screenshot,
+            Session::Ocr(_) => OverlayState::Ocr,
+            Session::Colour => OverlayState::Colour,
+            Session::Record(_) => OverlayState::Record,
+        }
+    }
+}
+
 pub struct AppController {
-    state: OverlayState,
+    session: Session,
     desktop: Option<Arc<FrozenDesktop>>,
     /// One per screen of `desktop`, same order.
     selects: Vec<RegionSelect>,
@@ -105,8 +134,6 @@ pub struct AppController {
     menu_screen: usize,
     pointer_screen: Option<usize>,
     can_snap: bool,
-    /// Annotations on the active screen's region, from the moment it is chosen.
-    annotator: Option<Annotator>,
     /// Tool, colour and stroke for the next annotator; follows the current one.
     style: Style,
     /// Bumped whenever anything the annotation canvas draws may have changed.
@@ -115,8 +142,9 @@ pub struct AppController {
     quick: QuickAccessList,
     quick_screen: usize,
     quick_toast: Option<crate::captures::Toast>,
-    ocr: OcrSelect,
-    record: RecordSession,
+    /// The last Grab text job handed out. Kept across sessions, so a result that arrives
+    /// after its session ended never matches a later one.
+    ocr_job: u32,
     /// Windows reported at the last freeze, global device px (snapping while recording).
     windows: Vec<WindowInfo>,
 }
@@ -124,22 +152,20 @@ pub struct AppController {
 impl Default for AppController {
     fn default() -> Self {
         Self {
-            state: OverlayState::Idle,
+            session: Session::Idle,
             desktop: None,
             selects: Vec::new(),
             generation: 0,
             menu_screen: 0,
             pointer_screen: None,
             can_snap: false,
-            annotator: None,
             style: Style::default(),
             annotation_rev: 0,
             measure: || Box::new(ApproxMeasure),
             quick: QuickAccessList::default(),
             quick_screen: 0,
             quick_toast: None,
-            ocr: OcrSelect::default(),
-            record: RecordSession::new(),
+            ocr_job: 0,
             windows: Vec::new(),
         }
     }
@@ -147,7 +173,24 @@ impl Default for AppController {
 
 impl AppController {
     pub fn state(&self) -> OverlayState {
-        self.state
+        self.session.state()
+    }
+
+    /// Move to `next`. Leaving a screenshot keeps its style for the next one.
+    fn set_session(&mut self, next: Session) {
+        if let Session::Screenshot(Some(a)) = std::mem::replace(&mut self.session, next) {
+            self.style = a.style();
+            self.bump_annotations();
+        }
+    }
+
+    /// A fresh Grab text session, with a job id no earlier one had.
+    fn new_ocr(&mut self) -> OcrSelect {
+        self.ocr_job = self.ocr_job.wrapping_add(1);
+        OcrSelect {
+            job: self.ocr_job,
+            ..OcrSelect::default()
+        }
     }
     pub fn generation(&self) -> u32 {
         self.generation
@@ -178,21 +221,18 @@ impl AppController {
 
     /// Where toasts and keyboard focus belong right now.
     pub fn focus_screen(&self) -> usize {
-        match self.state {
-            OverlayState::Screenshot => self
+        match &self.session {
+            Session::Screenshot(_) => self
                 .active_screen()
                 .or(self.pointer_screen)
                 .unwrap_or(self.menu_screen),
-            OverlayState::Ocr if self.ocr.rect.is_some() => self.ocr.screen,
-            OverlayState::Record => self
-                .record
+            Session::Ocr(ocr) if ocr.rect.is_some() => ocr.screen,
+            Session::Record(r) => r
                 .active_screen()
                 .or(self.pointer_screen)
                 .unwrap_or(self.menu_screen),
-            OverlayState::Ocr | OverlayState::Colour => {
-                self.pointer_screen.unwrap_or(self.menu_screen)
-            }
-            _ => self.menu_screen,
+            Session::Ocr(_) | Session::Colour => self.pointer_screen.unwrap_or(self.menu_screen),
+            Session::Idle | Session::Freezing | Session::Menu => self.menu_screen,
         }
     }
 
@@ -206,10 +246,10 @@ impl AppController {
 
     /// A trigger arrived. Returns false if an overlay is already up (only one at a time).
     pub fn begin_freeze(&mut self) -> bool {
-        if self.state != OverlayState::Idle {
+        if !matches!(self.session, Session::Idle) {
             return false;
         }
-        self.state = OverlayState::Freezing;
+        self.set_session(Session::Freezing);
         true
     }
 
@@ -237,8 +277,7 @@ impl AppController {
         self.desktop = Some(Arc::new(desktop));
         self.generation = self.generation.wrapping_add(1);
         self.pointer_screen = None;
-        self.drop_annotator();
-        self.state = OverlayState::Menu;
+        self.set_session(Session::Menu);
     }
 
     pub fn freeze_failed(&mut self) {
@@ -247,89 +286,72 @@ impl AppController {
 
     /// Leave the overlay and drop the frozen frames.
     pub fn close(&mut self) {
-        self.state = OverlayState::Idle;
+        self.set_session(Session::Idle);
         self.desktop = None;
         self.selects.clear();
         self.generation = self.generation.wrapping_add(1);
         self.pointer_screen = None;
-        self.drop_annotator();
-        self.record = RecordSession::new();
     }
 
     /// A mode card was chosen. Returns false when the Capture menu is not showing.
     pub fn choose_mode(&mut self, mode: Mode) -> bool {
-        if self.state != OverlayState::Menu {
+        if !matches!(self.session, Session::Menu) {
             return false;
         }
-        match mode {
+        let next = match mode {
             Mode::Screenshot => {
                 self.selects.iter_mut().for_each(RegionSelect::reset);
-                self.drop_annotator();
-                self.state = OverlayState::Screenshot;
-                true
+                Session::Screenshot(None)
             }
-            Mode::Ocr => {
-                self.ocr = OcrSelect {
-                    job: self.ocr.job.wrapping_add(1),
-                    ..OcrSelect::default()
-                };
-                self.state = OverlayState::Ocr;
-                true
-            }
-            Mode::Colour => {
-                self.state = OverlayState::Colour;
-                true
-            }
-            Mode::Record => {
-                self.record = RecordSession::new();
-                self.state = OverlayState::Record;
-                true
-            }
-        }
+            Mode::Ocr => Session::Ocr(self.new_ocr()),
+            Mode::Colour => Session::Colour,
+            Mode::Record => Session::Record(RecordSession::new()),
+        };
+        self.set_session(next);
+        true
     }
 
     pub fn escape(&mut self) -> EscapeOutcome {
-        match self.state {
-            OverlayState::Menu => {
+        match &mut self.session {
+            Session::Menu => {
                 self.close();
                 EscapeOutcome::Cancelled
             }
-            OverlayState::Screenshot => {
-                if let Some(a) = &mut self.annotator
+            Session::Screenshot(annotator) => {
+                if let Some(a) = annotator
                     && (a.cancel_text() || a.deselect())
                 {
-                    self.annotation_rev = self.annotation_rev.wrapping_add(1);
+                    self.bump_annotations();
                     EscapeOutcome::Annotation
                 } else if let Some(i) = self.active_screen() {
                     self.selects[i].reset();
-                    self.drop_annotator();
+                    self.set_session(Session::Screenshot(None));
                     EscapeOutcome::ReselectRegion
                 } else {
-                    self.state = OverlayState::Menu;
+                    self.set_session(Session::Menu);
                     EscapeOutcome::BackToMenu
                 }
             }
-            OverlayState::Ocr | OverlayState::Colour => {
-                self.ocr_new_area();
-                self.state = OverlayState::Menu;
+            Session::Ocr(_) | Session::Colour => {
+                self.set_session(Session::Menu);
                 EscapeOutcome::BackToMenu
             }
-            OverlayState::Record => match self.record.phase {
+            Session::Record(record) => match record.phase {
                 RecPhase::Starting | RecPhase::Select => {
                     self.close();
                     EscapeOutcome::Cancelled
                 }
                 RecPhase::Countdown => {
-                    self.record.reselect();
+                    record.reselect();
                     EscapeOutcome::ReselectRegion
                 }
                 RecPhase::Live | RecPhase::Paused => {
-                    self.record.reselect();
+                    record.reselect();
                     EscapeOutcome::Discard
                 }
                 RecPhase::Saving => EscapeOutcome::Ignored,
             },
-            OverlayState::Idle | OverlayState::Freezing => EscapeOutcome::Ignored,
+            Session::Idle | Session::Freezing => EscapeOutcome::Ignored,
         }
     }
 
@@ -339,7 +361,7 @@ impl AppController {
             return;
         }
         self.pointer_screen = Some(screen);
-        if self.state == OverlayState::Menu {
+        if matches!(self.session, Session::Menu) {
             self.menu_screen = screen;
         }
     }
@@ -347,7 +369,7 @@ impl AppController {
     /// Pointer motion on `screen`, with `shift` held or not (it constrains shapes).
     pub fn pointer_moved(&mut self, screen: usize, p: PxPoint, shift: bool) {
         self.pointer_entered(screen);
-        if self.state != OverlayState::Screenshot {
+        if self.state() != OverlayState::Screenshot {
             return;
         }
         match self.active_screen() {
@@ -362,7 +384,7 @@ impl AppController {
                 s.motion(p);
                 if region_drag {
                     self.bump_annotations();
-                } else if let Some(a) = &mut self.annotator
+                } else if let Some(a) = self.annotator_mut()
                     && a.is_dragging()
                 {
                     a.motion(Pt::from(p), shift);
@@ -373,7 +395,7 @@ impl AppController {
     }
 
     pub fn pointer_pressed(&mut self, screen: usize, p: PxPoint) {
-        if self.state != OverlayState::Screenshot || screen >= self.selects.len() {
+        if self.state() != OverlayState::Screenshot || screen >= self.selects.len() {
             return;
         }
         match self.active_screen() {
@@ -390,7 +412,7 @@ impl AppController {
     fn edit_press(&mut self, screen: usize, p: PxPoint) {
         let s = &mut self.selects[screen];
         let Some(sel) = s.selection() else { return };
-        let Some(a) = &mut self.annotator else {
+        let Session::Screenshot(Some(a)) = &mut self.session else {
             s.press(p);
             return;
         };
@@ -415,7 +437,7 @@ impl AppController {
     }
 
     pub fn pointer_released(&mut self, screen: usize, p: PxPoint) {
-        if self.state != OverlayState::Screenshot {
+        if self.state() != OverlayState::Screenshot {
             return;
         }
         if let Some(s) = self.selects.get_mut(screen)
@@ -424,7 +446,7 @@ impl AppController {
             s.release(p);
             self.ensure_annotator();
             self.bump_annotations();
-        } else if let Some(a) = &mut self.annotator
+        } else if let Some(a) = self.annotator_mut()
             && a.is_dragging()
         {
             a.release_at(Pt::from(p));
@@ -434,7 +456,7 @@ impl AppController {
 
     /// `Space` on `screen`: select all of it.
     pub fn select_full(&mut self, screen: usize) {
-        if self.state != OverlayState::Screenshot || self.active_screen().is_some() {
+        if self.state() != OverlayState::Screenshot || self.active_screen().is_some() {
             return;
         }
         if let Some(s) = self.selects.get_mut(screen) {
@@ -447,7 +469,7 @@ impl AppController {
         let Some(s) = self.selects.get(screen) else {
             return CursorHint::Arrow;
         };
-        let (Some(a), Some(p), Some(sel)) = (&self.annotator, s.pointer(), s.selection()) else {
+        let (Some(a), Some(p), Some(sel)) = (self.annotator(), s.pointer(), s.selection()) else {
             return s.cursor();
         };
         if s.phase() != Phase::Edit || self.active_screen() != Some(screen) {
@@ -489,7 +511,7 @@ impl AppController {
     /// annotations to draw over it (clean: no selection outline). Text still being typed is
     /// committed first.
     pub fn flatten(&mut self) -> Option<(Frame, PxRect, DisplayList)> {
-        if let Some(a) = &mut self.annotator
+        if let Some(a) = self.annotator_mut()
             && a.commit_text()
         {
             self.bump_annotations();
@@ -497,7 +519,7 @@ impl AppController {
         let frame = self.selected_frame()?;
         let (_, sel) = self.chosen()?;
         let mut ops = DisplayList::new();
-        if let Some(a) = &self.annotator {
+        if let Some(a) = self.annotator() {
             let opts = DrawOptions {
                 clip: Some(RectF::from(sel)),
                 clean: true,
@@ -509,12 +531,21 @@ impl AppController {
 
     // ----- Recording --------------------------------------------------------------------
 
-    pub fn record(&self) -> &RecordSession {
-        &self.record
+    /// The recording session, while recording.
+    pub fn record(&self) -> Option<&RecordSession> {
+        match &self.session {
+            Session::Record(r) => Some(r),
+            _ => None,
+        }
     }
 
-    pub fn record_mut(&mut self) -> &mut RecordSession {
-        &mut self.record
+    /// The recording session, while recording: `None` once the overlay has moved on, so
+    /// late results from the recorder change nothing.
+    pub fn record_mut(&mut self) -> Option<&mut RecordSession> {
+        match &mut self.session {
+            Session::Record(r) => Some(r),
+            _ => None,
+        }
     }
 
     /// The screencast is running: `sizes[i]` is the frame size of screen `i`, `None` for
@@ -555,95 +586,110 @@ impl AppController {
                     .collect(),
             );
         }
-        self.record.cast_ready(sizes, &scales, windows);
+        if let Some(r) = self.record_mut() {
+            r.cast_ready(sizes, &scales, windows);
+        }
     }
 
     /// The screens could not be shared: back to the Capture menu (still frozen).
     pub fn record_failed(&mut self) {
-        if self.state == OverlayState::Record {
-            self.record = RecordSession::new();
-            self.state = OverlayState::Menu;
+        if self.state() == OverlayState::Record {
+            self.set_session(Session::Menu);
         }
     }
 
     /// Device pixels per logical pixel of the shared `screen`.
     pub fn record_scale(&self, screen: usize) -> f64 {
-        self.record
-            .scale(screen)
+        self.record()
+            .and_then(|r| r.scale(screen))
             .unwrap_or_else(|| self.scale(screen))
     }
 
     // ----- Grab text and Pick colour --------------------------------------------------------
 
-    pub fn ocr(&self) -> &OcrSelect {
-        &self.ocr
+    /// The region being read, while grabbing text.
+    pub fn ocr(&self) -> Option<&OcrSelect> {
+        match &self.session {
+            Session::Ocr(o) => Some(o),
+            _ => None,
+        }
+    }
+
+    fn ocr_mut(&mut self) -> Option<&mut OcrSelect> {
+        match &mut self.session {
+            Session::Ocr(o) => Some(o),
+            _ => None,
+        }
     }
 
     /// Start dragging a region to read (a new one replaces the last).
     pub fn ocr_press(&mut self, screen: usize, p: PxPoint) {
-        if self.state != OverlayState::Ocr || screen >= self.selects.len() {
+        if self.state() != OverlayState::Ocr || screen >= self.selects.len() {
             return;
         }
         let p = self.clamp_to_screen(screen, p);
-        self.ocr = OcrSelect {
+        let next = OcrSelect {
             screen,
             start: Some(p),
             rect: Some(PxRect::from_corners(p, p)),
-            job: self.ocr.job.wrapping_add(1),
-            busy: false,
-            result: None,
+            ..self.new_ocr()
         };
+        self.set_session(Session::Ocr(next));
     }
 
     pub fn ocr_motion(&mut self, screen: usize, p: PxPoint) {
-        let Some(start) = self.ocr.start.filter(|_| screen == self.ocr.screen) else {
+        let Some(start) = self
+            .ocr()
+            .filter(|o| o.screen == screen)
+            .and_then(|o| o.start)
+        else {
             return;
         };
         let p = self.clamp_to_screen(screen, p);
-        self.ocr.rect = Some(PxRect::from_corners(start, p));
+        if let Some(o) = self.ocr_mut() {
+            o.rect = Some(PxRect::from_corners(start, p));
+        }
     }
 
     /// Done dragging. Returns what to read (job id, the screen's frame, the region) unless
     /// the region is too small, in which case it is dropped.
     pub fn ocr_release(&mut self, screen: usize, p: PxPoint) -> Option<(u32, Frame, PxRect)> {
-        if !self.ocr.is_dragging() {
+        if !self.ocr().is_some_and(OcrSelect::is_dragging) {
             return None;
         }
         self.ocr_motion(screen, p);
-        self.ocr.start = None;
-        let rect = self.ocr.rect?;
-        let min = (OCR_MIN * self.scale(self.ocr.screen)).round() as u32;
+        let ocr = self.ocr_mut()?;
+        ocr.start = None;
+        let (rect, on) = (ocr.rect?, ocr.screen);
+        let min = (OCR_MIN * self.scale(on)).round() as u32;
         if rect.width <= min || rect.height <= min {
-            self.ocr.rect = None;
+            self.ocr_mut()?.rect = None;
             return None;
         }
-        let frame = self
-            .desktop
-            .as_ref()?
-            .screens
-            .get(self.ocr.screen)?
-            .frame
-            .clone();
-        self.ocr.busy = true;
-        Some((self.ocr.job, frame, rect))
+        let frame = self.desktop.as_ref()?.screens.get(on)?.frame.clone();
+        let ocr = self.ocr_mut()?;
+        ocr.busy = true;
+        Some((ocr.job, frame, rect))
     }
 
     /// Tesseract finished `job`. False if that region is no longer shown.
     pub fn ocr_finished(&mut self, job: u32, result: OcrResult) -> bool {
-        if self.state != OverlayState::Ocr || job != self.ocr.job {
-            return false;
+        match self.ocr_mut() {
+            Some(o) if o.job == job => {
+                o.busy = false;
+                o.result = Some(result);
+                true
+            }
+            _ => false,
         }
-        self.ocr.busy = false;
-        self.ocr.result = Some(result);
-        true
     }
 
     /// "New area": drop the region and its result.
     pub fn ocr_new_area(&mut self) {
-        self.ocr = OcrSelect {
-            job: self.ocr.job.wrapping_add(1),
-            ..OcrSelect::default()
-        };
+        if self.state() == OverlayState::Ocr {
+            let next = self.new_ocr();
+            self.set_session(Session::Ocr(next));
+        }
     }
 
     /// The colour of one pixel of the frozen `screen` (Pick colour).
@@ -714,11 +760,22 @@ impl AppController {
 
     /// The style in use: the annotator's, else the one the next annotator gets.
     pub fn style(&self) -> Style {
-        self.annotator.as_ref().map_or(self.style, Annotator::style)
+        self.annotator().map_or(self.style, Annotator::style)
     }
 
+    /// The annotations on the chosen region, once one is chosen.
     pub fn annotator(&self) -> Option<&Annotator> {
-        self.annotator.as_ref()
+        match &self.session {
+            Session::Screenshot(a) => a.as_ref(),
+            _ => None,
+        }
+    }
+
+    fn annotator_mut(&mut self) -> Option<&mut Annotator> {
+        match &mut self.session {
+            Session::Screenshot(a) => a.as_mut(),
+            _ => None,
+        }
     }
 
     pub fn annotation_rev(&self) -> u32 {
@@ -728,7 +785,9 @@ impl AppController {
     /// Change the annotations through `f`, if a region is chosen. Keeps the next style in
     /// step and tells the canvas to redraw.
     pub fn annotate<R>(&mut self, f: impl FnOnce(&mut Annotator) -> R) -> Option<R> {
-        let a = self.annotator.as_mut()?;
+        let Session::Screenshot(Some(a)) = &mut self.session else {
+            return None;
+        };
         let r = f(a);
         self.style = a.style();
         self.bump_annotations();
@@ -739,7 +798,7 @@ impl AppController {
     /// selected shape's outline. Empty for other screens.
     pub fn annotation_scene(&self, screen: usize) -> DisplayList {
         let mut ops = DisplayList::new();
-        if let (Some(a), Some((i, sel))) = (&self.annotator, self.chosen())
+        if let (Some(a), Some((i, sel))) = (self.annotator(), self.chosen())
             && i == screen
         {
             let opts = DrawOptions {
@@ -757,7 +816,7 @@ impl AppController {
 
     /// A region was just chosen: start annotating it.
     fn ensure_annotator(&mut self) {
-        if self.annotator.is_some() {
+        if !matches!(self.session, Session::Screenshot(None)) {
             return;
         }
         let Some((i, _)) = self.chosen() else { return };
@@ -766,18 +825,11 @@ impl AppController {
         };
         let base = screen.frame.clone();
         let unit = screen.output.scale.0;
-        self.annotator = Some(
+        self.session = Session::Screenshot(Some(
             Annotator::new(self.style, unit, Some(base), &Tool::CAPTURE)
                 .with_measure((self.measure)()),
-        );
+        ));
         self.bump_annotations();
-    }
-
-    fn drop_annotator(&mut self) {
-        if let Some(a) = self.annotator.take() {
-            self.style = a.style();
-            self.bump_annotations();
-        }
     }
 }
 
@@ -793,6 +845,7 @@ pub fn with<R>(f: impl FnOnce(&mut AppController) -> R) -> R {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use recap_annotate::Rgba;
     use recap_core::{FrozenScreen, Output, PxSize, Scale};
 
     fn desktop() -> FrozenDesktop {
@@ -1117,13 +1170,13 @@ mod tests {
         assert_eq!(c.state(), OverlayState::Ocr);
         c.ocr_press(1, PxPoint::new(10, 10));
         c.ocr_motion(1, PxPoint::new(60, 40));
-        assert!(c.ocr().is_dragging());
+        assert!(c.ocr().unwrap().is_dragging());
         let (job, frame, rect) = c.ocr_release(1, PxPoint::new(60, 40)).unwrap();
         assert_eq!(rect, PxRect::new(10, 10, 50, 30));
         assert_eq!(frame.size(), PxSize::new(100, 80));
-        assert!(c.ocr().busy);
+        assert!(c.ocr().unwrap().busy);
         assert!(c.ocr_finished(job, OcrResult::default()));
-        assert!(!c.ocr().busy && c.ocr().result.is_some());
+        assert!(!c.ocr().unwrap().busy && c.ocr().unwrap().result.is_some());
         assert_eq!(c.focus_screen(), 1, "focus stays with the region");
     }
 
@@ -1135,7 +1188,7 @@ mod tests {
             c.ocr_release(0, PxPoint::new(15, 40)).is_none(),
             "5 px wide"
         );
-        assert!(c.ocr().rect.is_none());
+        assert!(c.ocr().unwrap().rect.is_none());
         c.ocr_press(0, PxPoint::new(10, 10));
         let (old, ..) = c.ocr_release(0, PxPoint::new(50, 50)).unwrap();
         c.ocr_new_area();
@@ -1143,7 +1196,50 @@ mod tests {
             !c.ocr_finished(old, OcrResult::default()),
             "that region is gone"
         );
-        assert!(c.ocr().result.is_none());
+        assert!(c.ocr().unwrap().result.is_none());
+    }
+
+    #[test]
+    fn results_from_an_earlier_grab_text_session_are_dropped() {
+        let mut c = in_mode(Mode::Ocr);
+        c.ocr_press(0, PxPoint::new(10, 10));
+        let (old, ..) = c.ocr_release(0, PxPoint::new(50, 50)).unwrap();
+        assert_eq!(c.escape(), EscapeOutcome::BackToMenu);
+        assert!(c.ocr().is_none(), "the session went with the mode");
+        assert!(c.choose_mode(Mode::Ocr));
+        assert!(!c.ocr_finished(old, OcrResult::default()));
+        assert!(c.ocr().unwrap().result.is_none());
+    }
+
+    #[test]
+    fn late_recorder_results_after_close_change_nothing() {
+        let mut c = recording();
+        c.close();
+        assert!(c.record_mut().is_none());
+        // What a recorder completion does when it arrives after the overlay closed.
+        if let Some(r) = c.record_mut() {
+            r.phase = RecPhase::Live;
+        }
+        assert_eq!(c.state(), OverlayState::Idle);
+        assert!(c.begin_freeze());
+        c.frozen(desktop(), &[], 0);
+        assert!(c.choose_mode(Mode::Record));
+        assert_eq!(c.record().unwrap().phase, RecPhase::Starting);
+    }
+
+    #[test]
+    fn leaving_a_screenshot_keeps_its_style() {
+        let mut c = in_screenshot();
+        c.select_full(0);
+        let green = Rgba::parse_hex("#3ddc97").unwrap();
+        c.annotate(|a| a.set_colour(green));
+        assert_eq!(c.escape(), EscapeOutcome::ReselectRegion);
+        assert!(c.annotator().is_none());
+        assert_eq!(c.style().colour, green);
+        assert_eq!(c.escape(), EscapeOutcome::BackToMenu);
+        assert!(c.choose_mode(Mode::Screenshot));
+        c.select_full(1);
+        assert_eq!(c.annotator().unwrap().style().colour, green);
     }
 
     #[test]
@@ -1172,27 +1268,27 @@ mod tests {
 
     fn recording() -> AppController {
         let mut c = in_mode(Mode::Record);
-        assert_eq!(c.record().phase, RecPhase::Starting);
+        assert_eq!(c.record().unwrap().phase, RecPhase::Starting);
         c.record_cast_ready(&[Some(PxSize::new(100, 80)), None]);
-        assert_eq!(c.record().phase, RecPhase::Select);
+        assert_eq!(c.record().unwrap().phase, RecPhase::Select);
         c
     }
 
     #[test]
     fn recording_esc_order() {
         let mut c = recording();
-        assert!(c.record_mut().select_full(0));
-        assert_eq!(c.record().phase, RecPhase::Countdown);
+        assert!(c.record_mut().unwrap().select_full(0));
+        assert_eq!(c.record().unwrap().phase, RecPhase::Countdown);
         assert_eq!(
             c.escape(),
             EscapeOutcome::ReselectRegion,
             "Esc in the countdown"
         );
-        assert_eq!(c.record().phase, RecPhase::Select);
-        c.record_mut().select_full(0);
-        c.record_mut().phase = RecPhase::Live;
+        assert_eq!(c.record().unwrap().phase, RecPhase::Select);
+        c.record_mut().unwrap().select_full(0);
+        c.record_mut().unwrap().phase = RecPhase::Live;
         assert_eq!(c.escape(), EscapeOutcome::Discard, "Esc while recording");
-        assert_eq!(c.record().phase, RecPhase::Select);
+        assert_eq!(c.record().unwrap().phase, RecPhase::Select);
         assert_eq!(c.escape(), EscapeOutcome::Cancelled);
         assert_eq!(c.state(), OverlayState::Idle);
     }
@@ -1200,9 +1296,9 @@ mod tests {
     #[test]
     fn recording_only_on_shared_screens() {
         let mut c = recording();
-        assert!(!c.record_mut().select_full(1));
-        assert!(c.record().is_shared(0) && !c.record().is_shared(1));
-        c.record_mut().select_full(0);
+        assert!(!c.record_mut().unwrap().select_full(1));
+        assert!(c.record().unwrap().is_shared(0) && !c.record().unwrap().is_shared(1));
+        c.record_mut().unwrap().select_full(0);
         assert_eq!(c.focus_screen(), 0);
     }
 
@@ -1217,8 +1313,8 @@ mod tests {
     #[test]
     fn saving_ignores_escape() {
         let mut c = recording();
-        c.record_mut().select_full(0);
-        c.record_mut().phase = RecPhase::Saving;
+        c.record_mut().unwrap().select_full(0);
+        c.record_mut().unwrap().phase = RecPhase::Saving;
         assert_eq!(c.escape(), EscapeOutcome::Ignored);
     }
 }
