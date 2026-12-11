@@ -4,14 +4,19 @@
 //! (starting it when needed). See [`daemon`]. The binary (`main.rs`) only calls [`run`]; the
 //! library exists so integration tests link the same code (cxx-qt bridges included).
 
+#[cfg_attr(windows, path = "autostart_win32.rs")]
 mod autostart;
 mod bridge;
 mod captures;
+// Only Linux uses the command-line spellings.
+#[cfg_attr(windows, allow(dead_code))]
 mod command;
 mod context;
 mod controller;
+#[cfg_attr(windows, path = "instance.rs")]
 mod daemon;
 mod history_jobs;
+#[cfg(target_os = "linux")]
 mod install;
 mod media_jobs;
 mod pins;
@@ -20,6 +25,10 @@ mod recording;
 mod shortcuts;
 mod tray;
 mod trim;
+#[cfg_attr(target_os = "linux", path = "window_shape_x11.rs")]
+#[cfg_attr(windows, path = "window_shape_win32.rs")]
+mod window_shape;
+#[cfg(target_os = "linux")]
 mod x11_keys;
 
 use bridge::native;
@@ -121,9 +130,14 @@ pub fn run() {
 /// Qt falls back to its own QML-drawn dialog. The `xdgdesktopportal` theme opens the
 /// FileChooser portal instead, and keeps the desktop's theme for everything else. Without a
 /// FileChooser portal Qt falls back as before. A theme the user chose is left alone.
+#[cfg(target_os = "linux")]
 fn use_portal_dialogs() {
     if std::env::var_os("QT_QPA_PLATFORMTHEME").is_none_or(|v| v.is_empty()) {
         // SAFETY: first thing in `run`, before any other thread exists.
         unsafe { std::env::set_var("QT_QPA_PLATFORMTHEME", "xdgdesktopportal") };
     }
 }
+
+/// Windows has native dialogs.
+#[cfg(windows)]
+fn use_portal_dialogs() {}

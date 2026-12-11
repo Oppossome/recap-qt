@@ -1,0 +1,2 @@
+# The same line endings everywhere: tests read the README, and the scripts run in bash.
+* text=auto eol=lf

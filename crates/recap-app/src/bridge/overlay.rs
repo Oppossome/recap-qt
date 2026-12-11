@@ -4,7 +4,6 @@
 //! QML works in logical pixels of each screen; the controller in device pixels. This is the
 //! only place that converts (architecture §07).
 
-use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -691,7 +690,7 @@ impl qobject::Overlay {
             system_audio: settings.recording.system_audio,
             mic: settings.recording.microphone,
             mic_device: settings.recording.microphone_device.clone(),
-            ffmpeg: std::env::var_os("RECAP_FFMPEG").map_or_else(|| "ffmpeg".into(), PathBuf::from),
+            ffmpeg: recap_media::probe::ffmpeg(),
         };
         let source: recap_media::recorder::FrameSource = {
             let cast = cast.clone();

@@ -67,6 +67,8 @@ pub fn set_resident(resident: bool) {
 }
 
 /// Run `cmd` on the GUI thread, now or once QML is up. Any thread.
+// Nothing sends commands on Windows until milestone 3.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn deliver(cmd: Command) {
     let thread = {
         let mut g = GATE.locked();

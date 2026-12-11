@@ -5,6 +5,8 @@
 //! runs with a cleared environment, a scratch HOME and XDG dirs, offscreen Qt and the test
 //! capture backend, so it cannot touch the real session or the user's files.
 
+#![cfg(target_os = "linux")]
+
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::Path;

@@ -13,6 +13,8 @@ tokio = { workspace = true, features = ["rt-multi-thread"] }
 recap-core.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
 ashpd.workspace = true
 pipewire.workspace = true
 serde_json.workspace = true

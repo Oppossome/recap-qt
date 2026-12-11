@@ -1,17 +1,20 @@
 //! [`Recorder`]: one recording, from start to a saved MP4 (FEATURES › 04).
 //!
 //! FFmpeg runs as a process: video goes in on its stdin as raw frames, each audio source
-//! through a FIFO as raw `f32` samples. One thread per pipe feeds it on a shared clock that
-//! stops while paused, writing exactly `fps` frames and 48 000 samples per recorded second,
-//! so audio and video stay in step across pauses, a muted microphone (silence is written)
-//! and slow capture (the last frame repeats, missing audio becomes silence).
+//! through a pipe of its own (`pcm_pipe`) as raw `f32` samples. One thread per pipe feeds it
+//! on a shared clock that stops while paused, writing exactly `fps` frames and 48 000 samples per
+//! recorded second, so audio and video stay in step across pauses, a muted microphone
+//! (silence is written) and slow capture (the last frame repeats, missing audio becomes
+//! silence).
 
 use crate::export::{AAC_ARGS, FASTSTART_ARGS, h264_args};
+use crate::pcm_pipe::{PcmPipe, PcmPipes};
 use crate::probe::{MICROPHONE_TITLE, SYSTEM_AUDIO_TITLE};
+use crate::tool;
 use recap_core::sync::MutexExt;
 use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::path::PathBuf;
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -120,7 +123,7 @@ struct Run {
     child: Child,
     threads: Vec<std::thread::JoinHandle<()>>,
     shared: Arc<Shared>,
-    fifo_dir: PathBuf,
+    pipes: PcmPipes,
 }
 
 pub struct Recorder {
@@ -243,7 +246,7 @@ impl Recorder {
             child,
             threads,
             shared,
-            fifo_dir,
+            pipes,
         }) = self.run.take()
         else {
             return Err(RecorderError::Encoder("not recording".into()));
@@ -256,7 +259,7 @@ impl Recorder {
         let output = child
             .wait_with_output()
             .map_err(|e| RecorderError::Encoder(e.to_string()))?;
-        let _ = std::fs::remove_dir_all(&fifo_dir);
+        drop(pipes);
         if !output.status.success() {
             let err = String::from_utf8_lossy(&output.stderr).trim().to_owned();
             return Err(RecorderError::Encoder(if err.is_empty() {
@@ -288,29 +291,26 @@ impl Recorder {
         if let Some(dir) = c.path.parent() {
             std::fs::create_dir_all(dir).map_err(RecorderError::Pipe)?;
         }
-        let fifo_dir = fifo_dir();
-        std::fs::create_dir_all(&fifo_dir).map_err(RecorderError::Pipe)?;
-        let mut tracks: Vec<(PathBuf, Option<Arc<Ring>>, bool)> = Vec::new();
+        let mut pipes = PcmPipes::new().map_err(RecorderError::Pipe)?;
+        let mut tracks: Vec<(PcmPipe, Option<Arc<Ring>>, bool)> = Vec::new();
         if c.system_audio {
-            tracks.push((
-                fifo_dir.join("system.pcm"),
-                self.audio.system.clone(),
-                false,
-            ));
+            let pipe = pipes.create("system").map_err(RecorderError::Pipe)?;
+            tracks.push((pipe, self.audio.system.clone(), false));
         }
         if c.mic {
-            tracks.push((fifo_dir.join("mic.pcm"), self.audio.mic.clone(), true));
-        }
-        for (path, ..) in &tracks {
-            mkfifo(path).map_err(RecorderError::Pipe)?;
+            let pipe = pipes.create("mic").map_err(RecorderError::Pipe)?;
+            tracks.push((pipe, self.audio.mic.clone(), true));
         }
 
         let args = ffmpeg_args(
             c,
             self.format,
-            &tracks.iter().map(|t| t.0.clone()).collect::<Vec<_>>(),
+            &tracks
+                .iter()
+                .map(|t| t.0.path().to_owned())
+                .collect::<Vec<_>>(),
         );
-        let mut child = Command::new(&c.ffmpeg)
+        let mut child = tool::command(&c.ffmpeg)
             .args(&args)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -334,14 +334,14 @@ impl Recorder {
             self.frames.clone(),
             shared.clone(),
         ));
-        for (path, ring, is_mic) in tracks {
-            threads.push(spawn_audio(path, ring, is_mic, shared.clone()));
+        for (pipe, ring, is_mic) in tracks {
+            threads.push(spawn_audio(pipe, ring, is_mic, shared.clone()));
         }
         Ok(Run {
             child,
             threads,
             shared,
-            fifo_dir,
+            pipes,
         })
     }
 }
@@ -358,50 +358,16 @@ impl Drop for Recorder {
 fn abort(mut run: Run) {
     run.shared.stop.store(true, Ordering::Relaxed);
     let _ = run.child.kill();
-    // Threads blocked on a pipe see it break once FFmpeg is gone. A FIFO writer still
-    // waiting for FFmpeg to open it is released by opening the reading end ourselves.
-    use std::os::unix::fs::OpenOptionsExt;
-    for entry in std::fs::read_dir(&run.fifo_dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        let _ = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(entry.path());
-    }
+    // Threads blocked on a pipe see it break once FFmpeg is gone. A writer still waiting for
+    // FFmpeg to open its end has to be let go.
+    run.pipes.release();
     for t in run.threads.drain(..) {
         let _ = t.join();
     }
     let _ = run.child.wait();
-    let _ = std::fs::remove_dir_all(&run.fifo_dir);
 }
 
-fn fifo_dir() -> PathBuf {
-    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    recap_core::naming::runtime_dir()
-        .join("recording")
-        .join(format!(
-            "{}-{}",
-            std::process::id(),
-            N.fetch_add(1, Ordering::Relaxed)
-        ))
-}
-
-fn mkfifo(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::ffi::OsStrExt;
-    let _ = std::fs::remove_file(path);
-    let c = std::ffi::CString::new(path.as_os_str().as_bytes())
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
-    // SAFETY: a valid NUL-terminated path.
-    if unsafe { libc::mkfifo(c.as_ptr(), 0o600) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-/// The FFmpeg command line: raw video on stdin, one raw audio FIFO per track.
+/// The FFmpeg command line: raw video on stdin, one raw audio pipe per track.
 /// FFmpeg's name for a pixel format (`-pix_fmt`).
 fn pix_fmt(format: PixelFormat) -> &'static str {
     match format {
@@ -432,8 +398,6 @@ pub fn ffmpeg_args(c: &RecordConfig, format: PixelFormat, audio: &[PathBuf]) -> 
     ];
     for path in audio {
         a.extend([
-            s("-thread_queue_size"),
-            s("1024"),
             s("-f"),
             s("f32le"),
             s("-ar"),
@@ -509,7 +473,7 @@ fn spawn_video(
 }
 
 fn spawn_audio(
-    path: PathBuf,
+    pipe: PcmPipe,
     ring: Option<Arc<Ring>>,
     is_mic: bool,
     shared: Arc<Shared>,
@@ -518,7 +482,7 @@ fn spawn_audio(
         .name("recap-rec-audio".into())
         .spawn(move || {
             // Blocks until FFmpeg opens its end.
-            let Ok(mut pipe) = std::fs::OpenOptions::new().write(true).open(&path) else {
+            let Ok(mut pipe) = pipe.connect() else {
                 return;
             };
             if shared.stop.load(Ordering::Relaxed) {
@@ -580,6 +544,8 @@ fn spawn_audio(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+    use std::process::Command;
 
     fn config(dir: &Path, audio: bool) -> RecordConfig {
         RecordConfig {
@@ -622,7 +588,7 @@ mod tests {
         assert!(joined.contains("-f f32le -ar 48000 -ac 2 -i /r/s"));
         assert!(joined.contains("-map 0:v -map 1:a -map 2:a"));
         assert!(joined.contains("-metadata:s:a:1 title=Microphone"));
-        assert!(joined.ends_with("/tmp/x/out.mp4"));
+        assert_eq!(a.last().unwrap(), &dir.join("out.mp4").to_string_lossy());
         let silent = ffmpeg_args(&config(dir, false), PixelFormat::Rgba, &[]).join(" ");
         assert!(!silent.contains("-c:a"));
     }

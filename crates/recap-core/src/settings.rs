@@ -579,8 +579,8 @@ pub struct Files {
 impl Default for Files {
     fn default() -> Self {
         Self {
-            screenshots_dir: "~/Pictures/Recap".into(),
-            recordings_dir: "~/Videos/Recap".into(),
+            screenshots_dir: naming::default_screenshots_dir(),
+            recordings_dir: naming::default_recordings_dir(),
             screenshot_pattern: naming::DEFAULT_SCREENSHOT_PATTERN.into(),
             recording_pattern: naming::DEFAULT_RECORDING_PATTERN.into(),
             editor_format: ImageFormat::Png,

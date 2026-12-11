@@ -4,6 +4,9 @@
 
 pub mod capture;
 pub mod colour;
+#[cfg_attr(windows, path = "folders_win32.rs")]
+#[cfg_attr(target_os = "linux", path = "folders_xdg.rs")]
+mod folders;
 pub mod frame;
 pub mod fsutil;
 pub mod geometry;

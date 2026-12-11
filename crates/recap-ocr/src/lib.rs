@@ -271,6 +271,11 @@ struct TessBaseAPI {
 
 const PSM_AUTO: c_int = 3;
 
+#[cfg(windows)]
+const NULL_DEVICE: &CStr = c"NUL";
+#[cfg(not(windows))]
+const NULL_DEVICE: &CStr = c"/dev/null";
+
 unsafe extern "C" {
     fn TessBaseAPICreate() -> *mut TessBaseAPI;
     fn TessBaseAPIDelete(handle: *mut TessBaseAPI);
@@ -329,7 +334,7 @@ fn run_tesseract(gray: &[u8], w: u32, h: u32, lang: &str) -> Result<String, OcrE
             return Err(OcrError::Init(lang.into()));
         }
         // Keep Tesseract's diagnostics out of our stderr.
-        TessBaseAPISetVariable(api.0, c"debug_file".as_ptr(), c"/dev/null".as_ptr());
+        TessBaseAPISetVariable(api.0, c"debug_file".as_ptr(), NULL_DEVICE.as_ptr());
         TessBaseAPISetPageSegMode(api.0, PSM_AUTO);
         TessBaseAPISetImage(api.0, gray.as_ptr(), w as c_int, h as c_int, 1, w as c_int);
         // Screen text at 2× is roughly print at 300 dpi; it also avoids a warning.

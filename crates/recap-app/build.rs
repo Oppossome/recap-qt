@@ -98,6 +98,9 @@ fn main() {
 /// Link LayerShellQt when the dev shell points at it (shell.nix). Without it, Quick access
 /// falls back to an ordinary frameless window.
 fn layer_shell(builder: CxxQtBuilder) -> CxxQtBuilder {
+    if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
+        return builder;
+    }
     println!("cargo::rerun-if-env-changed=LAYER_SHELL_QT_INCLUDE");
     println!("cargo::rerun-if-env-changed=LAYER_SHELL_QT_LIB");
     let (Some(include), Some(lib)) = (

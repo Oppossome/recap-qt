@@ -7,7 +7,7 @@
 use recap_core::sync::MutexExt;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,6 +15,7 @@ use std::time::Duration;
 use recap_core::PxSize;
 
 use crate::probe::{AudioTrack, ffmpeg};
+use crate::tool;
 
 /// H.264 as recordings and MP4 exports are encoded, at quality `crf`.
 pub(crate) fn h264_args(crf: u8) -> Vec<String> {
@@ -268,7 +269,7 @@ impl ExportJob {
                     set(JobState::Failed(e.to_string()));
                     return;
                 }
-                let child = Command::new(ffmpeg())
+                let child = tool::command(ffmpeg())
                     .args(export_args(&spec))
                     .stdin(Stdio::null())
                     .stdout(Stdio::piped())
@@ -284,6 +285,12 @@ impl ExportJob {
                 let stdout = child.stdout.take().expect("piped stdout");
                 let mut stderr = child.stderr.take().expect("piped stderr");
                 *child_slot.locked() = Some(child);
+                // Cancelled while FFmpeg was starting, when there was nothing to kill yet.
+                if cancel.load(Ordering::Relaxed)
+                    && let Some(c) = child_slot.locked().as_mut()
+                {
+                    let _ = c.kill();
+                }
                 // `frame=N` lines from -progress.
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                     if let Some(n) = line
@@ -350,6 +357,7 @@ impl Drop for ExportJob {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn spec(format: Format) -> ExportSpec {
         ExportSpec {
