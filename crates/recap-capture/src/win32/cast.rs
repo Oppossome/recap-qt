@@ -14,7 +14,7 @@ use recap_core::sync::MutexExt;
 use recap_core::{PxRect, PxSize};
 
 use super::dxgi::Duplication;
-use super::gdi::{Canvas, Cursors};
+use super::gdi::{self, Canvas, Cursors, Pointer};
 use crate::screencast::{Crop, CropSink, PixelFormat, Screencast, VideoFrame};
 
 /// How soon a lost session is tried again.
@@ -27,16 +27,27 @@ pub struct Win32Cast {
     state: Mutex<State>,
 }
 
-#[derive(Default)]
+/// Where frames come from.
+enum Source {
+    /// Desktop Duplication, not tried yet.
+    Untried,
+    /// Desktop Duplication, which worked once: losing the session is temporary. `None` while
+    /// it is lost, opened again from `retry_at`.
+    Dxgi {
+        session: Option<Duplication>,
+        retry_at: Option<Instant>,
+    },
+    /// GDI for the rest of the cast.
+    Gdi,
+}
+
 struct State {
-    duplication: Option<Duplication>,
-    /// Desktop Duplication was refused at the start: GDI for the rest of the cast.
-    gdi_only: bool,
-    /// A session was open once: losing it is temporary.
-    opened: bool,
-    retry_at: Option<Instant>,
+    source: Source,
     canvas: Option<Canvas>,
     cursors: Cursors,
+    /// What the sink's newest frame shows, when it came from Desktop Duplication: the
+    /// region and the pointer. If neither changed and no new image came, it is still right.
+    shown: Option<(PxRect, Option<Pointer>)>,
     /// What was last said in the log, so it is said once.
     said: Option<String>,
 }
@@ -48,6 +59,123 @@ impl State {
             self.said = Some(message);
         }
     }
+
+    /// Read `global` (device pixels of the desktop), which is `local` on `monitor`, into the
+    /// canvas. False: nothing new to offer, so the newest frame (`have_frame`) repeats.
+    fn read(
+        &mut self,
+        monitor: PxRect,
+        local: PxRect,
+        global: PxRect,
+        pointer: Option<Pointer>,
+        have_frame: bool,
+    ) -> bool {
+        if let Some(read) = self.duplicate(monitor, local, global, pointer, have_frame) {
+            return read;
+        }
+        self.shown = None;
+        let Some(canvas) = &mut self.canvas else {
+            return false;
+        };
+        match canvas.blit(global) {
+            Ok(()) => true,
+            Err(e) => {
+                self.say(format!("could not read the screen: {e}"));
+                false
+            }
+        }
+    }
+
+    /// [`read`](Self::read) with Desktop Duplication; `None`: read this frame with GDI.
+    fn duplicate(
+        &mut self,
+        monitor: PxRect,
+        local: PxRect,
+        global: PxRect,
+        pointer: Option<Pointer>,
+        have_frame: bool,
+    ) -> Option<bool> {
+        let open = match &self.source {
+            Source::Gdi => return None,
+            Source::Untried => true,
+            Source::Dxgi { session, retry_at } => {
+                if session.as_ref().is_some_and(|d| d.monitor == monitor) {
+                    false
+                } else if retry_at.is_some_and(|t| Instant::now() < t) {
+                    return Some(false);
+                } else {
+                    true
+                }
+            }
+        };
+        if open {
+            let first = matches!(self.source, Source::Untried);
+            self.shown = None;
+            // Close the old session before opening another.
+            self.source = Source::Dxgi {
+                session: None,
+                retry_at: None,
+            };
+            match Duplication::open(monitor) {
+                Ok(d) => {
+                    if first && std::env::var_os("RECAP_DEBUG").is_some() {
+                        eprintln!("recap: recording with Desktop Duplication");
+                    }
+                    self.source = Source::Dxgi {
+                        session: Some(d),
+                        retry_at: None,
+                    };
+                }
+                Err(e) if first => {
+                    self.say(format!(
+                        "Desktop Duplication is not available ({e}); reading the screen with GDI"
+                    ));
+                    self.source = Source::Gdi;
+                    return None;
+                }
+                Err(e) => {
+                    self.say(format!("the screen cannot be read for now ({e})"));
+                    self.source = Source::Dxgi {
+                        session: None,
+                        retry_at: Some(Instant::now() + RETRY),
+                    };
+                    return Some(false);
+                }
+            }
+        }
+        let Source::Dxgi {
+            session: Some(d), ..
+        } = &mut self.source
+        else {
+            return None;
+        };
+        let canvas = self.canvas.as_mut()?;
+        let read = d.update().and_then(|fresh| {
+            if !fresh && have_frame && self.shown == Some((global, pointer)) {
+                return Ok(None);
+            }
+            d.read(local, canvas.pixels_mut()).map(Some)
+        });
+        match read {
+            // Nothing changed.
+            Ok(None) => Some(false),
+            Ok(Some(true)) => {
+                self.shown = Some((global, pointer));
+                Some(true)
+            }
+            // No desktop image yet.
+            Ok(Some(false)) => None,
+            Err(e) => {
+                self.say(format!("the screen cannot be read for now ({e})"));
+                self.shown = None;
+                self.source = Source::Dxgi {
+                    session: None,
+                    retry_at: None,
+                };
+                Some(false)
+            }
+        }
+    }
 }
 
 impl Win32Cast {
@@ -57,69 +185,16 @@ impl Win32Cast {
             sink,
             screens,
             state: Mutex::new(State {
-                gdi_only,
-                ..State::default()
+                source: if gdi_only {
+                    Source::Gdi
+                } else {
+                    Source::Untried
+                },
+                canvas: None,
+                cursors: Cursors::default(),
+                shown: None,
+                said: None,
             }),
-        }
-    }
-
-    /// Read `global` (device pixels of the desktop), which is `local` on `monitor`, into the
-    /// canvas. False: nothing new to offer, so the last frame repeats.
-    fn read(state: &mut State, monitor: PxRect, local: PxRect, global: PxRect) -> bool {
-        if !state.gdi_only {
-            if state
-                .duplication
-                .as_ref()
-                .is_none_or(|d| d.monitor != monitor)
-            {
-                if state.retry_at.is_some_and(|t| Instant::now() < t) {
-                    return false;
-                }
-                state.duplication = None;
-                match Duplication::open(monitor) {
-                    Ok(d) => {
-                        if !state.opened && std::env::var_os("RECAP_DEBUG").is_some() {
-                            eprintln!("recap: recording with Desktop Duplication");
-                        }
-                        state.duplication = Some(d);
-                        state.opened = true;
-                        state.retry_at = None;
-                    }
-                    Err(e) if !state.opened => {
-                        state.say(format!(
-                            "Desktop Duplication is not available ({e}); reading the screen with GDI"
-                        ));
-                        state.gdi_only = true;
-                    }
-                    Err(e) => {
-                        state.say(format!("the screen cannot be read for now ({e})"));
-                        state.retry_at = Some(Instant::now() + RETRY);
-                        return false;
-                    }
-                }
-            }
-            if let (Some(d), Some(canvas)) = (&mut state.duplication, &mut state.canvas) {
-                match d.read(local, canvas.pixels_mut()) {
-                    Ok(true) => return true,
-                    // No desktop image yet: this frame comes from GDI.
-                    Ok(false) => {}
-                    Err(e) => {
-                        state.say(format!("the screen cannot be read for now ({e})"));
-                        state.duplication = None;
-                        return false;
-                    }
-                }
-            }
-        }
-        let Some(canvas) = &mut state.canvas else {
-            return false;
-        };
-        match canvas.blit(global) {
-            Ok(()) => true,
-            Err(e) => {
-                state.say(format!("could not read the screen: {e}"));
-                false
-            }
         }
     }
 }
@@ -156,6 +231,7 @@ impl Screencast for Win32Cast {
             .is_none_or(|c| (c.width(), c.height()) != (global.width, global.height))
         {
             state.canvas = None;
+            state.shown = None;
             match Canvas::new(global.width, global.height) {
                 Ok(c) => state.canvas = Some(c),
                 Err(e) => {
@@ -164,10 +240,14 @@ impl Screencast for Win32Cast {
                 }
             }
         }
-        if Self::read(state, monitor, local, global)
+        let pointer = gdi::pointer();
+        let have_frame = self.sink.latest().is_some();
+        if state.read(monitor, local, global, pointer, have_frame)
             && let Some(canvas) = &mut state.canvas
         {
-            canvas.draw_cursor(global, &mut state.cursors);
+            if let Some(p) = pointer {
+                canvas.draw_cursor(global, p, &mut state.cursors);
+            }
             self.sink.offer_at(
                 crop.screen,
                 local,

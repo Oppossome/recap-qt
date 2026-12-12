@@ -9,15 +9,17 @@
 //! [`MARKER`] beside `recap.exe`; without it, Recap only removes an entry this same build
 //! wrote.
 
+use recap_core::wide;
 use std::path::Path;
 
-use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
-    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegQueryValueExW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
+    RegCreateKeyExW, RegDeleteValueW, RegSetValueExW,
 };
 
 use crate::context;
+use crate::registry::{self, check};
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const VALUE: &str = "Recap";
@@ -96,7 +98,7 @@ fn open(key: &str) -> std::io::Result<Key> {
             0,
             std::ptr::null(),
             REG_OPTION_NON_VOLATILE,
-            KEY_QUERY_VALUE | KEY_SET_VALUE,
+            KEY_SET_VALUE,
             std::ptr::null(),
             &mut hkey,
             std::ptr::null_mut(),
@@ -107,45 +109,7 @@ fn open(key: &str) -> std::io::Result<Key> {
 }
 
 fn read(key: &str) -> std::io::Result<Option<String>> {
-    let key = open(key)?;
-    let name = wide(VALUE);
-    let mut kind = 0;
-    let mut size = 0u32;
-    let status = unsafe {
-        RegQueryValueExW(
-            key.0,
-            name.as_ptr(),
-            std::ptr::null(),
-            &mut kind,
-            std::ptr::null_mut(),
-            &mut size,
-        )
-    };
-    if status == ERROR_FILE_NOT_FOUND {
-        return Ok(None);
-    }
-    check(status)?;
-    let mut buf = vec![0u16; (size as usize).div_ceil(2)];
-    let status = unsafe {
-        RegQueryValueExW(
-            key.0,
-            name.as_ptr(),
-            std::ptr::null(),
-            &mut kind,
-            buf.as_mut_ptr().cast(),
-            &mut size,
-        )
-    };
-    check(status)?;
-    if kind != REG_SZ {
-        // Not a string we could have written: replace it.
-        return Ok(Some(String::new()));
-    }
-    buf.truncate(size as usize / 2);
-    while buf.last() == Some(&0) {
-        buf.pop();
-    }
-    Ok(Some(String::from_utf16_lossy(&buf)))
+    registry::string(HKEY_CURRENT_USER, key, VALUE)
 }
 
 fn write(key: &str, command: &str) -> std::io::Result<()> {
@@ -173,18 +137,6 @@ fn remove(key: &str) -> std::io::Result<()> {
     check(status)
 }
 
-fn check(status: u32) -> std::io::Result<()> {
-    if status == ERROR_SUCCESS {
-        Ok(())
-    } else {
-        Err(std::io::Error::from_raw_os_error(status as i32))
-    }
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,6 +154,7 @@ mod tests {
     /// Writes a scratch key of its own under HKCU, never the real Run key, and removes it.
     #[test]
     fn apply_sets_and_removes_the_value() {
+        use windows_sys::Win32::Foundation::ERROR_SUCCESS;
         use windows_sys::Win32::System::Registry::RegDeleteKeyW;
         let key = format!(r"Software\Recap-test-{}", std::process::id());
         let cmd = r#""C:\Programs\Recap\recap.exe" daemon"#;

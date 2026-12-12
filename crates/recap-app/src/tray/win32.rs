@@ -6,6 +6,8 @@
 //! the window thread does every Shell call. Left and right click open the menu, middle click
 //! opens History. Explorer forgets icons when it restarts, so `TaskbarCreated` adds it again.
 
+use super::debug;
+use recap_core::wide;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Mutex, OnceLock, mpsc};
@@ -67,12 +69,6 @@ fn wanted() -> &'static Mutex<Wanted> {
 
 fn window() -> HWND {
     WINDOW.load(Ordering::Acquire) as HWND
-}
-
-fn debug(message: impl std::fmt::Display) {
-    if std::env::var_os("RECAP_DEBUG").is_some() {
-        eprintln!("recap: tray: {message}");
-    }
 }
 
 /// Show the tray icon while `general.tray_icon` is on, kept up to date with the shortcuts
@@ -284,7 +280,7 @@ fn show_menu(hwnd: HWND, at: POINT) {
                 }
                 Entry::Item(i) => {
                     let flags = MF_STRING | if i.enabled { MF_ENABLED } else { MF_GRAYED };
-                    let text = wide(&menu_text(i.label, i.shortcut.as_deref()));
+                    let text = wide(menu_text(i.label, i.shortcut.as_deref()));
                     AppendMenuW(popup, flags, i.id as usize, text.as_ptr());
                 }
             }
@@ -308,16 +304,13 @@ fn show_menu(hwnd: HWND, at: POINT) {
         DestroyMenu(popup);
         id
     };
-    // 0: closed without a choice.
-    let Some(Entry::Item(item)) = entries
-        .into_iter()
-        .find(|e| chosen != 0 && e.id() == chosen)
-    else {
-        return;
-    };
-    if !item.enabled {
+    // 0: closed without a choice. Greyed items cannot be chosen.
+    if chosen == 0 {
         return;
     }
+    let Some(Entry::Item(item)) = entries.into_iter().find(|e| e.id() == chosen) else {
+        return;
+    };
     let cmd = item.command;
     if cmd.freezes_screens() {
         context::get().runtime.spawn(async move {
@@ -406,10 +399,6 @@ fn argb_to_bgra(argb: &[u8]) -> Vec<u8> {
         .iter()
         .flat_map(|[a, r, g, b]| [*b, *g, *r, *a])
         .collect()
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
 }
 
 /// Copy `s` into a fixed buffer, cut short if need be and always terminated.

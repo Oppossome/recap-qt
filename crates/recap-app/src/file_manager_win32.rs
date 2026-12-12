@@ -1,6 +1,5 @@
 //! "Show in folder" with Explorer (docs/03-windows §07 › Small ones).
 
-use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
 use windows_sys::Win32::System::Com::{
@@ -10,7 +9,7 @@ use windows_sys::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSe
 
 /// Open an Explorer window on `path`'s folder with `path` selected.
 pub fn show_in_folder(path: &Path) {
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let wide = recap_core::wide(path);
     // Its own thread: the shell wants COM, and may take a moment to open the window.
     std::thread::spawn(move || {
         // SAFETY: COM is set up and torn down on this thread; the item list comes from a

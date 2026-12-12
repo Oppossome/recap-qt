@@ -242,17 +242,16 @@ Item {
 
     // While recording only the control bar takes the pointer; the rest passes through to
     // the apps being recorded.
-    readonly property rect inputRegion: Overlay.inputRegions && mode.mine && mode.recording && bar.visible
+    readonly property rect inputRegion: mode.mine && mode.recording && bar.visible
         ? Qt.rect(bar.x, bar.y, bar.width, bar.height) : Qt.rect(0, 0, 0, 0)
     onInputRegionChanged: Overlay.setInputRegion(windowName, inputRegion.x, inputRegion.y,
                                                  inputRegion.width, inputRegion.height)
 
-    // X11 without a compositing manager: the transparent parts would show black, on screen
-    // and in the video. Windows: a window takes clicks wherever it is not cut away. So while
-    // recording the window is cut down to what it draws: the border line, its corner brackets
-    // (round caps) and the control bar.
+    // What the window draws while recording: the border line, its corner brackets (round caps)
+    // and the control bar. Where translucent windows are not composited (X11 without a
+    // compositing manager) or have no input region (Windows), the window is cut down to it.
     readonly property var shapeRects: {
-        if ((Overlay.seeThrough && Overlay.inputRegions) || !mode.mine || !mode.recording) return []
+        if (!mode.mine || !mode.recording) return []
         const s = mode.sel
         const g = border.g
         const x0 = s.x - g, y0 = s.y - g, x1 = s.x + s.width + g, y1 = s.y + s.height + g

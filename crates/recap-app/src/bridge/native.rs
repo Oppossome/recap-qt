@@ -1,4 +1,5 @@
-//! Qt calls that cxx-qt-lib does not wrap (cpp/native.cpp). GUI thread only.
+//! Qt calls that cxx-qt-lib does not wrap (cpp/native.cpp; window placement in
+//! cpp/native_linux.cpp or cpp/native_win32.cpp). GUI thread only.
 //!
 //! Not a QObject bridge, but it lives here because cxx-qt-build needs every bridge file in
 //! one directory.
@@ -35,6 +36,7 @@ pub mod ffi {
         #[namespace = "recap"]
         fn set_clipboard_url(url: &QString);
         #[namespace = "recap"]
+        #[allow(dead_code)] // Not called on Windows.
         fn set_input_region(object_name: &QString, x: i32, y: i32, w: i32, h: i32);
         #[namespace = "recap"]
         #[allow(dead_code)] // Not called on Windows.
@@ -227,7 +229,7 @@ use recap_capture::ScreenLayout;
 use recap_core::{Frame, PxRect, Scale};
 
 pub use crate::window_shape::{
-    INPUT_REGIONS, see_through, set_input_passthrough, set_input_region, set_window_shape,
+    see_through, set_input_passthrough, set_input_region, set_window_shape,
 };
 
 /// Qt's screens, in `Qt.application.screens` order.

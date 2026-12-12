@@ -2,6 +2,7 @@
 //! on the Tokio runtime. Without a tray host on the bus (stock GNOME) nothing is shown and
 //! nothing else changes.
 
+use super::debug;
 use std::sync::Arc;
 
 use futures_util::StreamExt;
@@ -14,12 +15,6 @@ use crate::{context, daemon};
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 const MENU_PATH: &str = "/MenuBar";
-
-fn debug(message: impl std::fmt::Display) {
-    if std::env::var_os("RECAP_DEBUG").is_some() {
-        eprintln!("recap: tray: {message}");
-    }
-}
 
 /// Show the tray icon while `general.tray_icon` is on. Daemon only: needs the bus name.
 pub fn follow() {

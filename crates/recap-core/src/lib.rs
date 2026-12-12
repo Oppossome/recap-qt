@@ -21,3 +21,10 @@ pub use capture::{AudioTracks, Capture, CaptureKind};
 pub use frame::{Frame, FrozenDesktop, FrozenScreen, Output, PixelFormat, PngError, VideoFrame};
 pub use geometry::{PxPoint, PxRect, PxSize, Scale};
 pub use settings::{Settings, SettingsSection, SettingsStore};
+
+/// `s` as a NUL-terminated UTF-16 string, for Win32 calls.
+#[cfg(windows)]
+pub fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    s.as_ref().encode_wide().chain([0]).collect()
+}

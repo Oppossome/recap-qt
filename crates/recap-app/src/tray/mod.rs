@@ -22,6 +22,13 @@ use tokio::sync::watch;
 pub use menu::{Recording, TrayState};
 pub use platform::{follow, hide};
 
+/// Print `message` under RECAP_DEBUG.
+fn debug(message: impl std::fmt::Display) {
+    if std::env::var_os("RECAP_DEBUG").is_some() {
+        eprintln!("recap: tray: {message}");
+    }
+}
+
 static STATE: OnceLock<watch::Sender<TrayState>> = OnceLock::new();
 
 fn state() -> &'static watch::Sender<TrayState> {

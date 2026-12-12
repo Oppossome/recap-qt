@@ -56,13 +56,16 @@ impl Capture {
 impl Drop for Capture {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        // Wake a thread waiting to retry (sleep_unless).
+        for t in &self.threads {
+            t.thread().unpark();
+        }
         for t in self.threads.drain(..) {
             let _ = t.join();
         }
     }
 }
 
-#[derive(Clone)]
 enum Source {
     System,
     /// A microphone endpoint id, or the default.
@@ -118,10 +121,14 @@ fn run(
 ) {
     // SAFETY: COM for this thread, undone at its end.
     let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+    // SAFETY: a plain COM call; the enumerator is released before COM is undone.
+    let devices: windows::core::Result<IMMDeviceEnumerator> =
+        unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) };
     let mut first = Some(first);
     let mut said = None;
     while !stop.load(Ordering::Relaxed) {
-        match Stream::open(&source) {
+        let opened = devices.clone().and_then(|d| Stream::open(&d, &source));
+        match opened {
             Ok(stream) => {
                 if let Some(tx) = first.take() {
                     let _ = tx.send(None);
@@ -145,6 +152,7 @@ fn run(
             }
         }
     }
+    drop(devices);
     if com {
         // SAFETY: pairs the CoInitializeEx above; our COM objects are gone by now.
         unsafe { CoUninitialize() };
@@ -172,10 +180,15 @@ fn debug(message: String) {
     }
 }
 
+/// Wait `total`, or less if `stop` is set (Capture's drop wakes the thread).
 fn sleep_unless(stop: &AtomicBool, total: Duration) {
     let end = Instant::now() + total;
-    while !stop.load(Ordering::Relaxed) && Instant::now() < end {
-        std::thread::sleep(POLL);
+    while !stop.load(Ordering::Relaxed) {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        std::thread::park_timeout(left);
     }
 }
 
@@ -185,14 +198,15 @@ struct Stream {
     capture: IAudioCaptureClient,
     /// The endpoint, to notice when the default moves to another one.
     id: Option<String>,
+    devices: IMMDeviceEnumerator,
 }
 
 impl Stream {
-    fn open(source: &Source) -> windows::core::Result<Self> {
+    fn open(devices: &IMMDeviceEnumerator, source: &Source) -> windows::core::Result<Self> {
         // SAFETY: COM calls on objects the `windows` crate owns and releases; `format`
         // outlives Initialize, which copies it.
         unsafe {
-            let device = device(source)?;
+            let device = device(devices, source)?;
             let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
             let block = (CHANNELS * 4) as u16;
             let format = WAVEFORMATEX {
@@ -216,6 +230,7 @@ impl Stream {
                 client,
                 capture,
                 id: endpoint_id(&device),
+                devices: devices.clone(),
             })
         }
     }
@@ -235,7 +250,9 @@ impl Stream {
             if follows_default && checked.elapsed() >= RECHECK {
                 checked = Instant::now();
                 // SAFETY: plain COM calls.
-                let now = unsafe { device(source) }.ok().and_then(|d| endpoint_id(&d));
+                let now = unsafe { device(&self.devices, source) }
+                    .ok()
+                    .and_then(|d| endpoint_id(&d));
                 if now.is_some() && now != self.id {
                     break Err(windows::core::Error::new(
                         windows::core::HRESULT(0),
@@ -263,7 +280,7 @@ impl Stream {
                     .GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
                 let n = frames as usize * CHANNELS as usize;
                 if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
-                    ring.push(&vec![0.0; n]);
+                    ring.push_silence(n);
                 } else {
                     ring.push(std::slice::from_raw_parts(data as *const f32, n));
                 }
@@ -275,10 +292,12 @@ impl Stream {
 }
 
 /// The endpoint `source` means now.
-unsafe fn device(source: &Source) -> windows::core::Result<IMMDevice> {
+unsafe fn device(
+    devices: &IMMDeviceEnumerator,
+    source: &Source,
+) -> windows::core::Result<IMMDevice> {
     // SAFETY: plain COM calls.
     unsafe {
-        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         match source {
             Source::System => devices.GetDefaultAudioEndpoint(eRender, eConsole),
             Source::Mic(None) => devices.GetDefaultAudioEndpoint(eCapture, eConsole),

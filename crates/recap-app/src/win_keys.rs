@@ -9,10 +9,7 @@
 use std::sync::mpsc;
 
 use recap_core::settings::ShortcutAction;
-use windows_sys::Win32::Foundation::ERROR_SUCCESS;
-use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
-};
+use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
@@ -24,6 +21,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::bridge::daemon::deliver;
 use crate::command::Command;
+use crate::registry;
 
 /// A virtual-key code for a Recap key name (`R`, `Print`, `F5`, `/`), as KeyRecorder.qml
 /// names them. Punctuation depends on the keyboard layout.
@@ -191,7 +189,7 @@ const VK_PRINT: u32 = 0x2c;
 /// Settings › Accessibility › Keyboard › "Use the Print screen key to open screen capture".
 /// Unset, it is on from Windows 11 (build 22000) and off before.
 fn snipping_tool_has_print() -> bool {
-    let set = registry_dword(
+    let set = registry::dword(
         HKEY_CURRENT_USER,
         r"Control Panel\Keyboard",
         "PrintScreenKeyForSnippingEnabled",
@@ -207,45 +205,12 @@ fn snipping_default(set: Option<u32>, build: Option<u32>) -> bool {
 }
 
 fn windows_build() -> Option<u32> {
-    let mut buf = [0u16; 32];
-    let mut size = std::mem::size_of_val(&buf) as u32;
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_LOCAL_MACHINE,
-            wide(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion").as_ptr(),
-            wide("CurrentBuildNumber").as_ptr(),
-            RRF_RT_REG_SZ,
-            std::ptr::null_mut(),
-            buf.as_mut_ptr().cast(),
-            &mut size,
-        )
-    };
-    if status != ERROR_SUCCESS {
-        return None;
-    }
-    let len = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
-    String::from_utf16_lossy(&buf[..len]).trim().parse().ok()
-}
-
-fn registry_dword(root: HKEY, key: &str, value: &str) -> Option<u32> {
-    let mut data = 0u32;
-    let mut size = 4u32;
-    let status = unsafe {
-        RegGetValueW(
-            root,
-            wide(key).as_ptr(),
-            wide(value).as_ptr(),
-            RRF_RT_REG_DWORD,
-            std::ptr::null_mut(),
-            (&raw mut data).cast(),
-            &mut size,
-        )
-    };
-    (status == ERROR_SUCCESS).then_some(data)
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
+    let build = registry::string(
+        HKEY_LOCAL_MACHINE,
+        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+        "CurrentBuildNumber",
+    );
+    build.ok().flatten()?.trim().parse().ok()
 }
 
 #[cfg(test)]

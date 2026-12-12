@@ -168,28 +168,20 @@ impl Canvas {
         self.width as usize * self.height as usize * 4
     }
 
-    /// Draw the pointer, if shown, where it is over `at` (the device-pixel rect the canvas
-    /// shows). Windows draws it, so every kind of cursor (colour, monochrome, inverting)
-    /// looks as on screen.
-    pub fn draw_cursor(&mut self, at: PxRect, cursors: &mut Cursors) {
-        let mut info = CURSORINFO {
-            cbSize: size_of::<CURSORINFO>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: `info` has its size set; the cursor handle is the system's, only drawn.
+    /// Draw `pointer` where it is over `at` (the device-pixel rect the canvas shows).
+    /// Windows draws it, so every kind of cursor (colour, monochrome, inverting) looks as on
+    /// screen.
+    pub fn draw_cursor(&mut self, at: PxRect, pointer: Pointer, cursors: &mut Cursors) {
+        let (cursor, x, y) = pointer;
+        let cursor = cursor as HCURSOR;
+        let (hx, hy) = cursors.hotspot(cursor);
+        // SAFETY: the cursor handle is the system's, only drawn.
         unsafe {
-            if GetCursorInfo(&mut info) == 0
-                || info.flags & CURSOR_SHOWING == 0
-                || info.hCursor.is_null()
-            {
-                return;
-            }
-            let (hx, hy) = cursors.hotspot(info.hCursor);
             DrawIconEx(
                 self.memory,
-                info.ptScreenPos.x - hx - at.x,
-                info.ptScreenPos.y - hy - at.y,
-                info.hCursor,
+                x - hx - at.x,
+                y - hy - at.y,
+                cursor,
                 0,
                 0,
                 0,
@@ -198,6 +190,25 @@ impl Canvas {
             );
         }
     }
+}
+
+/// The pointer as shown: its cursor (an `HCURSOR`, as a number so state holding it can be
+/// sent) and where it is, in device pixels of the desktop.
+pub type Pointer = (usize, i32, i32);
+
+/// The pointer, if it is shown.
+pub fn pointer() -> Option<Pointer> {
+    let mut info = CURSORINFO {
+        cbSize: size_of::<CURSORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `info` has its size set.
+    let ok = unsafe { GetCursorInfo(&mut info) } != 0;
+    (ok && info.flags & CURSOR_SHOWING != 0 && !info.hCursor.is_null()).then_some((
+        info.hCursor as usize,
+        info.ptScreenPos.x,
+        info.ptScreenPos.y,
+    ))
 }
 
 /// Each cursor's hot spot, looked up once.
@@ -227,9 +238,9 @@ impl Cursors {
     }
 }
 
-/// `rect` of the desktop (device pixels) as BGRx rows, top to bottom.
-pub fn grab(rect: PxRect) -> Result<Vec<u8>, CaptureError> {
+/// `rect` of the desktop (device pixels) on a canvas: BGRx rows, top to bottom.
+pub fn grab(rect: PxRect) -> Result<Canvas, CaptureError> {
     let mut canvas = Canvas::new(rect.width, rect.height)?;
     canvas.blit(rect)?;
-    Ok(canvas.pixels().to_vec())
+    Ok(canvas)
 }
