@@ -32,8 +32,8 @@ Rectangle {
     // The Convert to GIF popover is open, and which side of the card it opens on.
     property bool gifOpen: false
     property string popSide: "right"
-    // A GIF is being made from this recording (re-read on each progress tick).
-    readonly property bool converting: fileUrl !== "" && (Gifs.generation, Gifs.busy(fileUrl))
+    // A GIF is being made from this recording (re-read on each progress tick: Gifs.generation).
+    readonly property bool converting: fileUrl !== "" && Gifs.busy(fileUrl, Gifs.generation)
     // A drag-out is running.
     property bool dragging: false
 
@@ -263,7 +263,7 @@ Rectangle {
                 anchors.fill: parent
                 radius: 8
                 color: Qt.rgba(8 / 255, 9 / 255, 13 / 255, 0.78)
-                readonly property real progress: (Gifs.generation, Gifs.progress(card.fileUrl))
+                readonly property real progress: Gifs.progress(card.fileUrl, Gifs.generation)
                 Column {
                     anchors.centerIn: parent
                     width: parent.width * 0.7
@@ -285,7 +285,7 @@ Rectangle {
                     }
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        text: (Gifs.generation, Gifs.progressText(card.fileUrl))
+                        text: Gifs.progressText(card.fileUrl, Gifs.generation)
                         color: Theme.muted
                         font.pixelSize: 11
                         font.weight: Font.Medium

@@ -51,6 +51,8 @@ flatpak run org.recap.Recap
 
 In the Flatpak on Sway, Recap can't bind keys from its sandbox: Settings › Shortcuts shows the `bindsym` lines to add to your Sway config instead.
 
+**Windows** (11, x64; 10 is untested): download `recap-vX.Y.Z-x86_64-setup.exe` from the same release and run it. It installs for your account only, into `%LOCALAPPDATA%\Programs\Recap`, without administrator rights. It is not signed yet, so SmartScreen may warn first. To build it yourself, see [docs/03-windows](docs/03-windows/index.html) §09: `packaging\windows\setup.ps1`, then `packaging\windows\package.ps1`.
+
 ### In your own flake
 
 Add Recap as an input:

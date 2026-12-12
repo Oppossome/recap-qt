@@ -10,3 +10,6 @@ links = "tesseract"
 [dependencies]
 recap-core.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

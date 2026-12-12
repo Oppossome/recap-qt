@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use crate::bridge::daemon::deliver;
-use crate::command::{self, Command, Mode};
+use crate::command::{self, Command, Mode, Sent};
 
 pub const BUS_NAME: &str = crate::APP_ID;
 pub const OBJECT_PATH: &str = "/org/recap/Recap";
@@ -115,7 +115,7 @@ pub fn serve(runtime: &tokio::runtime::Runtime) -> Result<(), String> {
 const START_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Ask the daemon to run `cmd`, starting one if none is running.
-pub fn send(cmd: &Command) -> Result<(), String> {
+pub fn send(cmd: &Command) -> Result<Sent, String> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -130,7 +130,7 @@ pub fn send(cmd: &Command) -> Result<(), String> {
         let name = zbus::names::BusName::try_from(BUS_NAME).map_err(|e| e.to_string())?;
         if !running(&dbus, &name).await? {
             if *cmd == Command::Quit {
-                return Ok(());
+                return Ok(Sent::Delivered);
             }
             let mut child = if crate::install::get() == crate::install::Install::Flatpak {
                 // A child of this CLI would die with its sandbox when the CLI exits: let
@@ -160,7 +160,7 @@ pub fn send(cmd: &Command) -> Result<(), String> {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         }
-        call(&conn, cmd).await
+        call(&conn, cmd).await.map(|()| Sent::Delivered)
     })
 }
 

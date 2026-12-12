@@ -8,8 +8,11 @@
 //! different places: on KDE the portal takes the screenshot but KWin knows the windows.
 //! Sources report **logical** coordinates; [`to_device`] maps them onto the frozen screens.
 
+#[cfg(target_os = "linux")]
 mod hyprland;
+#[cfg(target_os = "linux")]
 mod kwin;
+#[cfg(target_os = "linux")]
 mod sway;
 
 use std::sync::Arc;
@@ -65,12 +68,19 @@ pub fn desktop_is(name: &str) -> bool {
 }
 
 /// The window source for this session, if the desktop has one.
+#[cfg(target_os = "linux")]
 pub fn probe(runtime: tokio::runtime::Handle) -> Option<Arc<dyn WindowSource>> {
     Some(match detect()? {
         Desktop::Sway => Arc::new(sway::SwaySource::from_env()?),
         Desktop::Hyprland => Arc::new(hyprland::HyprlandSource::from_env()?),
         Desktop::Kde => Arc::new(kwin::KWinSource::new(runtime)),
     })
+}
+
+/// On Windows the capture backend lists the windows itself.
+#[cfg(windows)]
+pub fn probe(_runtime: tokio::runtime::Handle) -> Option<Arc<dyn WindowSource>> {
+    None
 }
 
 /// Place logical windows on the frozen screens, in global device pixels (the space of
@@ -116,6 +126,7 @@ pub fn to_device(
 }
 
 /// Time left until `deadline`, or a timeout error.
+#[cfg(target_os = "linux")]
 fn remaining(deadline: Instant) -> Result<std::time::Duration, CaptureError> {
     let left = deadline.saturating_duration_since(Instant::now());
     if left.is_zero() {

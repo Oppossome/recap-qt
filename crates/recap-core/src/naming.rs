@@ -1,8 +1,10 @@
 //! File names and save locations (FEATURES › 07 › File-name patterns, Shared › File names).
 
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf, is_separator};
 
 use jiff::civil::DateTime;
+
+pub use crate::folders::*;
 
 /// Default pattern for screenshots: `Screenshot 2026-12-02 14-32-07`.
 pub const DEFAULT_SCREENSHOT_PATTERN: &str = "Screenshot {date} {time}";
@@ -13,19 +15,42 @@ pub const DEFAULT_RECORDING_PATTERN: &str = "Recording {date} {time}";
 pub enum PatternError {
     #[error("File name can't be empty")]
     Empty,
-    #[error("File name can't contain /")]
-    Slash,
+    #[error("File name can't contain {0}")]
+    Character(char),
+    #[error("File name can't be {0}")]
+    Reserved(String),
 }
+
+/// Characters a file name cannot hold. On Windows `:` would write to a hidden stream.
+#[cfg(windows)]
+const FORBIDDEN: &[char] = &['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
+#[cfg(not(windows))]
+const FORBIDDEN: &[char] = &['/'];
+
+/// Device names, which Windows refuses as file names.
+#[cfg(windows)]
+const RESERVED: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+#[cfg(not(windows))]
+const RESERVED: &[&str] = &[];
 
 /// Check a pattern; the Settings window shows the same message.
 pub fn validate_pattern(pattern: &str) -> Result<(), PatternError> {
     if pattern.trim().is_empty() {
-        Err(PatternError::Empty)
-    } else if pattern.contains('/') {
-        Err(PatternError::Slash)
-    } else {
-        Ok(())
+        return Err(PatternError::Empty);
     }
+    if let Some(c) = pattern.chars().find(|c| FORBIDDEN.contains(c)) {
+        return Err(PatternError::Character(c));
+    }
+    // Windows reserves these with any extension: `nul.txt` is `NUL` too.
+    let name = expand_pattern(pattern, DateTime::MIN, 1);
+    let stem = name.split('.').next().unwrap_or_default().trim();
+    if RESERVED.iter().any(|r| stem.eq_ignore_ascii_case(r)) {
+        return Err(PatternError::Reserved(stem.to_owned()));
+    }
+    Ok(())
 }
 
 /// Expand `{date}`, `{time}` and `{n}` in a pattern. The extension is not added here.
@@ -83,10 +108,13 @@ pub fn next_path(dir: &Path, pattern: &str, at: DateTime, ext: &str) -> PathBuf 
 /// Expand a leading `~` to the home directory.
 pub fn expand_tilde(path: &str) -> PathBuf {
     match (path.strip_prefix('~'), home_dir()) {
-        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
-            home.join(rest.trim_start_matches('/'))
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with(is_separator) => {
+            let mut path = home;
+            path.extend(Path::new(rest.trim_start_matches(is_separator)).components());
+            path
         }
-        _ => PathBuf::from(path),
+        // Component by component, so Windows gets backslashes throughout.
+        _ => Path::new(path).components().collect(),
     }
 }
 
@@ -98,89 +126,18 @@ pub fn contract_tilde(path: &Path) -> String {
         return if rest.as_os_str().is_empty() {
             "~".to_owned()
         } else {
-            format!("~/{}", rest.display())
+            format!("~{MAIN_SEPARATOR}{}", rest.display())
         };
     }
     path.display().to_string()
 }
 
-pub fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
-}
-
-fn xdg_dir(var: &str, fallback: &str) -> PathBuf {
-    std::env::var_os(var)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| {
-            home_dir()
-                .unwrap_or_else(|| PathBuf::from("/tmp"))
-                .join(fallback)
-        })
-}
-
-/// `$XDG_CONFIG_HOME/recap`.
-pub fn config_dir() -> PathBuf {
-    xdg_dir("XDG_CONFIG_HOME", ".config").join("recap")
-}
-
-/// `$XDG_DATA_HOME/recap`.
-pub fn data_dir() -> PathBuf {
-    xdg_dir("XDG_DATA_HOME", ".local/share").join("recap")
-}
-
-/// `$XDG_CONFIG_HOME/autostart/recap.desktop`: the "Launch at login" entry.
-pub fn autostart_file() -> PathBuf {
-    xdg_dir("XDG_CONFIG_HOME", ".config")
-        .join("autostart")
-        .join("recap.desktop")
-}
-
-/// `$XDG_DATA_HOME/applications`: launcher entries.
-pub fn applications_dir() -> PathBuf {
-    xdg_dir("XDG_DATA_HOME", ".local/share").join("applications")
-}
-
-/// `$XDG_CONFIG_HOME/recap/settings.toml`.
+/// `settings.toml` in the [`config_dir`].
 pub fn settings_file() -> PathBuf {
     config_dir().join("settings.toml")
 }
 
-/// `recap/managed.toml` in each of `$XDG_CONFIG_DIRS` (default `/etc/xdg`), then in
-/// `$XDG_CONFIG_HOME`: lowest precedence first (settings › [`Managed`](crate::settings::Managed)).
-/// NixOS writes `/etc/xdg/recap/managed.toml`, Home Manager `~/.config/recap/managed.toml`.
-pub fn managed_settings_files() -> Vec<PathBuf> {
-    let dirs = std::env::var("XDG_CONFIG_DIRS")
-        .ok()
-        .filter(|d| !d.trim().is_empty())
-        .unwrap_or_else(|| "/etc/xdg".to_owned());
-    // XDG_CONFIG_DIRS lists the most important directory first.
-    let mut files: Vec<PathBuf> = dirs
-        .split(':')
-        .filter(|d| Path::new(d).is_absolute())
-        .rev()
-        .map(|d| Path::new(d).join("recap").join("managed.toml"))
-        .collect();
-    files.push(config_dir().join("managed.toml"));
-    files.dedup();
-    files
-}
-
-/// `$XDG_RUNTIME_DIR/recap`: files that only live as long as the session (Quick access
-/// drag-out copies of unsaved captures). Falls back to `$XDG_CACHE_HOME/recap/run`.
-pub fn runtime_dir() -> PathBuf {
-    match std::env::var_os("XDG_RUNTIME_DIR") {
-        Some(d) if !d.is_empty() => PathBuf::from(d).join("recap"),
-        _ => xdg_dir("XDG_CACHE_HOME", ".cache")
-            .join("recap")
-            .join("run"),
-    }
-}
-
-/// `$XDG_DATA_HOME/recap/history/`.
+/// `history` in the [`data_dir`].
 pub fn history_dir() -> PathBuf {
     data_dir().join("history")
 }
@@ -203,8 +160,34 @@ mod tests {
     #[test]
     fn validates_patterns() {
         assert_eq!(validate_pattern("  "), Err(PatternError::Empty));
-        assert_eq!(validate_pattern("a/b"), Err(PatternError::Slash));
+        assert_eq!(validate_pattern("a/b"), Err(PatternError::Character('/')));
         assert_eq!(validate_pattern("ok {date}"), Ok(()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn validates_patterns_for_windows() {
+        assert_eq!(
+            validate_pattern("{date} 14:32"),
+            Err(PatternError::Character(':'))
+        );
+        for reserved in ["nul", "CON.old", "com{n}"] {
+            assert!(matches!(
+                validate_pattern(reserved),
+                Err(PatternError::Reserved(_))
+            ));
+        }
+        assert_eq!(validate_pattern("console"), Ok(()));
+    }
+
+    #[test]
+    fn tilde_round_trips() {
+        let home = home_dir().unwrap();
+        let dir = home.join("Pictures").join("Recap");
+        assert_eq!(expand_tilde("~/Pictures/Recap"), dir);
+        assert_eq!(expand_tilde(&contract_tilde(&dir)), dir);
+        assert_eq!(expand_tilde("~"), home);
+        assert_eq!(expand_tilde("~other/x"), PathBuf::from("~other/x"));
     }
 
     #[test]

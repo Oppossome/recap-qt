@@ -78,7 +78,7 @@ fn main() {
             .map(|f| QmlFile::from(*f).singleton(true)),
     );
 
-    let builder = CxxQtBuilder::new_qml_module(QmlModule::new("Recap").qml_files(qml_files))
+    let mut builder = CxxQtBuilder::new_qml_module(QmlModule::new("Recap").qml_files(qml_files))
         // Export headers from cpp/ only. The default (the whole crate) makes cxx-qt-build watch
         // every directory, so any edit in the crate reran this script (C++, moc, qmlcachegen).
         .crate_include_root(Some("cpp".to_owned()))
@@ -91,13 +91,44 @@ fn main() {
             &out_dir,
         )))
         .cpp_file("cpp/native.cpp")
+        // Window placement: layer shell and X11, or topmost windows on Windows.
+        .cpp_file(if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
+            "cpp/native_win32.cpp"
+        } else {
+            "cpp/native_linux.cpp"
+        })
         .files(BRIDGES);
+    if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
+        // native_win32.cpp calls user32 itself (capture exclusion, click-through).
+        println!("cargo::rustc-link-lib=dylib=user32");
+    }
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        // qmlcachegen turns the QML's strings into C++ literals, and MSVC reads a source
+        // without a byte-order mark in the 8-bit code page: "…" would show as "â€¦".
+        // SAFETY: only adds a compiler flag to the C++ build.
+        builder = unsafe {
+            builder.cc_builder(|cc| {
+                cc.flag("/utf-8");
+            })
+        };
+        // The app manifest: UTF-8 as the 8-bit code page, for Tesseract's paths.
+        let path = manifest.join("recap.manifest");
+        println!("cargo::rerun-if-changed={}", path.display());
+        println!("cargo::rustc-link-arg-bins=/MANIFEST:EMBED");
+        println!(
+            "cargo::rustc-link-arg-bins=/MANIFESTINPUT:{}",
+            path.display()
+        );
+    }
     layer_shell(builder).build();
 }
 
 /// Link LayerShellQt when the dev shell points at it (shell.nix). Without it, Quick access
 /// falls back to an ordinary frameless window.
 fn layer_shell(builder: CxxQtBuilder) -> CxxQtBuilder {
+    if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
+        return builder;
+    }
     println!("cargo::rerun-if-env-changed=LAYER_SHELL_QT_INCLUDE");
     println!("cargo::rerun-if-env-changed=LAYER_SHELL_QT_LIB");
     let (Some(include), Some(lib)) = (

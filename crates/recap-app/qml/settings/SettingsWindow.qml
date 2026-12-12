@@ -156,11 +156,12 @@ ApplicationWindow {
         return l ? l[1] : code
     }
     MediaDevices { id: devices }
-    // PipeWire node names (what the recorder targets) with their descriptions.
+    // What the recorder targets (PipeWire node names, WASAPI endpoint ids: ASCII bytes) with
+    // their descriptions. Through an Array: apply() with a typed array reads NULs in QML.
     readonly property var microphones: {
         const list = [{ v: null, l: "System default" }]
         for (const d of devices.audioInputs) {
-            const id = String.fromCharCode.apply(null, new Uint8Array(d.id))
+            const id = String.fromCharCode.apply(null, Array.from(new Uint8Array(d.id)))
             list.push({ v: id, l: d.description })
         }
         const cur = v.recording.microphone_device
@@ -391,6 +392,10 @@ ApplicationWindow {
                         onCodeCopied: toast.say("Copied the config lines", "copy", "ok")
                         note: AppSettings.manualBindings !== ""
                             ? "Recap can't bind keys from its Flatpak sandbox here. Choose keys below, then add these lines to your compositor's config and reload it."
+                            : Qt.platform.os === "windows"
+                            ? "Click a shortcut, then press the new keys. <b>Backspace</b> clears it, <b>Esc</b> cancels. "
+                              + "Most <b>Win</b> key shortcuts belong to Windows. If <b>Print Screen</b> opens Snipping Tool, "
+                              + "turn that off in <a href=\"ms-settings:easeofaccess-keyboard\">Windows Settings</a> › Accessibility › Keyboard."
                             : win.systemKeys === null
                             ? "Click a shortcut, then press the new keys. <b>Backspace</b> clears it, <b>Esc</b> cancels."
                             : AppSettings.shortcutsConfigurable

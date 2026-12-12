@@ -99,6 +99,7 @@ impl Command {
     }
 
     /// The CLI arguments that do the same (compositor key bindings run these).
+    #[cfg_attr(windows, allow(dead_code))] // Linux key bindings only.
     pub fn cli_args(&self) -> Vec<String> {
         let path = |p: &Path| p.to_string_lossy().into_owned();
         match self {
@@ -113,6 +114,17 @@ impl Command {
             Command::Quit => vec!["quit".into()],
         }
     }
+}
+
+/// What became of a command sent to the resident process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sent {
+    /// The resident process has it (on Linux, after starting one if needed).
+    Delivered,
+    /// Nothing is running, so this process becomes the resident one and runs the command
+    /// itself (Windows: launching Recap from the Start menu).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    RunHere,
 }
 
 /// What the command line asked for.

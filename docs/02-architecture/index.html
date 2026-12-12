@@ -124,6 +124,7 @@
   <a href="#open"><span>10</span>Open &amp; decided</a>
   <div class="back">
     <a href="../01-design/index.html">← UI mockups</a>
+    <a href="../03-windows/index.html">→ Windows port</a>
     <a href="../01-design/FEATURES.md">← FEATURES.md</a>
   </div>
 </nav>
@@ -267,7 +268,7 @@
 │       │   ├── daemon.rs      <span class="c"># the org.recap.Recap1 D-Bus service and the CLI client that calls it</span>
 │       │   ├── captures.rs    <span class="c"># where a finished capture goes: clipboard, file, Quick access, History</span>
 │       │   ├── controller.rs  <span class="c"># AppController: overlay state machine, Quick access, History sheet</span>
-│       │   ├── shortcuts.rs   <span class="c"># binds global shortcuts from settings (portal, compositor, X11)</span>
+│       │   ├── shortcuts/     <span class="c"># binds global shortcuts from settings (portal, compositor, X11)</span>
 │       │   ├── x11_keys.rs    <span class="c"># X11 without the portal: XGrabKey on the root window</span>
 │       │   ├── autostart.rs   <span class="c"># writes/removes the autostart entry (Background portal in a Flatpak)</span>
 │       │   ├── install.rs     <span class="c"># how Recap was installed: Flatpak, packaged, dev</span>
@@ -427,7 +428,7 @@
         <ul>
           <li><code>command.rs</code>: the CLI (<code>daemon</code>, <code>capture</code>, <code>record</code>, <code>edit</code>, <code>trim</code>, <code>settings</code>, <code>history</code>…) and every other spelling of a <code>Command</code>, pinned by tests because scripts, key bindings and desktops store them. <code>daemon.rs</code>: the D-Bus service and client</li>
           <li><code>captures.rs</code>: what happens to a finished capture from any screen (copy, save, Quick access card, History entry), so the capture tool, Editor, exports, Quick access and History behave alike</li>
-          <li><code>shortcuts.rs</code>, <code>autostart.rs</code>: apply settings to the system (bind global shortcuts, write/remove the autostart entry)</li>
+          <li><code>shortcuts/</code>, <code>autostart.rs</code>: apply settings to the system (bind global shortcuts, write/remove the autostart entry)</li>
           <li><code>tray/</code>: the tray icon and menu (§02 › System tray icon). D-Bus only, no QObject; clicks become <code>Command</code>s via <code>bridge::daemon::deliver</code></li>
           <li><code>AppController</code>: overlay state machine (§05), owns the <code>FrozenDesktop</code>, the Quick access list and the History sheet (shown/hidden). Knows nothing about open Editors, Trimmers or Settings.</li>
           <li><code>WindowRegistry</code>: creates and drops <code>EditorSession</code> / <code>TrimmerSession</code> windows (any number) and the single <code>SettingsSession</code> (§05)</li>
@@ -484,8 +485,8 @@
       <tr><td>GNOME, others</td><td>none of the above</td><td>none: snapping off</td><td></td></tr>
     </table></div>
     <ul>
-      <li><b>One place for detection.</b> <code>recap_capture::windows::detect()</code> names the desktop; <code>shortcuts.rs</code> uses it too, to decide whether to bind keys in Sway or Hyprland.</li>
-      <li><b>Sockets, not CLIs.</b> The list is read on every freeze, so Recap speaks the Sway and Hyprland IPC protocols itself instead of spawning <code>swaymsg</code> or <code>hyprctl</code>. <code>shortcuts.rs</code> keeps spawning them, because binding is rare.</li>
+      <li><b>One place for detection.</b> <code>recap_capture::windows::detect()</code> names the desktop; <code>shortcuts/</code> uses it too, to decide whether to bind keys in Sway or Hyprland.</li>
+      <li><b>Sockets, not CLIs.</b> The list is read on every freeze, so Recap speaks the Sway and Hyprland IPC protocols itself instead of spawning <code>swaymsg</code> or <code>hyprctl</code>. <code>shortcuts/</code> keeps spawning them, because binding is rare.</li>
       <li><b>KWin script.</b> KWin has no window-list call, but it runs scripts. On each freeze the source:
         <ol>
           <li>writes <code>$XDG_RUNTIME_DIR/recap/snap-&lt;pid&gt;.js</code>;</li>
@@ -666,7 +667,7 @@
       <li><b>Validation lives in <code>recap-core</code></b>, not in QML: non-empty file-name patterns without <code>/</code>, at least one OCR language, no duplicate global shortcuts, JPG quality 50–100. The Settings window shows the same errors the store returns.</li>
       <li><b>Disk:</b> <code>$XDG_CONFIG_HOME/recap/settings.toml</code> with a <code>version</code> field. Writes are debounced (~300 ms) and atomic (temp file + rename). A missing or broken file loads defaults and shows a toast; broken files are kept as <code>settings.toml.bak</code>.</li>
       <li><b>When changes apply:</b> overlays and Quick access read the latest snapshot every time. Editor and Trimmer sessions copy their defaults once, at creation, so an open window never changes tool or colour under the user.</li>
-      <li><b>Side effects</b> are subscribers in <code>recap-app</code>: <code>shortcuts.rs</code> re-binds through the GlobalShortcuts portal (or compositor config on wlroots); <code>autostart.rs</code> writes or removes <code>~/.config/autostart/recap.desktop</code>. <code>tray.rs</code> registers or removes the tray icon (<code>general.tray_icon</code>) and rebuilds its menu when shortcuts change.</li>
+      <li><b>Side effects</b> are subscribers in <code>recap-app</code>: <code>shortcuts/</code> re-binds through the GlobalShortcuts portal (or compositor config on wlroots); <code>autostart.rs</code> writes or removes <code>~/.config/autostart/recap.desktop</code>. <code>tray.rs</code> registers or removes the tray icon (<code>general.tray_icon</code>) and rebuilds its menu when shortcuts change.</li>
       <li><b>Lists the UI needs</b> come from the crates that own them: microphones from <code>recap-media</code> (PipeWire sources), installed languages from <code>recap-ocr</code>.</li>
       <li id="managed-settings"><b>Managed settings</b> (<code>settings::Managed</code>): a second, read-only layer for settings fixed by the system configuration, NixOS and Home Manager's <code>programs.recap.settings</code> (§04 › <a href="#packaging">Packaging</a>). Recap writes <code>settings.toml</code> itself, so a Nix-owned file in its place would be replaced at the first change. Instead Nix writes <code>recap/managed.toml</code>, keyed like <code>settings.toml</code>, which Recap only reads.
         <ul>
@@ -893,7 +894,7 @@
     <h2><span class="n">10</span>Open decisions</h2>
     <p class="sub">Still open, then the ones settled since this page was written (checked against the code on 2026-12-05).</p>
     <ol class="q">
-      <li><b>Target compositors.</b> Which desktops must work in v1 (KDE, GNOME, Sway, Hyprland)? So far it is portal-first: the only real capture backend is the portal (KDE, GNOME, Hyprland), and the wlroots backend is marked “comes later” (<code>recap-capture/src/lib.rs</code>). Sway only works for shortcuts, which are bound in the compositor (<code>shortcuts.rs</code>).</li>
+      <li><b>Target compositors.</b> Which desktops must work in v1 (KDE, GNOME, Sway, Hyprland)? So far it is portal-first: the only real capture backend is the portal (KDE, GNOME, Hyprland), and the wlroots backend is marked “comes later” (<code>recap-capture/src/lib.rs</code>). Sway only works for shortcuts, which are bound in the compositor (<code>shortcuts/</code>).</li>
       <li><b>Where the packages are published.</b> Flathub (needs the metainfo, screenshots and a review of the permissions above) or a self-hosted Flatpak repo first; nixpkgs or the flake only. Also: which OCR languages beyond English go into the Flatpak (bundled, or one extension per language). <span class="where">§04 › <a href="#packaging">Packaging</a></span></li>
     </ol>
 
@@ -907,7 +908,7 @@
       <li><b>ffmpeg in-process or CLI.</b> <b>CLI for everything</b>, including recording; no <code>ffmpeg-next</code>. Recording pipes raw frames to <code>ffmpeg</code>'s stdin and audio through FIFOs, on a clock that stops while paused. Exports are one process per job, so they run in parallel and cancel by being killed. <span class="where"><code>recap-media</code> › <code>recorder.rs</code>, <code>export.rs</code>, <code>probe.rs</code></span></li>
       <li><b>Selections across monitors.</b> Not supported: while one screen has a region, a press on another screen is ignored. <span class="where"><code>controller.rs</code> › <code>pointer_pressed</code></span></li>
       <li><b>Control bar inside the recorded region.</b> Accepted in the video. The bar goes below the area, otherwise above it, and inside it only when neither fits; it is then recorded. <span class="where"><code>RecordMode.qml</code> › <code>ControlBar</code></span></li>
-      <li><b>Shortcut recorder or the portal.</b> Where the GlobalShortcuts portal manages the keys, Settings shows the keys the desktop assigned, read-only, with a note to change them in the desktop's settings. The recorder is used only where Recap binds its own keys (Sway, Hyprland without the portal). <span class="where"><code>SettingsWindow.qml</code>, <code>KeyRecorder.qml</code>, <code>shortcuts.rs</code></span></li>
+      <li><b>Shortcut recorder or the portal.</b> Where the GlobalShortcuts portal manages the keys, Settings shows the keys the desktop assigned, read-only, with a note to change them in the desktop's settings. The recorder is used only where Recap binds its own keys (Sway, Hyprland without the portal). <span class="where"><code>SettingsWindow.qml</code>, <code>KeyRecorder.qml</code>, <code>shortcuts/</code></span></li>
       <li><b>External edits to <code>settings.toml</code>.</b> Read at start-up only; nothing watches the file. Edits made while the daemon runs take effect at the next start, and are overwritten if Recap saves first. <span class="where"><code>SettingsStore::open</code></span></li>
       <li><b>Copied-only captures on disk.</b> Kept by default: <code>history.keep_copied</code> is on, and can be turned off in Settings › History. <span class="where"><code>recap-core</code> › <code>settings.rs</code></span></li>
       <li><b>Tray on GNOME.</b> No icon without the AppIndicator extension, and no fallback. <span class="where">§02 › System tray icon</span></li>

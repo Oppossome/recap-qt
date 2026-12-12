@@ -105,6 +105,12 @@ Column {
             textFormat: Text.StyledText
             wrapMode: Text.Wrap
             lineHeight: 1.3
+            linkColor: Theme.accent2
+            onLinkActivated: (link) => Qt.openUrlExternally(link)
+            HoverHandler {
+                enabled: noteText.hoveredLink !== ""
+                cursorShape: Qt.PointingHandCursor
+            }
         }
     }
 

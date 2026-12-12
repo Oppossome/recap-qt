@@ -69,6 +69,12 @@ AbstractButton {
         return t.length === 1 && t.trim() !== "" ? t : ""
     }
     readonly property var lone: ["Print", "Pause", "ScrollLock", "Insert"]
+    // Settings stores `Super` everywhere; Windows calls it Win, and keeps F12 alone for
+    // debuggers (settings.rs › is_lone_key).
+    readonly property bool windows: Qt.platform.os === "windows"
+    readonly property string superName: windows ? "Win" : "Super"
+    readonly property string needMods: "Add Ctrl, Alt, Shift or " + superName
+    readonly property var loneF: windows ? /^F([1-9]|1[01])$/ : /^F([1-9]|1[0-2])$/
 
     Keys.onPressed: (e) => {
         if (!recording) {
@@ -90,15 +96,15 @@ AbstractButton {
         }
         const key = keyName(e)
         if (key === "") return
-        const isLone = lone.indexOf(key) >= 0 || /^F([1-9]|1[0-2])$/.test(key)
-        if (m.length === 0 && !isLone) { held = "Add Ctrl, Alt, Shift or Super"; return }
+        const isLone = lone.indexOf(key) >= 0 || loneF.test(key)
+        if (m.length === 0 && !isLone) { held = needMods; return }
         recording = false
         rec.chosen(m.concat([key]).join("+"))
     }
     Keys.onReleased: (e) => {
         if (!recording) return
         const m = mods(e.modifiers)
-        if (held !== "Add Ctrl, Alt, Shift or Super")
+        if (held !== needMods)
             held = m.length ? m.join("+") + "+…" : ""
         e.accepted = true
     }
@@ -158,7 +164,7 @@ AbstractButton {
                     Kbd {
                         id: cap
                         visible: modelData.key !== undefined && modelData.key !== "…"
-                        text: modelData.key || ""
+                        text: modelData.key === "Super" ? rec.superName : (modelData.key || "")
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Text {

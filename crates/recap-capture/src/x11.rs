@@ -16,7 +16,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use recap_core::{Frame, FrozenDesktop, PxRect, PxSize};
+use recap_core::{FrozenDesktop, PxRect, PxSize};
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::shape::{self, ConnectionExt as _};
@@ -490,26 +490,6 @@ fn draw_cursor(data: &mut [u8], at: PxRect, cursor: &Cursor) {
     }
 }
 
-/// `rect` of BGRx rows `width` pixels wide, as RGBA; `None` unless it lies inside them.
-fn bgrx_crop(data: &[u8], width: u32, rect: PxRect) -> Option<Frame> {
-    let height = (data.len() / (width.max(1) as usize * 4)) as u32;
-    if !PxRect::new(0, 0, width, height).contains_rect(&rect) {
-        return None;
-    }
-    let mut px = Vec::with_capacity(rect.width as usize * rect.height as usize * 4);
-    for y in rect.y..rect.bottom() {
-        let start = (y as usize * width as usize + rect.x as usize) * 4;
-        for p in data[start..start + rect.width as usize * 4]
-            .as_chunks::<4>()
-            .0
-        {
-            let [r, g, b] = PixelFormat::Bgrx.rgb(p);
-            px.extend([r, g, b, 255]);
-        }
-    }
-    Frame::new(rect.size(), px).ok()
-}
-
 pub struct X11Backend {
     display: Arc<Display>,
 }
@@ -551,7 +531,9 @@ impl CaptureBackend for X11Backend {
             screens
                 .iter()
                 .zip(rects)
-                .map(|(s, rect)| crate::frozen_screen(s, rect, bgrx_crop(data, root.width, rect)))
+                .map(|(s, rect)| {
+                    crate::frozen_screen(s, rect, crate::bgrx_crop(data, root.width, rect))
+                })
                 .collect()
         })?;
         Ok(Frozen {
@@ -817,18 +799,6 @@ mod tests {
         assert_eq!(px(1, 1), [128 + 50, 128 + 50, 128 + 50]);
         // Opaque blue (ARGB 0xff0000ff): B first in memory.
         assert_eq!(px(2, 1), [255, 0, 0]);
-    }
-
-    #[test]
-    fn screens_are_cut_from_bgrx_as_rgba() {
-        // 2×2 BGRx: pixel (x, y) has blue = 10y + x.
-        let data = [0, 0, 0, 0, 1, 0, 0, 0, 10, 0, 0, 0, 11, 0, 0, 0];
-        let f = bgrx_crop(&data, 2, PxRect::new(1, 0, 1, 2)).unwrap();
-        assert_eq!(f.data(), [0, 0, 1, 255, 0, 0, 11, 255]);
-        assert!(
-            bgrx_crop(&data, 2, PxRect::new(1, 1, 2, 1)).is_none(),
-            "outside"
-        );
     }
 
     /// Against a real X server, without a window manager (CI runs it under Xvfb):

@@ -6,7 +6,7 @@
 //! is plain Rust and testable without Tesseract. Blocking: call from a worker thread.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_uchar};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use recap_core::{Frame, PxRect};
 
@@ -16,7 +16,9 @@ pub enum OcrError {
     EmptyRegion,
     #[error("no language selected")]
     NoLanguage,
-    #[error("Tesseract could not load the language data for {0} (TESSDATA_PREFIX?)")]
+    #[error(
+        "Tesseract could not load the language data for {0} (TESSDATA_PREFIX, or tessdata beside Recap?)"
+    )]
     Init(String),
     #[error("Tesseract could not read the image")]
     Recognise,
@@ -65,7 +67,7 @@ pub fn recognise(
     };
     let (gray, w, h) = grayscale(&crop, scale);
     let lang = languages.join("+");
-    let tsv = run_tesseract(&gray, w, h, &lang)?;
+    let tsv = run_tesseract(&gray, w, h, &lang, data_dir().as_deref())?;
     let lines = parse_tsv(&tsv, scale as f64, region.x, region.y);
     Ok(result_from(lines, languages))
 }
@@ -118,9 +120,30 @@ pub fn badge(languages: &[String]) -> String {
         .join("+")
 }
 
-/// Language codes with data installed in `TESSDATA_PREFIX` (for Settings › Text & colour).
+/// Where the language data is: `TESSDATA_PREFIX`, else `tessdata` beside the program (the
+/// Windows installer puts it there). `None`: neither, so Tesseract looks in its built-in place.
+///
+/// Tesseract is told the folder rather than left to read `TESSDATA_PREFIX` itself: on Windows
+/// it reads the C runtime's copy of the environment, which a value set later does not reach.
+pub fn data_dir() -> Option<PathBuf> {
+    choose_data_dir(
+        std::env::var_os("TESSDATA_PREFIX"),
+        std::env::current_exe()
+            .ok()
+            .and_then(|e| Some(e.parent()?.join("tessdata"))),
+    )
+}
+
+fn choose_data_dir(prefix: Option<std::ffi::OsString>, beside: Option<PathBuf>) -> Option<PathBuf> {
+    match prefix {
+        Some(p) if !p.is_empty() => Some(PathBuf::from(p)),
+        _ => beside.filter(|b| b.is_dir()),
+    }
+}
+
+/// Language codes with data installed in [`data_dir`] (for Settings › Text & colour).
 pub fn installed_languages() -> Vec<String> {
-    let Some(dir) = std::env::var_os("TESSDATA_PREFIX").map(PathBuf::from) else {
+    let Some(dir) = data_dir() else {
         return Vec::new();
     };
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -271,6 +294,11 @@ struct TessBaseAPI {
 
 const PSM_AUTO: c_int = 3;
 
+#[cfg(windows)]
+const NULL_DEVICE: &CStr = c"NUL";
+#[cfg(not(windows))]
+const NULL_DEVICE: &CStr = c"/dev/null";
+
 unsafe extern "C" {
     fn TessBaseAPICreate() -> *mut TessBaseAPI;
     fn TessBaseAPIDelete(handle: *mut TessBaseAPI);
@@ -313,8 +341,17 @@ impl Drop for Api {
     }
 }
 
-fn run_tesseract(gray: &[u8], w: u32, h: u32, lang: &str) -> Result<String, OcrError> {
+fn run_tesseract(
+    gray: &[u8],
+    w: u32,
+    h: u32,
+    lang: &str,
+    data: Option<&Path>,
+) -> Result<String, OcrError> {
     let lang_c = CString::new(lang).map_err(|_| OcrError::Init(lang.into()))?;
+    // Tesseract takes 8-bit paths: UTF-8 here, and on Windows too, where the app manifest makes
+    // UTF-8 the code page. A path that is not Unicode is left to Tesseract's own default.
+    let data_c = data.and_then(|d| CString::new(d.to_str()?).ok());
     // SAFETY: plain C calls on a handle we own; `gray` outlives the recognition, which
     // happens before this function returns; the TSV string is copied and then freed by
     // Tesseract.
@@ -324,12 +361,12 @@ fn run_tesseract(gray: &[u8], w: u32, h: u32, lang: &str) -> Result<String, OcrE
             return Err(OcrError::Init(lang.into()));
         }
         let api = Api(handle);
-        // Null datapath: TESSDATA_PREFIX.
-        if TessBaseAPIInit3(api.0, std::ptr::null(), lang_c.as_ptr()) != 0 {
+        let data_ptr = data_c.as_ref().map_or(std::ptr::null(), |d| d.as_ptr());
+        if TessBaseAPIInit3(api.0, data_ptr, lang_c.as_ptr()) != 0 {
             return Err(OcrError::Init(lang.into()));
         }
         // Keep Tesseract's diagnostics out of our stderr.
-        TessBaseAPISetVariable(api.0, c"debug_file".as_ptr(), c"/dev/null".as_ptr());
+        TessBaseAPISetVariable(api.0, c"debug_file".as_ptr(), NULL_DEVICE.as_ptr());
         TessBaseAPISetPageSegMode(api.0, PSM_AUTO);
         TessBaseAPISetImage(api.0, gray.as_ptr(), w as c_int, h as c_int, 1, w as c_int);
         // Screen text at 2× is roughly print at 300 dpi; it also avoids a warning.
@@ -384,6 +421,25 @@ mod tests {
         assert_eq!(r.words, 4);
         assert_eq!(r.language, "EN");
         assert!(result_from(Vec::new(), &["eng".into()]).is_empty());
+    }
+
+    #[test]
+    fn data_dir_prefers_the_variable_then_the_folder_beside_recap() {
+        let dir = tempfile::tempdir().unwrap();
+        let beside = dir.path().join("tessdata");
+        let var = Some(std::ffi::OsString::from("D:\\data"));
+        assert_eq!(
+            choose_data_dir(var, Some(beside.clone())),
+            Some("D:\\data".into())
+        );
+        assert_eq!(
+            choose_data_dir(Some("".into()), Some(beside.clone())),
+            None,
+            "not there"
+        );
+        std::fs::create_dir(&beside).unwrap();
+        assert_eq!(choose_data_dir(None, Some(beside.clone())), Some(beside));
+        assert_eq!(choose_data_dir(None, None), None);
     }
 
     #[test]

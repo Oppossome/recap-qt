@@ -132,11 +132,13 @@ pub fn get() -> &'static Arc<AppContext> {
 
 /// The desktop-dependent defaults for this session (see
 /// [`recap_core::settings::DesktopDefaults`]). GNOME with Qt on Wayland has no layer shell,
-/// so Recap cannot place Quick access; "Ubuntu on Xorg" and offscreen runs keep it.
+/// so Recap cannot place Quick access; "Ubuntu on Xorg" and offscreen runs keep it. Windows
+/// holds most of the Linux shortcuts itself.
 fn desktop_defaults() -> recap_core::settings::DesktopDefaults {
     let gnome_wayland = recap_capture::windows::desktop_is("GNOME")
         && recap_capture::qt_platform() == recap_capture::QtPlatform::Wayland;
     recap_core::settings::DesktopDefaults {
         quick_access: !gnome_wayland,
+        windows_shortcuts: cfg!(windows),
     }
 }

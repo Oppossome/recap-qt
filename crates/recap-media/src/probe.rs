@@ -3,10 +3,12 @@
 //! [`waveform`] for each audio lane. All through `ffprobe` / `ffmpeg`. Blocking.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use recap_core::{Frame, PxSize};
+
+use crate::tool;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProbeError {
@@ -129,7 +131,7 @@ pub fn parse_probe(json: &str, bytes: u64) -> Option<MediaInfo> {
 }
 
 pub fn probe(path: &Path) -> Result<MediaInfo, ProbeError> {
-    let out = Command::new(ffprobe())
+    let out = tool::command(ffprobe())
         .args([
             "-v",
             "error",
@@ -164,7 +166,7 @@ pub fn filmstrip(
     let count = count.max(1);
     let secs = info.duration.as_secs_f64().max(0.04);
     let (w, h) = (frame.width.max(2) & !1, frame.height.max(2) & !1);
-    let out = Command::new(ffmpeg())
+    let out = tool::command(ffmpeg())
         .args(["-v", "error", "-i"])
         .arg(path)
         .args([
@@ -200,7 +202,7 @@ pub fn filmstrip(
 /// Peak level (0–1) of audio track `track` in each of `buckets` equal slices.
 pub fn waveform(path: &Path, track: usize, buckets: usize) -> Result<Vec<f32>, ProbeError> {
     const RATE: usize = 8000;
-    let out = Command::new(ffmpeg())
+    let out = tool::command(ffmpeg())
         .args(["-v", "error", "-i"])
         .arg(path)
         .args([

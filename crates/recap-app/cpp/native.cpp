@@ -1,9 +1,11 @@
 #include "native.h"
+#include "native_placement.h"
 
 #include <algorithm>
 #include <cstring>
 #include <atomic>
 
+#include <QtCore/QDirIterator>
 #include <QtCore/QEvent>
 #include <QtCore/QMetaObject>
 #include <QtCore/QPointer>
@@ -12,6 +14,7 @@
 #include <QtGui/QClipboard>
 #include <QtGui/QCursor>
 #include <QtGui/QFont>
+#include <QtGui/QFontDatabase>
 #include <QtGui/QFontMetricsF>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QPainterPath>
@@ -25,10 +28,6 @@
 #include <QtCore/QTimer>
 #include <QtQuick/QQuickWindow>
 #include <QtQuickControls2/QQuickStyle>
-
-#ifdef RECAP_LAYER_SHELL
-#include <LayerShellQt/Window>
-#endif
 
 namespace recap {
 
@@ -75,7 +74,7 @@ QPainterPath build_path(rust::Slice<const double> c)
 QFont annotation_font(double px, int32_t weight)
 {
     QFont font(QStringList { QStringLiteral("Inter"), QStringLiteral("Noto Sans"),
-        QStringLiteral("DejaVu Sans"), QStringLiteral("sans-serif") });
+        QStringLiteral("DejaVu Sans"), QStringLiteral("Segoe UI"), QStringLiteral("sans-serif") });
     font.setPixelSize(std::max(1, qRound(px)));
     font.setWeight(static_cast<QFont::Weight>(std::clamp(weight, 100, 900)));
     return font;
@@ -84,6 +83,28 @@ QFont annotation_font(double px, int32_t weight)
 QString from_str(rust::Str s)
 {
     return QString::fromUtf8(s.data(), static_cast<qsizetype>(s.size()));
+}
+
+// Fonts that come with Recap rather than the system: the Windows installer puts Inter and
+// JetBrains Mono (Theme.qml) in `fonts` beside the program, and `RECAP_FONTS` names another folder
+// (packaging/windows/setup.ps1 sets it for dev builds). Neither is needed where the system has them.
+void load_bundled_fonts()
+{
+    QStringList dirs { QCoreApplication::applicationDirPath() + QStringLiteral("/fonts") };
+    const QString extra = qEnvironmentVariable("RECAP_FONTS");
+    if (!extra.isEmpty()) {
+        dirs << extra;
+    }
+    for (const QString& dir : dirs) {
+        QDirIterator it(dir, { QStringLiteral("*.ttf"), QStringLiteral("*.otf") }, QDir::Files,
+            QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString file = it.next();
+            if (QFontDatabase::addApplicationFont(file) < 0) {
+                qWarning("recap: could not load the font %s", qUtf8Printable(file));
+            }
+        }
+    }
 }
 
 QScreen* screen_at(int32_t index)
@@ -100,6 +121,7 @@ void init_application()
     // would otherwise pick e.g. org.kde.desktop for controls created outside our QML, such as
     // the attached ToolTip, and those print "qmlRegisterType requires absolute URLs".
     QQuickStyle::setStyle(QStringLiteral("Basic"));
+    load_bundled_fonts();
 }
 
 void quit_application(int32_t code)
@@ -241,7 +263,7 @@ void hold_clipboard()
     });
 }
 
-namespace {
+namespace detail {
 QWindow* window_named(const QString& object_name)
 {
     for (auto* w : QGuiApplication::allWindows()) {
@@ -252,50 +274,47 @@ QWindow* window_named(const QString& object_name)
     return nullptr;
 }
 
-// X11 (architecture §04 › X11): no layer shell, so full-screen surfaces become
-// override-redirect windows. The window manager neither places, decorates nor focuses them;
-// they take the keyboard with a grab instead.
 bool is_x11()
 {
     return QGuiApplication::platformName() == QLatin1String("xcb");
 }
 
-// The window holding our keyboard grab. Ungrabbing is per client, not per window, so only
-// this one may release it.
-QPointer<QWindow>& x11_grabber()
+void place_in_corner(QWindow* window, bool right, int margin)
 {
-    static QPointer<QWindow> window;
-    return window;
-}
-
-void apply_x11_keyboard(QWindow* window, int attempt = 0)
-{
-    const bool want = window->property("recapKeyboard").toBool() && window->isVisible();
-    auto& grabber = x11_grabber();
-    if (!want) {
-        if (grabber == window) {
-            window->setKeyboardGrabEnabled(false);
-            grabber = nullptr;
-        }
+    auto* screen = window->screen();
+    if (!screen) {
         return;
     }
-    window->requestActivate();
-    if (window->setKeyboardGrabEnabled(true)) {
-        grabber = window;
-    } else if (attempt < 5) {
-        // Not viewable yet, or another client holds the keyboard for a moment.
-        QPointer<QWindow> later(window);
-        QTimer::singleShot(40, window, [later, attempt] {
-            if (later) {
-                apply_x11_keyboard(later, attempt + 1);
-            }
-        });
+    const QRect g = screen->availableGeometry();
+    const int x = right ? g.right() + 1 - margin - window->width() : g.left() + margin;
+    window->setPosition(x, g.bottom() + 1 - margin - window->height());
+}
+
+void cover_screen(QWindow* window)
+{
+    if (auto* screen = window->screen()) {
+        window->setGeometry(screen->geometry());
     }
 }
 
-// Moves an override-redirect window to the pointer's screen before each show. The Show
-// event comes before the window is mapped, so it never shows on the old screen first.
-class X11FollowPointer : public QObject {
+void place_at(QWindow* window, int x, int y)
+{
+    const QPoint origin = window->screen() ? window->screen()->geometry().topLeft() : QPoint();
+    window->setPosition(origin + QPoint(x, y));
+}
+
+void mask_passthrough(QWindow* window, bool passthrough)
+{
+    // An empty region means "everything", so keep a single corner pixel: pointer events
+    // and drops go to the windows underneath.
+    window->setMask(passthrough ? QRegion(0, 0, 1, 1) : QRegion());
+}
+
+namespace {
+// Moves a full-screen window (History; on X11 override-redirect) to the pointer's screen
+// before each show. The Show event comes before the window is mapped, so it never shows on
+// the old screen first.
+class FollowPointer : public QObject {
 public:
     using QObject::QObject;
 
@@ -313,165 +332,32 @@ public:
         return false;
     }
 };
-
-#ifdef RECAP_LAYER_SHELL
-// Put the layer surface on the window's own screen, or with `active` on the screen the
-// user is at (the pointer's or focus's, as the compositor decides). Hiding destroys the
-// layer surface, so an active-screen window asks the compositor again on each show.
-void place_layer(LayerShellQt::Window* layer, QWindow* window, bool active)
-{
-    if (active) {
-        layer->setWantsToBeOnActiveScreen(true);
-    } else if (window->screen()) {
-        layer->setScreen(window->screen());
-    }
-}
-#endif
 } // namespace
 
-bool setup_layer_window(const QString& object_name, bool right, int32_t margin)
+void follow_pointer(QWindow* window)
+{
+    window->installEventFilter(new FollowPointer(window));
+}
+} // namespace detail
+
+using detail::is_x11;
+using detail::window_named;
+
+void set_window_mask(const QString& object_name, rust::Slice<const int32_t> rects)
 {
     QWindow* window = window_named(object_name);
-    if (!window) {
-        return false;
-    }
-#ifdef RECAP_LAYER_SHELL
-    if (window->handle()) {
-        // Already shown once: Wayland cannot turn it into a layer surface any more.
-        qWarning("recap: %s was shown before it became a layer surface", qPrintable(object_name));
-    }
-    if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
-        using LayerShellQt::Window;
-        auto* layer = Window::get(window);
-        if (layer) {
-            layer->setLayer(Window::LayerOverlay);
-            layer->setAnchors(Window::Anchors(Window::AnchorBottom)
-                | (right ? Window::AnchorRight : Window::AnchorLeft));
-            layer->setMargins(QMargins(margin, 0, margin, margin));
-            layer->setKeyboardInteractivity(Window::KeyboardInteractivityOnDemand);
-            layer->setExclusiveZone(0);
-            layer->setScope(object_name);
-            // It hides while an overlay is up, so each capture shows it on the current screen.
-            place_layer(layer, window, true);
-            return true;
-        }
-    }
-#endif
-    if (is_x11()) {
-        // Clicks work, but it never takes the keyboard from the app being used.
-        window->setFlags(window->flags() | Qt::WindowDoesNotAcceptFocus);
-    }
-    // No layer shell: a plain window in the corner (X11 honours the position; Wayland
-    // compositors place it themselves).
-    if (auto* screen = window->screen()) {
-        const QRect g = screen->availableGeometry();
-        const int x = right ? g.right() - margin - window->width() : g.left() + margin;
-        window->setPosition(x, g.bottom() - margin - window->height());
-    }
-    return false;
-}
-
-bool setup_layer_fullscreen(const QString& object_name, bool keyboard, bool active_screen)
-{
-    QWindow* window = window_named(object_name);
-    if (!window) {
-        return false;
-    }
-#ifdef RECAP_LAYER_SHELL
-    if (window->handle()) {
-        // Already shown once: Wayland cannot turn it into a layer surface any more.
-        qWarning("recap: %s was shown before it became a layer surface", qPrintable(object_name));
-    }
-    if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
-        using LayerShellQt::Window;
-        if (auto* layer = Window::get(window)) {
-            layer->setLayer(Window::LayerOverlay);
-            layer->setAnchors(Window::Anchors(Window::AnchorTop) | Window::AnchorBottom
-                | Window::AnchorLeft | Window::AnchorRight);
-            layer->setKeyboardInteractivity(keyboard ? Window::KeyboardInteractivityExclusive
-                                                     : Window::KeyboardInteractivityNone);
-            // Cover panels too: the dim spans the whole screen.
-            layer->setExclusiveZone(-1);
-            layer->setScope(object_name);
-            place_layer(layer, window, active_screen);
-            return true;
-        }
-    }
-#endif
-    if (is_x11()) {
-        // Above everything, panels included, at the screen's full size. The keyboard comes
-        // from set_layer_keyboard.
-        window->setFlags(window->flags() | Qt::X11BypassWindowManagerHint
-            | Qt::WindowStaysOnTopHint | Qt::FramelessWindowHint);
-        if (auto* screen = window->screen()) {
-            window->setGeometry(screen->geometry());
-        }
-        window->setProperty("recapKeyboard", keyboard);
-        // The keyboard grab follows whether it is shown.
-        QObject::connect(window, &QWindow::visibleChanged, window,
-            [window](bool) { apply_x11_keyboard(window); });
-        if (active_screen) {
-            window->installEventFilter(new X11FollowPointer(window));
-        }
-        return true;
-    }
-    // No layer shell: a plain full-screen window.
-    if (auto* screen = window->screen()) {
-        window->setGeometry(screen->geometry());
-    }
-    return false;
-}
-
-#ifdef RECAP_LAYER_SHELL
-// Layer-shell state such as keyboard interactivity is double-buffered: the compositor
-// applies it with the surface's next commit. A window whose content is not changing never
-// commits again, so draw one frame (that is a commit) for it.
-static void commit_soon(QWindow* window)
-{
-    if (auto* quick = qobject_cast<QQuickWindow*>(window)) {
-        quick->update();
-    } else {
-        window->requestUpdate();
-    }
-}
-#endif
-
-void set_layer_keyboard(const QString& object_name, bool keyboard)
-{
-    if (is_x11()) {
-        if (QWindow* window = window_named(object_name)) {
-            window->setProperty("recapKeyboard", keyboard);
-            apply_x11_keyboard(window);
-        }
+    if (!window || QGuiApplication::platformName() == QLatin1String("offscreen")) {
         return;
     }
-#ifdef RECAP_LAYER_SHELL
-    QWindow* window = window_named(object_name);
-    if (!window || !QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
-        return;
+    // Logical px, flat [x, y, w, h, …]. The window draws and takes clicks only there;
+    // no rects: the whole window again.
+    QRegion region;
+    for (size_t i = 0; i + 3 < rects.size(); i += 4) {
+        region += QRect(rects[i], rects[i + 1], rects[i + 2], rects[i + 3]);
     }
-    using LayerShellQt::Window;
-    if (auto* layer = Window::get(window)) {
-        layer->setKeyboardInteractivity(keyboard ? Window::KeyboardInteractivityExclusive
-                                                 : Window::KeyboardInteractivityNone);
-        commit_soon(window);
-    }
-#else
-    Q_UNUSED(object_name);
-    Q_UNUSED(keyboard);
-#endif
+    window->setMask(region);
 }
 
-void set_input_passthrough(const QString& object_name, bool passthrough)
-{
-    QWindow* window = window_named(object_name);
-    if (!window) {
-        return;
-    }
-    // On Wayland the mask is the input region. An empty region means "everything", so
-    // keep a single corner pixel: pointer events and drops go to the windows underneath.
-    window->setMask(passthrough ? QRegion(0, 0, 1, 1) : QRegion());
-}
 
 void paint_image_cover(QPainter& painter, double w, double h, double radius,
     rust::Slice<const uint8_t> rgba, int32_t width, int32_t height)
@@ -698,111 +584,6 @@ void set_input_region(const QString& object_name, int32_t x, int32_t y, int32_t 
     }
     window->setMask(w > 0 && h > 0 ? QRegion(x, y, w, h) : QRegion());
 }
-
-void set_layer_keyboard_mode(const QString& object_name, int32_t mode)
-{
-    if (is_x11()) {
-        // There is no "after a click" without a window manager: only exclusive grabs.
-        set_layer_keyboard(object_name, mode == 1);
-        return;
-    }
-#ifdef RECAP_LAYER_SHELL
-    QWindow* window = window_named(object_name);
-    if (!window || !QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
-        return;
-    }
-    using LayerShellQt::Window;
-    if (auto* layer = Window::get(window)) {
-        layer->setKeyboardInteractivity(mode == 1 ? Window::KeyboardInteractivityExclusive
-                : mode == 2                       ? Window::KeyboardInteractivityOnDemand
-                                                  : Window::KeyboardInteractivityNone);
-        commit_soon(window);
-    }
-#else
-    Q_UNUSED(object_name);
-    Q_UNUSED(mode);
-#endif
-}
-
-} // namespace recap
-
-namespace recap {
-
-bool setup_layer_pinned(const QString& object_name, int32_t x, int32_t y)
-{
-    QWindow* window = window_named(object_name);
-    if (!window) {
-        return false;
-    }
-#ifdef RECAP_LAYER_SHELL
-    if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
-        using LayerShellQt::Window;
-        if (auto* layer = Window::get(window)) {
-            // Above normal windows, below the capture overlay.
-            layer->setLayer(Window::LayerTop);
-            layer->setAnchors(Window::Anchors(Window::AnchorTop) | Window::AnchorLeft);
-            layer->setMargins(QMargins(x, y, 0, 0));
-            layer->setKeyboardInteractivity(Window::KeyboardInteractivityNone);
-            layer->setExclusiveZone(0);
-            layer->setScope(QStringLiteral("recap-pin"));
-            place_layer(layer, window, false);
-            return true;
-        }
-    }
-#endif
-    const QPoint origin = window->screen() ? window->screen()->geometry().topLeft() : QPoint();
-    window->setPosition(origin + QPoint(x, y));
-    return false;
-}
-
-bool setup_layer_pin_drag(const QString& object_name)
-{
-    QWindow* window = window_named(object_name);
-    if (!window) {
-        return false;
-    }
-#ifdef RECAP_LAYER_SHELL
-    if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
-        using LayerShellQt::Window;
-        if (auto* layer = Window::get(window)) {
-            // Same layer and exclusive zone as the pins, so (0, 0) here is where a pin
-            // with zero margins sits.
-            layer->setLayer(Window::LayerTop);
-            layer->setAnchors(Window::Anchors(Window::AnchorTop) | Window::AnchorBottom
-                | Window::AnchorLeft | Window::AnchorRight);
-            layer->setKeyboardInteractivity(Window::KeyboardInteractivityNone);
-            layer->setExclusiveZone(0);
-            layer->setScope(QStringLiteral("recap-pin-drag"));
-            place_layer(layer, window, false);
-            return true;
-        }
-    }
-#endif
-    return false;
-}
-
-void move_layer_window(const QString& object_name, int32_t x, int32_t y)
-{
-    QWindow* window = window_named(object_name);
-    if (!window) {
-        return;
-    }
-#ifdef RECAP_LAYER_SHELL
-    if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
-        if (auto* layer = LayerShellQt::Window::get(window)) {
-            layer->setMargins(QMargins(x, y, 0, 0));
-            window->requestUpdate();
-            return;
-        }
-    }
-#endif
-    const QPoint origin = window->screen() ? window->screen()->geometry().topLeft() : QPoint();
-    window->setPosition(origin + QPoint(x, y));
-}
-
-} // namespace recap
-
-namespace recap {
 
 bool platform_is_x11()
 {

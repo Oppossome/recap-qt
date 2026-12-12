@@ -5,7 +5,7 @@ use zbus::OwnedObjectPath;
 use zbus::object_server::SignalEmitter;
 
 use super::icon::{self, Pixmap};
-use super::menu::{self, Recording, TrayState};
+use super::menu::{self, TrayState, tooltip};
 use crate::bridge::daemon::deliver;
 use crate::command::Command;
 
@@ -58,20 +58,6 @@ pub fn status(state: &TrayState) -> &'static str {
         "NeedsAttention"
     } else {
         "Active"
-    }
-}
-
-pub fn tooltip(state: &TrayState) -> String {
-    match state.recording {
-        None => String::new(),
-        Some(Recording { seconds, paused }) => {
-            let time = recap_core::capture::format_mm_ss(std::time::Duration::from_secs(seconds));
-            if paused {
-                format!("Recording paused · {time}")
-            } else {
-                format!("Recording · {time}")
-            }
-        }
     }
 }
 
@@ -211,6 +197,7 @@ impl Item {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tray::menu::Recording;
 
     fn recording(seconds: u64, paused: bool) -> TrayState {
         TrayState {

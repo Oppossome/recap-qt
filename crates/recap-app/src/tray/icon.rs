@@ -3,9 +3,11 @@
 //! sits on its bottom-right corner.
 
 /// `(width, height, ARGB32 bytes in network order)`, as StatusNotifierItem wants it.
+#[cfg(target_os = "linux")]
 pub type Pixmap = (i32, i32, Vec<u8>);
 
 /// Panels pick the closest size.
+#[cfg(target_os = "linux")]
 const SIZES: [u32; 4] = [16, 22, 32, 48];
 
 /// `conic-gradient(from 210deg, …)` stops of the mark.
@@ -31,6 +33,8 @@ const DOT_GAP: f64 = 6.0;
 /// Samples per pixel along each axis (anti-aliasing).
 const SS: u32 = 4;
 
+/// Every size StatusNotifierItem hosts may want.
+#[cfg(target_os = "linux")]
 pub fn pixmaps(recording: bool) -> Vec<Pixmap> {
     SIZES
         .iter()
@@ -121,6 +125,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn every_size_is_square_argb() {
         for (w, h, bytes) in pixmaps(false) {
             assert_eq!(w, h);

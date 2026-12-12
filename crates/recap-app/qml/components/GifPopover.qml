@@ -75,7 +75,7 @@ Rectangle {
         }
         Text {
             // Re-read when the probe lands.
-            text: (Gifs.generation, Gifs.estimate(pop.fileUrl, pop.fps, pop.widthChoice)) || "Estimating…"
+            text: Gifs.estimate(pop.fileUrl, pop.fps, pop.widthChoice, Gifs.generation) || "Estimating…"
             color: Theme.muted
             font.family: Theme.mono
             font.pixelSize: 12
