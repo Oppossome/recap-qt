@@ -92,6 +92,10 @@ fn main() {
         )))
         .cpp_file("cpp/native.cpp")
         .files(BRIDGES);
+    if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
+        // native.cpp calls user32 itself (capture exclusion, click-through).
+        println!("cargo::rustc-link-lib=dylib=user32");
+    }
     layer_shell(builder).build();
 }
 

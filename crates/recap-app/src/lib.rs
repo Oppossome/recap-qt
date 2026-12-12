@@ -15,6 +15,8 @@ mod context;
 mod controller;
 #[cfg_attr(windows, path = "instance.rs")]
 mod daemon;
+#[cfg_attr(windows, path = "file_manager_win32.rs")]
+mod file_manager;
 mod history_jobs;
 #[cfg(target_os = "linux")]
 mod install;
@@ -36,7 +38,7 @@ use bridge::native;
 /// Desktop file id, also the app id on Wayland and for the portals, the D-Bus name and
 /// the Flatpak.
 pub(crate) const APP_ID: &str = "org.recap.Recap";
-use command::{Invocation, USAGE};
+use command::{Invocation, Sent, USAGE};
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 
@@ -50,14 +52,16 @@ pub fn run() {
     cxx_qt::init_qml_module!("Recap");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cwd = std::env::current_dir().unwrap_or_else(|_| "/".into());
-    let resident = match command::parse(&args, &cwd) {
-        Ok(Invocation::Send(cmd)) => {
-            if let Err(e) = daemon::send(&cmd) {
+    // `first`: a command this process runs itself once it is the resident one.
+    let (resident, first) = match command::parse(&args, &cwd) {
+        Ok(Invocation::Send(cmd)) => match daemon::send(&cmd) {
+            Ok(Sent::Delivered) => return,
+            Ok(Sent::RunHere) => (true, Some(cmd)),
+            Err(e) => {
                 eprintln!("recap: {e}");
                 std::process::exit(1);
             }
-            return;
-        }
+        },
         Ok(Invocation::Help) => {
             println!("{USAGE}");
             return;
@@ -66,9 +70,9 @@ pub fn run() {
             println!("recap {}", env!("CARGO_PKG_VERSION"));
             return;
         }
-        Ok(Invocation::Daemon) => true,
+        Ok(Invocation::Daemon) => (true, None),
         // Read by Main.qml.
-        Ok(Invocation::Grab) => false,
+        Ok(Invocation::Grab) => (false, None),
         Err(e) => {
             eprintln!("recap: {e}\n\n{USAGE}");
             std::process::exit(2);
@@ -85,6 +89,10 @@ pub fn run() {
             eprintln!("recap: {e}");
             std::process::exit(1);
         }
+    }
+    if let Some(cmd) = first {
+        // Waits until QML is up.
+        bridge::daemon::deliver(cmd);
     }
 
     let mut app = QGuiApplication::new();

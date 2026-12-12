@@ -30,6 +30,12 @@
 #include <LayerShellQt/Window>
 #endif
 
+#ifdef Q_OS_WIN
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 namespace recap {
 
 namespace {
@@ -260,6 +266,108 @@ bool is_x11()
     return QGuiApplication::platformName() == QLatin1String("xcb");
 }
 
+// Windows (docs/03-windows §05): no layer shell, and none needed. Apps may place topmost
+// windows anywhere, and Windows keeps chosen windows out of every capture.
+bool is_windows()
+{
+    return QGuiApplication::platformName() == QLatin1String("windows");
+}
+
+#ifdef Q_OS_WIN
+HWND hwnd(QWindow* window)
+{
+    return reinterpret_cast<HWND>(window->winId());
+}
+
+// Leave the window out of screenshots, recordings and other apps' screen sharing: Quick
+// access, History and the overlay. GDI is instant, so without this Quick access could be
+// caught by a freeze before it has hidden. Set again on each show, in case Qt made a new
+// native window meanwhile. RECAP_CAPTURABLE=1 turns this off, to take screenshots of Recap
+// itself (docs/00-screenshots, tests).
+void exclude_from_capture(QWindow* window)
+{
+    if (qEnvironmentVariableIntValue("RECAP_CAPTURABLE") == 1) {
+        return;
+    }
+    SetWindowDisplayAffinity(hwnd(window), WDA_EXCLUDEFROMCAPTURE);
+    if (window->property("recapExcluded").toBool()) {
+        return;
+    }
+    window->setProperty("recapExcluded", true);
+    QObject::connect(window, &QWindow::visibleChanged, window, [window](bool visible) {
+        if (visible) {
+            SetWindowDisplayAffinity(hwnd(window), WDA_EXCLUDEFROMCAPTURE);
+        }
+    });
+}
+
+// Raise and activate the window while it is shown and wants the keyboard. Windows lets a
+// background process take the foreground only right after the user acted on it: a hotkey,
+// a tray click, or a launch that passed its right on (instance.rs). If that right did not
+// arrive, the window would show without the keyboard, and Esc would not close it. The user
+// did ask for it, so then join the foreground thread's input for a moment and take it, as
+// Qt's AlwaysActivateWindow does.
+void apply_windows_keyboard(QWindow* window)
+{
+    if (!window->property("recapKeyboard").toBool() || !window->isVisible()) {
+        return;
+    }
+    window->raise();
+    window->requestActivate();
+    const HWND h = hwnd(window);
+    const HWND foreground = GetForegroundWindow();
+    if (foreground == h) {
+        return;
+    }
+    const DWORD theirs = GetWindowThreadProcessId(foreground, nullptr);
+    const DWORD ours = GetCurrentThreadId();
+    const bool attached = theirs != 0 && theirs != ours && AttachThreadInput(ours, theirs, TRUE);
+    SetForegroundWindow(h);
+    SetActiveWindow(h);
+    if (attached) {
+        AttachThreadInput(ours, theirs, FALSE);
+    }
+}
+
+// Quick access sits in a corner of its screen's work area. It grows upwards as cards are
+// added, so it moves with every change of size, screen or work area.
+void anchor_to_corner(QWindow* window)
+{
+    auto* screen = window->screen();
+    if (!screen) {
+        return;
+    }
+    const bool right = window->property("recapRight").toBool();
+    const int margin = window->property("recapMargin").toInt();
+    const QRect g = screen->availableGeometry();
+    const int x = right ? g.right() + 1 - margin - window->width() : g.left() + margin;
+    window->setPosition(x, g.bottom() + 1 - margin - window->height());
+}
+
+void keep_in_corner(QWindow* window)
+{
+    if (window->property("recapAnchored").toBool()) {
+        return;
+    }
+    window->setProperty("recapAnchored", true);
+    auto again = [window] { anchor_to_corner(window); };
+    QObject::connect(window, &QWindow::widthChanged, window, again);
+    QObject::connect(window, &QWindow::heightChanged, window, again);
+    auto follow_screen = [window, again](QScreen* screen) {
+        static const char* key = "recapScreenConnection";
+        QObject::disconnect(window->property(key).value<QMetaObject::Connection>());
+        if (screen) {
+            window->setProperty(key,
+                QVariant::fromValue(
+                    QObject::connect(screen, &QScreen::availableGeometryChanged, window, again)));
+        }
+        again();
+    };
+    QObject::connect(window, &QWindow::screenChanged, window, follow_screen);
+    follow_screen(window->screen());
+}
+#endif
+
 // The window holding our keyboard grab. Ungrabbing is per client, not per window, so only
 // this one may release it.
 QPointer<QWindow>& x11_grabber()
@@ -293,9 +401,10 @@ void apply_x11_keyboard(QWindow* window, int attempt = 0)
     }
 }
 
-// Moves an override-redirect window to the pointer's screen before each show. The Show
-// event comes before the window is mapped, so it never shows on the old screen first.
-class X11FollowPointer : public QObject {
+// Moves a full-screen window (History; on X11 override-redirect) to the pointer's screen before
+// each show. The Show event comes before the window is mapped, so it never shows on the old
+// screen first.
+class FollowPointer : public QObject {
 public:
     using QObject::QObject;
 
@@ -357,10 +466,20 @@ bool setup_layer_window(const QString& object_name, bool right, int32_t margin)
         }
     }
 #endif
-    if (is_x11()) {
+    if (is_x11() || is_windows()) {
         // Clicks work, but it never takes the keyboard from the app being used.
         window->setFlags(window->flags() | Qt::WindowDoesNotAcceptFocus);
     }
+#ifdef Q_OS_WIN
+    if (is_windows()) {
+        window->setProperty("recapRight", right);
+        window->setProperty("recapMargin", margin);
+        exclude_from_capture(window);
+        keep_in_corner(window);
+        anchor_to_corner(window);
+        return false;
+    }
+#endif
     // No layer shell: a plain window in the corner (X11 honours the position; Wayland
     // compositors place it themselves).
     if (auto* screen = window->screen()) {
@@ -411,10 +530,30 @@ bool setup_layer_fullscreen(const QString& object_name, bool keyboard, bool acti
         QObject::connect(window, &QWindow::visibleChanged, window,
             [window](bool) { apply_x11_keyboard(window); });
         if (active_screen) {
-            window->installEventFilter(new X11FollowPointer(window));
+            window->installEventFilter(new FollowPointer(window));
         }
         return true;
     }
+#ifdef Q_OS_WIN
+    if (is_windows()) {
+        // A topmost window covering the screen, taskbar included, shown Windowed: Windows
+        // may treat a full-screen window as exclusive full screen. Qt::Tool keeps it off the
+        // taskbar and out of Alt+Tab.
+        window->setFlags(window->flags() | Qt::WindowStaysOnTopHint | Qt::FramelessWindowHint
+            | Qt::Tool);
+        if (auto* screen = window->screen()) {
+            window->setGeometry(screen->geometry());
+        }
+        window->setProperty("recapKeyboard", keyboard);
+        QObject::connect(window, &QWindow::visibleChanged, window,
+            [window](bool) { apply_windows_keyboard(window); });
+        if (active_screen) {
+            window->installEventFilter(new FollowPointer(window));
+        }
+        exclude_from_capture(window);
+        return true;
+    }
+#endif
     // No layer shell: a plain full-screen window.
     if (auto* screen = window->screen()) {
         window->setGeometry(screen->geometry());
@@ -445,6 +584,15 @@ void set_layer_keyboard(const QString& object_name, bool keyboard)
         }
         return;
     }
+#ifdef Q_OS_WIN
+    if (is_windows()) {
+        if (QWindow* window = window_named(object_name)) {
+            window->setProperty("recapKeyboard", keyboard);
+            apply_windows_keyboard(window);
+        }
+        return;
+    }
+#endif
 #ifdef RECAP_LAYER_SHELL
     QWindow* window = window_named(object_name);
     if (!window || !QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
@@ -468,6 +616,18 @@ void set_input_passthrough(const QString& object_name, bool passthrough)
     if (!window) {
         return;
     }
+#ifdef Q_OS_WIN
+    if (is_windows()) {
+        // Click-through as a whole. A mask would cut the window away, and changing Qt's
+        // window flags could recreate it and end the drag. Qt already made the translucent
+        // window layered, which WS_EX_TRANSPARENT needs.
+        const HWND h = hwnd(window);
+        const LONG_PTR style = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        SetWindowLongPtrW(h, GWL_EXSTYLE,
+            passthrough ? style | WS_EX_TRANSPARENT : style & ~LONG_PTR(WS_EX_TRANSPARENT));
+        return;
+    }
+#endif
     // On Wayland the mask is the input region. An empty region means "everything", so
     // keep a single corner pixel: pointer events and drops go to the windows underneath.
     window->setMask(passthrough ? QRegion(0, 0, 1, 1) : QRegion());
@@ -701,7 +861,7 @@ void set_input_region(const QString& object_name, int32_t x, int32_t y, int32_t 
 
 void set_layer_keyboard_mode(const QString& object_name, int32_t mode)
 {
-    if (is_x11()) {
+    if (is_x11() || is_windows()) {
         // There is no "after a click" without a window manager: only exclusive grabs.
         set_layer_keyboard(object_name, mode == 1);
         return;

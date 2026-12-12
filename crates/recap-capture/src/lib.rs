@@ -7,7 +7,7 @@
 //! | `kwin::KwinBackend` (KDE) | KWin ScreenShot2, else the portal | none |
 //! | `portal::PortalBackend` (GNOME, Hyprland, fallback) | Portal Screenshot | none |
 //! | `x11::X11Backend` (X11 sessions) | MIT-SHM `GetImage` of the root window | EWMH |
-//! | `win32::Win32Backend` (Windows) | not yet | not yet |
+//! | `win32::Win32Backend` (Windows) | GDI `BitBlt` of the virtual desktop | `EnumWindows` + DWM |
 //! | [`test_pattern::TestBackend`] (offscreen, CI, `RECAP_BACKEND=test`) | synthetic desktop | its fake windows |
 //!
 //! Recording reads live frames through [`CaptureBackend::screencast`]: the ScreenCast portal
@@ -233,6 +233,26 @@ fn frozen_screen(layout: &ScreenLayout, rect: PxRect, frame: Option<Frame>) -> F
     }
 }
 
+/// `rect` of BGRx rows `width` pixels wide, as RGBA; `None` unless it lies inside them.
+pub(crate) fn bgrx_crop(data: &[u8], width: u32, rect: PxRect) -> Option<Frame> {
+    let height = (data.len() / (width.max(1) as usize * 4)) as u32;
+    if !PxRect::new(0, 0, width, height).contains_rect(&rect) {
+        return None;
+    }
+    let mut px = Vec::with_capacity(rect.width as usize * rect.height as usize * 4);
+    for y in rect.y..rect.bottom() {
+        let start = (y as usize * width as usize + rect.x as usize) * 4;
+        for p in data[start..start + rect.width as usize * 4]
+            .as_chunks::<4>()
+            .0
+        {
+            let [r, g, b] = screencast::PixelFormat::Bgrx.rgb(p);
+            px.extend([r, g, b, 255]);
+        }
+    }
+    Frame::new(rect.size(), px).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,6 +339,18 @@ mod tests {
         assert_eq!(
             super::resolve_platform("", false, false, &["windows"]),
             Windows
+        );
+    }
+
+    #[test]
+    fn screens_are_cut_from_bgrx_as_rgba() {
+        // 2×2 BGRx: pixel (x, y) has blue = 10y + x.
+        let data = [0, 0, 0, 0, 1, 0, 0, 0, 10, 0, 0, 0, 11, 0, 0, 0];
+        let f = bgrx_crop(&data, 2, PxRect::new(1, 0, 1, 2)).unwrap();
+        assert_eq!(f.data(), [0, 0, 1, 255, 0, 0, 11, 255]);
+        assert!(
+            bgrx_crop(&data, 2, PxRect::new(1, 1, 2, 1)).is_none(),
+            "outside"
         );
     }
 
