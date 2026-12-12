@@ -27,6 +27,8 @@ mod recording;
 mod shortcuts;
 mod tray;
 mod trim;
+#[cfg(windows)]
+mod win_keys;
 #[cfg_attr(target_os = "linux", path = "window_shape_x11.rs")]
 #[cfg_attr(windows, path = "window_shape_win32.rs")]
 mod window_shape;
@@ -127,6 +129,7 @@ pub fn run() {
     }
 
     let code = app.as_mut().map(|app| app.exec()).unwrap_or(1);
+    tray::hide();
     ctx.shutdown();
     std::process::exit(code);
 }

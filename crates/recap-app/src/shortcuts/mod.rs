@@ -2,9 +2,6 @@
 //! §04 › Settings store). How they are bound is the platform's business ([`follow`]); this
 //! is what it shares with Settings.
 
-// Nothing on Windows binds keys until milestone 4.
-#![cfg_attr(windows, allow(dead_code))]
-
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(windows, path = "win32.rs")]
 mod platform;

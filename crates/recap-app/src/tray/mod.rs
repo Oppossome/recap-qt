@@ -7,10 +7,7 @@
 
 #[cfg(target_os = "linux")]
 mod dbusmenu;
-// Nothing on Windows shows these until milestone 4.
-#[cfg_attr(windows, allow(dead_code))]
 mod icon;
-#[cfg_attr(windows, allow(dead_code))]
 mod menu;
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(windows, path = "win32.rs")]
@@ -23,7 +20,7 @@ use std::sync::OnceLock;
 use tokio::sync::watch;
 
 pub use menu::{Recording, TrayState};
-pub use platform::follow;
+pub use platform::{follow, hide};
 
 static STATE: OnceLock<watch::Sender<TrayState>> = OnceLock::new();
 

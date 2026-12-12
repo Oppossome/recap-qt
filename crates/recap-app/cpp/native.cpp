@@ -4,6 +4,7 @@
 #include <cstring>
 #include <atomic>
 
+#include <QtCore/QDirIterator>
 #include <QtCore/QEvent>
 #include <QtCore/QMetaObject>
 #include <QtCore/QPointer>
@@ -12,6 +13,7 @@
 #include <QtGui/QClipboard>
 #include <QtGui/QCursor>
 #include <QtGui/QFont>
+#include <QtGui/QFontDatabase>
 #include <QtGui/QFontMetricsF>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QPainterPath>
@@ -81,7 +83,7 @@ QPainterPath build_path(rust::Slice<const double> c)
 QFont annotation_font(double px, int32_t weight)
 {
     QFont font(QStringList { QStringLiteral("Inter"), QStringLiteral("Noto Sans"),
-        QStringLiteral("DejaVu Sans"), QStringLiteral("sans-serif") });
+        QStringLiteral("DejaVu Sans"), QStringLiteral("Segoe UI"), QStringLiteral("sans-serif") });
     font.setPixelSize(std::max(1, qRound(px)));
     font.setWeight(static_cast<QFont::Weight>(std::clamp(weight, 100, 900)));
     return font;
@@ -90,6 +92,28 @@ QFont annotation_font(double px, int32_t weight)
 QString from_str(rust::Str s)
 {
     return QString::fromUtf8(s.data(), static_cast<qsizetype>(s.size()));
+}
+
+// Fonts that come with Recap rather than the system: the Windows installer puts Inter and
+// JetBrains Mono (Theme.qml) in `fonts` beside the program, and `RECAP_FONTS` names another folder
+// (packaging/windows/setup.ps1 sets it for dev builds). Neither is needed where the system has them.
+void load_bundled_fonts()
+{
+    QStringList dirs { QCoreApplication::applicationDirPath() + QStringLiteral("/fonts") };
+    const QString extra = qEnvironmentVariable("RECAP_FONTS");
+    if (!extra.isEmpty()) {
+        dirs << extra;
+    }
+    for (const QString& dir : dirs) {
+        QDirIterator it(dir, { QStringLiteral("*.ttf"), QStringLiteral("*.otf") }, QDir::Files,
+            QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString file = it.next();
+            if (QFontDatabase::addApplicationFont(file) < 0) {
+                qWarning("recap: could not load the font %s", qUtf8Printable(file));
+            }
+        }
+    }
 }
 
 QScreen* screen_at(int32_t index)
@@ -106,6 +130,7 @@ void init_application()
     // would otherwise pick e.g. org.kde.desktop for controls created outside our QML, such as
     // the attached ToolTip, and those print "qmlRegisterType requires absolute URLs".
     QQuickStyle::setStyle(QStringLiteral("Basic"));
+    load_bundled_fonts();
 }
 
 void quit_application(int32_t code)

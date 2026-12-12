@@ -370,6 +370,22 @@ impl Default for Shortcuts {
     }
 }
 
+impl Shortcuts {
+    /// The defaults on Windows (docs/03-windows §07). Windows keeps Win-key shortcuts for
+    /// itself, and Snipping Tool or PowerToys hold most of the others, so Recap keeps to the
+    /// Print key and leaves Pick colour and History unset.
+    pub fn windows() -> Self {
+        Self {
+            capture_menu: Some("Print".into()),
+            screenshot: Some("Shift+Print".into()),
+            record: Some("Ctrl+Print".into()),
+            grab_text: Some("Ctrl+Shift+Print".into()),
+            pick_colour: None,
+            history: None,
+        }
+    }
+}
+
 /// A global action that can have a shortcut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -535,11 +551,16 @@ pub struct DesktopDefaults {
     /// Quick access shows after each capture. Off where Recap cannot put it in its corner:
     /// GNOME on Wayland has no layer shell, so it would open in the middle of the screen.
     pub quick_access: bool,
+    /// Shortcuts that leave Windows' own keys alone ([`Shortcuts::windows`]).
+    pub windows_shortcuts: bool,
 }
 
 impl Default for DesktopDefaults {
     fn default() -> Self {
-        Self { quick_access: true }
+        Self {
+            quick_access: true,
+            windows_shortcuts: false,
+        }
     }
 }
 
@@ -548,6 +569,9 @@ impl DesktopDefaults {
     pub fn settings(self) -> Settings {
         let mut s = Settings::default();
         s.quick_access.show_after_capture = self.quick_access;
+        if self.windows_shortcuts {
+            s.shortcuts = Shortcuts::windows();
+        }
         s
     }
 }
@@ -860,11 +884,13 @@ const MODIFIERS: [&str; 4] = ["Ctrl", "Alt", "Shift", "Super"];
 
 /// Keys that may be bound without a modifier (FEATURES › 07 › Shortcut recorder).
 fn is_lone_key(key: &str) -> bool {
+    // Windows keeps F12 for debuggers, so RegisterHotKey must not take it alone.
+    let last = if cfg!(windows) { 11 } else { 12 };
     matches!(key, "Print" | "Pause" | "ScrollLock" | "Insert")
         || key
             .strip_prefix('F')
             .and_then(|n| n.parse::<u8>().ok())
-            .is_some_and(|n| (1..=12).contains(&n))
+            .is_some_and(|n| (1..=last).contains(&n))
 }
 
 /// Parse `Super+Shift+R` into canonical form (modifiers in fixed order, then the key).
@@ -1535,7 +1561,10 @@ mod tests {
             "Shift+Super+R"
         );
         assert_eq!(normalize_shortcut("Print").unwrap(), "Print");
-        assert_eq!(normalize_shortcut("F12").unwrap(), "F12");
+        assert_eq!(normalize_shortcut("F11").unwrap(), "F11");
+        // Windows keeps F12 alone for debuggers.
+        assert_eq!(normalize_shortcut("F12").is_ok(), !cfg!(windows));
+        assert_eq!(normalize_shortcut("Ctrl+F12").unwrap(), "Ctrl+F12");
         assert!(normalize_shortcut("F13").is_err());
         assert!(normalize_shortcut("R").is_err());
         assert!(normalize_shortcut("Ctrl+Shift").is_err());
@@ -1637,6 +1666,7 @@ mod tests {
         let path = dir.path().join("settings.toml");
         let no_quick_access = DesktopDefaults {
             quick_access: false,
+            ..DesktopDefaults::default()
         };
         let open = || {
             SettingsStore::open_managed(
@@ -1667,6 +1697,36 @@ mod tests {
         store.reset(Some(SettingsSection::QuickAccess));
         assert!(!store.get().quick_access.show_after_capture);
         assert!(Settings::default().quick_access.show_after_capture);
+    }
+
+    #[test]
+    fn windows_shortcuts_are_valid_and_fill_missing_ones() {
+        let windows = DesktopDefaults {
+            windows_shortcuts: true,
+            ..DesktopDefaults::default()
+        };
+        let s = windows.settings();
+        assert_eq!(s.validate(), Ok(()));
+        for a in ShortcutAction::ALL {
+            if let Some(k) = s.shortcuts.get(a) {
+                assert_eq!(
+                    normalize_shortcut(k).as_deref(),
+                    Ok(k),
+                    "{a:?} is canonical"
+                );
+                assert!(!k.contains("Super"), "{a:?}: Windows keeps Win keys");
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        std::fs::write(&path, "[shortcuts]\nhistory = \"Ctrl+Alt+H\"\n").unwrap();
+        let (store, _) =
+            SettingsStore::open_managed(&path, Managed::default(), windows, Duration::ZERO);
+        let got = &store.get().shortcuts;
+        assert_eq!(got.record.as_deref(), Some("Ctrl+Print"));
+        assert_eq!(got.history.as_deref(), Some("Ctrl+Alt+H"));
+        assert_eq!(got.pick_colour, None);
     }
 
     #[test]

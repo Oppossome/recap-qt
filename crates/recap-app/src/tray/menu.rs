@@ -50,6 +50,21 @@ pub fn history_available(state: &TrayState) -> bool {
     state.recording.is_none()
 }
 
+/// What the icon says on hover besides "Recap": the recording and its time.
+pub fn tooltip(state: &TrayState) -> String {
+    match state.recording {
+        None => String::new(),
+        Some(Recording { seconds, paused }) => {
+            let time = recap_core::capture::format_mm_ss(std::time::Duration::from_secs(seconds));
+            if paused {
+                format!("Recording paused · {time}")
+            } else {
+                format!("Recording · {time}")
+            }
+        }
+    }
+}
+
 /// The menu for these shortcuts and this state. While recording, Stop replaces the capture
 /// items. An item for a shortcut action does what that shortcut does and shows its keys.
 pub fn menu(shortcuts: &Shortcuts, state: &TrayState) -> Vec<Entry> {

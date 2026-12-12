@@ -391,6 +391,10 @@ ApplicationWindow {
                         onCodeCopied: toast.say("Copied the config lines", "copy", "ok")
                         note: AppSettings.manualBindings !== ""
                             ? "Recap can't bind keys from its Flatpak sandbox here. Choose keys below, then add these lines to your compositor's config and reload it."
+                            : Qt.platform.os === "windows"
+                            ? "Click a shortcut, then press the new keys. <b>Backspace</b> clears it, <b>Esc</b> cancels. "
+                              + "Most <b>Win</b> key shortcuts belong to Windows. If <b>Print Screen</b> opens Snipping Tool, "
+                              + "turn that off in <a href=\"ms-settings:easeofaccess-keyboard\">Windows Settings</a> › Accessibility › Keyboard."
                             : win.systemKeys === null
                             ? "Click a shortcut, then press the new keys. <b>Backspace</b> clears it, <b>Esc</b> cancels."
                             : AppSettings.shortcutsConfigurable

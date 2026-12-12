@@ -3,9 +3,11 @@
 //! sits on its bottom-right corner.
 
 /// `(width, height, ARGB32 bytes in network order)`, as StatusNotifierItem wants it.
+#[cfg_attr(windows, allow(dead_code))]
 pub type Pixmap = (i32, i32, Vec<u8>);
 
 /// Panels pick the closest size.
+#[cfg_attr(windows, allow(dead_code))]
 const SIZES: [u32; 4] = [16, 22, 32, 48];
 
 /// `conic-gradient(from 210deg, …)` stops of the mark.
@@ -31,6 +33,8 @@ const DOT_GAP: f64 = 6.0;
 /// Samples per pixel along each axis (anti-aliasing).
 const SS: u32 = 4;
 
+/// Every size StatusNotifierItem hosts may want.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn pixmaps(recording: bool) -> Vec<Pixmap> {
     SIZES
         .iter()

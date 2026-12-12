@@ -133,7 +133,7 @@
 <main>
   <header><span class="logo"></span><h1>Recap — Windows architecture</h1></header>
   <p class="lede">How Recap would run on Microsoft Windows. The <em>what</em> stays in <a href="../01-design/FEATURES.md">FEATURES.md</a>, and the shared design stays in the <a href="../02-architecture/index.html">architecture page</a> (cited here as <b>Arch §</b>). This page covers only what is different.</p>
-  <span class="status">● Proposal · 2026-12-10 · spike done, milestone 2 under way (§11) · open questions in §12</span>
+  <span class="status">● In progress · 2026-12-11 · milestones 1–4 work locally, recording is next (§11) · open questions in §12</span>
 
   <!-- 01 -->
   <section id="goals">
@@ -216,6 +216,7 @@
 
     <h3>Keyboard focus</h3>
     <p>Windows lets a background process take focus only if the user just acted on it, and the Capture menu needs the keyboard at once. A hotkey press or a tray click counts. After a Start menu launch the right belongs to the new process, so it calls <code>AllowSetForegroundWindow</code> before setting the event.</p>
+    <p>That was not always enough in testing: now and then the overlay showed while another app kept the keyboard. When the overlay is not in front after activating, <code>native.cpp</code> briefly attaches to the foreground window's input queue (<code>AttachThreadInput</code>) and sets the foreground from there.</p>
 
     <h3>Log</h3>
     <p>Release builds are GUI programs without a stderr, so messages go to <code>%LOCALAPPDATA%\Recap\recap.log</code>, replaced each time Recap starts. Debug builds stay console programs, so <code>cargo run</code> and the tests print as usual.</p>
@@ -343,7 +344,8 @@
     <h2><span class="n">07</span>Desktop integration</h2>
     <h3>Global shortcuts</h3>
     <p><code>win_keys.rs</code> mirrors <code>x11_keys.rs</code>: <code>RegisterHotKey</code> on a thread with a message loop, <code>MOD_NOREPEAT</code>, and registration again when settings change. A refused key goes into the existing <code>shortcutsTaken</code>, so Settings already shows “Taken by another app”.</p>
-    <p><b>The current defaults do not suit Windows.</b> Up to four of the six belong to something else:</p>
+    <p><b>Print is a special case.</b> Windows lets Recap register <kbd>Print</kbd> even while Snipping Tool has it, and then gives the key to Snipping Tool anyway. So Recap reads Windows' own setting (<code>PrintScreenKeyForSnippingEnabled</code> in <code>HKCU\Control Panel\Keyboard</code>; unset means on from Windows 11) and reports <kbd>Print</kbd> alone as taken while it is on. The key stays registered, so it works as soon as the user turns that off. Recap reads the setting again whenever it applies the shortcuts, not when it changes. <kbd>Shift+Print</kbd>, <kbd>Ctrl+Print</kbd> and <kbd>Ctrl+Shift+Print</kbd> reach Recap either way.</p>
+    <p><b>The current defaults do not suit Windows.</b> Up to four of the six belong to something else. Recap uses the proposed column (see §12):</p>
     <div class="tbl"><table>
       <tr><th>Action</th><th>Default today</th><th>On Windows that is</th><th>Proposed</th></tr>
       <tr><td>Capture menu</td><td><kbd>Print</kbd></td><td><a href="https://pureinfotech.com/enable-print-key-take-screenshot-snipping-tool-windows-11">Snipping Tool</a>, until turned off in Windows' settings</td><td><kbd>Print</kbd>, with a note in Settings</td></tr>
@@ -354,24 +356,25 @@
       <tr><td>History</td><td><kbd>Super+Shift+H</kbd></td><td>Free, but Windows reserves Win-key shortcuts</td><td>Not set</td></tr>
     </table></div>
     <ul>
-      <li>Platform defaults extend <code>DesktopDefaults</code>, which already does this for GNOME's Quick access. The stored format stays <code>Super+…</code>; Settings displays it as <kbd>Win</kbd>.</li>
-      <li>Recap never changes Windows' <kbd>Print</kbd> setting itself. Settings › Shortcuts explains it and opens the right page.</li>
+      <li>Platform defaults extend <code>DesktopDefaults</code> (<code>windows_shortcuts</code>, <code>Shortcuts::windows</code>), which already does this for GNOME's Quick access. The stored format stays <code>Super+…</code>; Settings and the tray menu display it as <kbd>Win</kbd>.</li>
+      <li>Recap never changes Windows' <kbd>Print</kbd> setting itself. Settings › Shortcuts explains it and links to the page (<code>ms-settings:easeofaccess-keyboard</code>).</li>
       <li>The shortcut recorder cannot see most <kbd>Win</kbd> combinations, because Windows acts on them first.</li>
       <li><kbd>F12</kbd> alone is reserved for debuggers, so it is refused on Windows.</li>
     </ul>
 
     <h3>Tray</h3>
     <ul>
-      <li><code>Shell_NotifyIcon</code> with a hidden window and a native popup menu, on its own thread. Not <code>QSystemTrayIcon</code>, for the reason in Arch §02: it needs <code>QtWidgets</code>.</li>
-      <li><b>Shared:</b> <code>TrayState</code>, the pure <code>menu()</code> function and the drawn icon pixels. <code>tray/menu.rs</code> also holds the dbusmenu object today, so that part moves to <code>tray/dbusmenu.rs</code>.</li>
-      <li><b>Clicks</b> as decided: left and right open the menu, middle opens History.</li>
+      <li><code>Shell_NotifyIcon</code> with a hidden window and a native popup menu, on its own thread. Not <code>QSystemTrayIcon</code>, for the reason in Arch §02: it needs <code>QtWidgets</code>. The window is a plain top-level window that is never shown: a message-only window would not hear <code>TaskbarCreated</code>.</li>
+      <li><b>Shared:</b> <code>TrayState</code>, the pure <code>menu()</code> and <code>tooltip()</code> functions and the drawn icon pixels (<code>render</code> at the small-icon size, ARGB turned into a 32-bit icon).</li>
+      <li><b>Clicks</b> as decided: left and right open the menu, middle opens History. Menu items show their keys after a tab, as Windows menus do.</li>
       <li><b>Freezing after a menu click:</b> the menu call returns once it has closed, so only the 300 ms fade wait remains.</li>
-      <li><b>Explorer restarts:</b> add the icon again on the <code>TaskbarCreated</code> message.</li>
+      <li><b>Explorer restarts:</b> add the icon again on the <code>TaskbarCreated</code> message. If the icon turns out to be there still, Recap modifies it instead.</li>
+      <li><b>Quitting:</b> Windows leaves a dead icon behind a process that just exits, until the pointer passes over it, so Recap removes its icon after the event loop ends.</li>
       <li>Windows 11 puts new icons in the overflow menu. Apps cannot change that; the installer's last page says so.</li>
     </ul>
 
     <h3>Launch at login</h3>
-    <p><code>autostart.rs</code> writes <code>"…\recap.exe" daemon</code> under <code>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</code>. If the user turns it off in Task Manager, Recap leaves it off. As on Linux, a dev build writes nothing: the installer leaves a marker file beside the program, and <code>install.rs</code> reads it.</p>
+    <p><code>autostart_win32.rs</code> writes <code>"…\recap.exe" daemon</code> as the <code>Recap</code> value under <code>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</code>. If the user turns it off in Task Manager, Recap leaves it off: Task Manager records that under <code>StartupApproved</code>, which Recap never touches. As on Linux, a dev build writes nothing. The installer leaves <code>installed.txt</code> beside the program; without it, Recap only removes an entry that the same build wrote.</p>
 
     <h3>Folders</h3>
     <div class="tbl"><table>
@@ -391,16 +394,17 @@
     <h3>Grab text</h3>
     <ul>
       <li>Still Tesseract, so languages and results match Linux.</li>
-      <li><b>Pass the data folder as an argument.</b> Today <code>TessBaseAPIInit3</code> gets a null path and Tesseract reads <code>TESSDATA_PREFIX</code>. Setting that variable from Rust at start-up would not reach Tesseract, because the C runtime has already copied the environment. Both <code>run_tesseract</code> and <code>installed_languages</code> take the folder instead.</li>
-      <li>Tesseract's paths are 8-bit text, so the app manifest sets the UTF-8 code page. Otherwise grab text can fail for a user named “Zoë”.</li>
+      <li><b>Pass the data folder as an argument.</b> <code>TessBaseAPIInit3</code> used to get a null path, so Tesseract read <code>TESSDATA_PREFIX</code> itself. Setting that variable from Rust at start-up would not reach Tesseract, because the C runtime has already copied the environment. <code>recap_ocr::data_dir</code> now picks the folder: <code>TESSDATA_PREFIX</code>, else <code>tessdata</code> beside the program. Both <code>run_tesseract</code> and <code>installed_languages</code> use it.</li>
+      <li>Tesseract's paths are 8-bit text, so the app manifest (<code>crates/recap-app/recap.manifest</code>, embedded by <code>build.rs</code>) sets the UTF-8 code page. Otherwise grab text can fail for a user named “Zoë”. Checked with the language data in a folder named <code>Zoë</code>.</li>
       <li><code>/dev/null</code> becomes <code>NUL</code>.</li>
     </ul>
 
     <h3>Small ones</h3>
     <ul>
-      <li><b>Show in folder:</b> <code>SHOpenFolderAndSelectItems</code> instead of <code>dbus-send</code>.</li>
+      <li><b>Show in folder:</b> <code>SHOpenFolderAndSelectItems</code> (<code>file_manager_win32.rs</code>) instead of <code>dbus-send</code>.</li>
       <li><b>File dialogs:</b> native already; <code>use_portal_dialogs</code> becomes Linux-only.</li>
-      <li><b>Fonts:</b> the theme asks for Inter and JetBrains Mono, and annotations fall back through Noto and DejaVu. Windows ships none of these, so the installer bundles Inter and JetBrains Mono.</li>
+      <li><b>Fonts:</b> the theme asks for Inter and JetBrains Mono, and annotations fall back through Noto and DejaVu. Windows ships none of these, so the installer bundles Inter and JetBrains Mono in <code>fonts\</code> beside the program. <code>native.cpp</code> loads every font there, and in the folder <code>RECAP_FONTS</code> names, which <code>setup.ps1</code> sets for dev builds. Annotations fall back to Segoe UI last.</li>
+      <li><b>Text in QML:</b> <code>qmlcachegen</code> turns the QML's strings into C++, and MSVC reads source files in the 8-bit code page unless told otherwise. <code>build.rs</code> passes <code>/utf-8</code>; without it every “…”, “·” and “›” in the interface came out garbled.</li>
       <li><b>Drag-out and clipboard:</b> Qt converts both. Check that Explorer accepts a dragged card.</li>
     </ul>
   </section>
@@ -416,25 +420,27 @@
 ├── recap-capture/src/
 │   ├── linux.rs               <span class="c"># picks the backend for a Linux session</span>
 │   ├── cursor.rs              <span class="c"># later: draw_cursor, out of x11.rs</span>
-│   ├── win32/                 <span class="c"># Win32Backend; mod.rs is a placeholder so far</span>
-│   │   ├── gdi.rs             <span class="c">#   later: freeze, fallback frames</span>
+│   ├── win32/                 <span class="c"># Win32Backend: freeze, monitors, screen matching</span>
+│   │   ├── gdi.rs             <span class="c">#   BitBlt of the virtual desktop; later also fallback frames</span>
 │   │   ├── dxgi.rs            <span class="c">#   later: Desktop Duplication</span>
-│   │   └── list.rs            <span class="c">#   later: window list: pure filter + EnumWindows</span>
+│   │   └── list.rs            <span class="c">#   window list: pure filter + EnumWindows</span>
 │   └── kwin, portal*, x11, windows/{hyprland,kwin,sway}   <span class="c"># Linux only</span>
 ├── recap-media/src/
 │   ├── audio/                 <span class="c"># mod.rs (Ring), pipewire.rs, wasapi.rs (silent so far)</span>
 │   ├── pcm_pipe_fifo.rs, pcm_pipe_win32.rs   <span class="c"># audio into FFmpeg</span>
 │   └── tool.rs                <span class="c"># starts ffmpeg and ffprobe</span>
 └── recap-app/
-    ├── cpp/native.cpp         <span class="c"># later: is_windows() branches beside is_x11()</span>
+    ├── cpp/native.cpp         <span class="c"># is_windows() branches beside is_x11(); bundled fonts</span>
     ├── src/main.rs            <span class="c"># later: GUI subsystem in Windows release builds</span>
-    ├── src/instance.rs        <span class="c"># stands in for daemon.rs on Windows; later the mutex and events</span>
-    ├── src/shortcuts/         <span class="c"># mod.rs shared; linux.rs, win32.rs (empty so far)</span>
-    ├── src/tray/              <span class="c"># menu.rs + icon.rs shared; linux.rs, sni.rs, dbusmenu.rs; win32.rs (empty so far)</span>
-    ├── src/autostart.rs, autostart_win32.rs          <span class="c"># the second is empty so far</span>
+    ├── src/instance.rs        <span class="c"># stands in for daemon.rs on Windows: the mutex and events</span>
+    ├── src/shortcuts/         <span class="c"># mod.rs shared; linux.rs, win32.rs</span>
+    ├── src/tray/              <span class="c"># menu.rs + icon.rs shared; linux.rs, sni.rs, dbusmenu.rs; win32.rs</span>
+    ├── src/autostart.rs, autostart_win32.rs          <span class="c"># autostart file or portal; the Run key</span>
+    ├── src/file_manager.rs, file_manager_win32.rs    <span class="c"># Show in folder</span>
     ├── src/window_shape_x11.rs, window_shape_win32.rs   <span class="c"># input regions and shapes, out of native.rs</span>
-    ├── src/win_keys.rs        <span class="c"># later: RegisterHotKey</span>
-    └── build.rs               <span class="c"># later: icon, version and manifest</span></pre>
+    ├── src/win_keys.rs        <span class="c"># RegisterHotKey on its own thread</span>
+    ├── recap.manifest         <span class="c"># UTF-8 code page</span>
+    └── build.rs               <span class="c"># manifest and /utf-8; later: icon and version</span></pre>
     <ul>
       <li><b>Where <code>cfg</code> goes:</b> on <code>mod</code> lines and in <code>Cargo.toml</code>, not inside functions. Both platforms' modules export the same names, so callers need no <code>cfg</code>. Where a module has two files, <code>cfg_attr(…, path = …)</code> picks one.</li>
       <li><b>Dependencies:</b> <code>ashpd</code>, <code>zbus</code>, <code>pipewire</code>, <code>x11rb</code> and <code>libc</code> move to <code>[target.'cfg(target_os = "linux")'.dependencies]</code>. Plain Win32 calls use <code>windows-sys</code>, which the tree already pulled in. Capture and audio are COM, so they add Microsoft's <code>windows</code> crate.</li>
@@ -469,7 +475,7 @@
     <h3>Installer</h3>
     <p>Inno Setup, per user, into <code>%LOCALAPPDATA%\Programs\Recap</code>. No UAC prompt.</p>
     <ul>
-      <li><b>Contents:</b> <code>recap.exe</code>, the Qt files <code>windeployqt --qmldir</code> picks, FFmpeg, Tesseract with English data, fonts, and licences (FFmpeg's GPL text and source offer included).</li>
+      <li><b>Contents:</b> <code>recap.exe</code>, the Qt files <code>windeployqt --qmldir</code> picks, FFmpeg, Tesseract with English data in <code>tessdata\</code>, Inter and JetBrains Mono in <code>fonts\</code>, the <code>installed.txt</code> marker (§07), and licences (FFmpeg's GPL text and source offer included).</li>
       <li><b>Adds:</b> a Start menu entry, “Recap”, and an uninstaller. Settings opens from the tray.</li>
       <li><b>Updates</b> run <code>recap.exe quit</code> first, because Windows cannot replace a running program. The installer asks before doing so, as it would end a recording in progress.</li>
       <li><b>Uninstall</b> removes the autostart entry. Settings, history and captures stay.</li>
@@ -483,9 +489,11 @@
       <tr><th>Layer</th><th>How</th></tr>
       <tr><td>Logic crates</td><td><code>cargo test</code> on <code>windows-latest</code>. Tests that use <code>/tmp</code> or Unix permissions become portable or Linux-only.</td></tr>
       <tr><td>New pure code</td><td>Unit tests: window-list filter, monitor matching with mixed scales, file-name rules, cursor drawing, shortcut → key code.</td></tr>
-      <tr><td>Instance</td><td>With a private <code>RECAP_INSTANCE</code>: start it, launch again (the Capture menu opens, only one process stays), <code>quit</code> ends it. This mirrors the D-Bus test.</td></tr>
+      <tr><td>Instance</td><td><code>tests/instance.rs</code>, with a private <code>RECAP_INSTANCE</code>: start a daemon, a second one is refused, other commands are refused, <code>quit</code> ends it. Tray and shortcuts are off in its settings, so it shows nothing and holds no keys. Launching again opens the Capture menu, which only the desktop test below checks.</td></tr>
+      <tr><td>Registry</td><td>Launch at login is tested against a scratch key under <code>HKCU\Software</code>, removed afterwards, never the real <code>Run</code> key.</td></tr>
       <tr><td>QML</td><td>The same <code>--grab</code> scenes, offscreen with the test backend (<code>packaging/windows/grab-test.sh</code>). It sets <code>QT_QPA_FONTDIR</code>, or offscreen Qt finds no fonts and draws every letter as a box.</td></tr>
-      <tr><td>Live</td><td><code>win32_live</code> tests, ignored by default like <code>x11_live</code>: a window of a known colour frozen, listed and recorded; an excluded window absent; a taken hotkey reported.</td></tr>
+      <tr><td>Live</td><td><code>win32_live</code> tests, ignored by default like <code>x11_live</code>: the screens frozen pixel-exact and windows listed (done); a hotkey another program holds reported as taken (done); later a window of a known colour recorded, and an excluded window absent.</td></tr>
+      <tr><td>Desktop</td><td>A script that runs a private instance on the real desktop and drives it with <code>SendInput</code>: hotkeys, the Capture menu, a screenshot with Quick access, History, pins, the Editor, the tray menu and its middle click, grab text. It sends keys only while Recap has the foreground. <code>RECAP_CAPTURABLE=1</code> turns capture exclusion off, so its screenshots show Recap's own windows. Not in CI: it needs a signed-in desktop. Start Recap without a hidden show state, or Windows applies it to the first normal window, the Editor.</td></tr>
       <tr><td>Package</td><td>CI installs silently, then starts Recap, launches it again, quits it, and checks the bundled FFmpeg and Tesseract data.</td></tr>
       <tr><td>By hand</td><td>Two monitors at 100% and 150%; HDR; a hybrid-GPU laptop; Remote Desktop; drag-out to Explorer and a browser; headphones unplugged while recording; Windows 10.</td></tr>
     </table></div>
@@ -498,12 +506,14 @@
     <ol class="steps">
       <li><div><b>Spike · done 2026-12-10</b><span>Throwaway programs for the four risks. Results below.</span></div></li>
       <li><div><b>It compiles · works locally 2026-12-10</b><span>Target-specific dependencies and module split, folders, test backend. Remove <code>-thread_queue_size</code> (§06). <code>cargo test</code> and <code>--grab</code> pass in Windows CI. Linux otherwise unchanged.</span></div></li>
-      <li><div><b>Screenshot</b><span>GDI freeze, window list, overlays, single instance. Launching Recap opens the Capture menu, and a screenshot works end to end, with the Editor, Quick access, History and pins.</span></div></li>
-      <li><div><b>Daily use</b><span>Shortcuts with Windows defaults, tray, launch at login, fonts, grab text.</span></div></li>
+      <li><div><b>Screenshot · works locally 2026-12-11</b><span>GDI freeze, window list, overlays, single instance. Launching Recap opens the Capture menu, and a screenshot works end to end, with the Editor, Quick access, History and pins.</span></div></li>
+      <li><div><b>Daily use · works locally 2026-12-11</b><span>Shortcuts with Windows defaults, tray, launch at login, fonts, grab text.</span></div></li>
       <li><div><b>Recording</b><span>Desktop Duplication, WASAPI, named-pipe audio, the cut-down recording overlay. Trimmer and GIF export.</span></div></li>
       <li><div><b>Installer</b><span>Inno Setup, smoke test in CI, attached to releases beside the Flatpak.</span></div></li>
     </ol>
     <p class="muted"><b>Milestone 2:</b> everything builds with MSVC, <code>cargo test</code> passes, <code>packaging/windows/grab-test.sh</code> renders all 14 scenes, and Tesseract reads text. <code>setup.ps1</code> and the Windows CI job are written. <b>Left:</b> the first CI run, for Windows and for the Linux side of the split.</p>
+    <p class="muted"><b>Milestone 3:</b> on the test VM's desktop, launching Recap opens the Capture menu with the keyboard; a screenshot copies, saves to History and shows Quick access in its corner; the Editor, pins (moved by dragging), History and a second launch work; <code>quit</code> ends it. Quick access, History and the overlay are absent from a second freeze. <b>Left:</b> Show in folder by hand, and two monitors with mixed scales.</p>
+    <p class="muted"><b>Milestone 4:</b> hotkeys open the Capture menu, screenshot and grab text with the keyboard; <kbd>Print</kbd> is reported as Snipping Tool's on this VM. The tray icon shows in the taskbar; its menu lists every action with its keys and starts it; the middle click opens History. Launch at login writes and removes the <code>Run</code> value. Inter and JetBrains Mono load, and grab text reads a screen with its data under a non-ASCII path. <b>Left:</b> the shortcut recorder by hand (which keys Qt sees on Windows), an Explorer restart, and the installer's <code>installed.txt</code> and <code>fonts\</code> (milestone 6).</p>
     <h3>Spike results</h3>
     <p>Windows 11 in a VM without a GPU; Qt 6.11.3, Rust 1.100, MSVC 2022. No design change was needed.</p>
     <div class="tbl"><table>
@@ -521,7 +531,7 @@
     <h2><span class="n">12</span>Open questions and proposed decisions</h2>
     <h3>Open</h3>
     <ol class="q">
-      <li><b>Default shortcuts.</b> The proposal leaves Pick colour and History unset rather than fight Windows over keys. Is that acceptable, or should they get defaults? <span class="where">§07</span></li>
+      <li><b>Default shortcuts.</b> Built as proposed: Pick colour and History are unset rather than fight Windows over keys. Is that acceptable, or should they get defaults? <span class="where">§07</span></li>
       <li><b>Code signing.</b> Unsigned, SmartScreen warns new users. A certificate is a yearly cost. Needed for a public release, not for the work before it. <span class="where">§09</span></li>
       <li><b>Windows 10.</b> Supporting it costs little now but needs a test machine, and ends when Recap moves past Qt 6.12. <span class="where">§01</span></li>
       <li><b>Trimming other videos.</b> Without the CLI, nothing opens a video that Recap did not record. Is an <b>Open…</b> button in the Trimmer, like the Editor's, worth adding? <span class="where">§03</span></li>

@@ -189,3 +189,6 @@ impl Tray {
         debug("removed");
     }
 }
+
+/// Nothing to do: the icon goes with the bus connection when the process exits.
+pub fn hide() {}

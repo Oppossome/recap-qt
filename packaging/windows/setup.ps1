@@ -3,10 +3,11 @@
 Fetch what Recap needs to build and run on Windows: the counterpart of shell.nix.
 
 .DESCRIPTION
-Qt, FFmpeg, Tesseract and its English data go into one folder; nothing is installed outside it,
-except that vcpkg keeps its build cache in %LOCALAPPDATA%\vcpkg. Versions are pinned and
-downloads are checked against their hashes. What is there already is kept, so running the script
-again is quick. Tesseract is built from source: the first run takes about half an hour.
+Qt, FFmpeg, Tesseract and its English data, and the Inter and JetBrains Mono fonts go into one
+folder; nothing is installed outside it, except that vcpkg keeps its build cache in
+%LOCALAPPDATA%\vcpkg. Versions are pinned and downloads are checked against their hashes. What
+is there already is kept, so running the script again is quick. Tesseract is built from source:
+the first run takes about half an hour.
 
 Needed first: Rust, Git, and the Visual Studio 2022 Build Tools with the C++ workload.
 
@@ -63,11 +64,20 @@ $Triplet = 'x64-windows-release'
 $EngUrl = 'https://github.com/tesseract-ocr/tessdata/raw/4.1.0/eng.traineddata'
 $EngHash = 'daa0c97d651c19fba3b25e81317cd697e9908c8208090c94c3905381c23fc047'
 
+# The fonts Theme.qml asks for, which Windows lacks (the installer bundles the same files).
+$InterVersion = '4.1'
+$InterUrl = "https://github.com/rsms/inter/releases/download/v$InterVersion/Inter-$InterVersion.zip"
+$InterHash = '9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e'
+$MonoVersion = '2.304'
+$MonoUrl = "https://github.com/JetBrains/JetBrainsMono/releases/download/v$MonoVersion/JetBrainsMono-$MonoVersion.zip"
+$MonoHash = '6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf'
+
 $Qt = Join-Path $Dir "qt-$QtVersion"
 $Ffmpeg = Join-Path $Dir $FfmpegName
 $Vcpkg = Join-Path $Dir "vcpkg-$VcpkgTag"
 $Tesseract = Join-Path $Dir "tesseract-vcpkg-$VcpkgTag"
 $Tessdata = Join-Path $Dir 'tessdata-4.1.0'
+$Fonts = Join-Path $Dir "fonts-inter-$InterVersion-jbm-$MonoVersion"
 
 # ----- Helpers ----------------------------------------------------------------------------
 
@@ -181,10 +191,30 @@ Install-Part 'English text data' $Tessdata {
     Get-Checked $EngUrl $EngHash (Join-Path $into 'eng.traineddata')
 }
 
+Install-Part 'Fonts' $Fonts {
+    param($into)
+    $archive = Join-Path $Dir 'fonts.zip'
+    $inter = Join-Path $into 'inter'
+    $mono = Join-Path $into 'jetbrains-mono'
+    New-Folder $inter
+    New-Folder $mono
+    Get-Checked $InterUrl $InterHash $archive
+    & $Tar -xf $archive -C $inter InterVariable.ttf InterVariable-Italic.ttf LICENSE.txt
+    Assert-Ran 'Unpacking Inter'
+    Get-Checked $MonoUrl $MonoHash $archive
+    # Both variable fonts: upright and italic.
+    & $Tar -xf $archive -C $mono --strip-components 2 'fonts/variable/*.ttf'
+    Assert-Ran 'Unpacking JetBrains Mono'
+    & $Tar -xf $archive -C $mono OFL.txt
+    Assert-Ran 'Unpacking JetBrains Mono''s licence'
+    Remove-Item $archive
+}
+
 # ----- Environment --------------------------------------------------------------------------
 
 $vars = [ordered]@{
     QMAKE               = Join-Path $Qt 'bin\qmake.exe'
+    RECAP_FONTS         = $Fonts
     RECAP_TESSERACT_LIB = Join-Path $Tesseract "$Triplet\lib"
     TESSDATA_PREFIX     = $Tessdata
 }
