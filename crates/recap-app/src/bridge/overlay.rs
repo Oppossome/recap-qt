@@ -138,6 +138,10 @@ pub mod qobject {
         /// compositing manager: then the area is chosen on the frozen screen and the recording
         /// overlay is cut down to what it draws (set_shape).
         #[qproperty(bool, see_through, READ, NOTIFY)]
+        /// Whether a window can take pointer input in one rectangle and let the rest through
+        /// while drawing everywhere (setInputRegion). False on Windows: there the recording
+        /// overlay is cut down to what it draws instead (setShape).
+        #[qproperty(bool, input_regions, READ, CONSTANT)]
         type Overlay = super::OverlayRust;
 
         /// Freeze the screens and open the Capture menu, or go straight to `mode`
@@ -331,6 +335,7 @@ pub struct OverlayRust {
     rec_mic_muted: bool,
     rec_countdown: bool,
     see_through: bool,
+    input_regions: bool,
     /// The live screens while recording, and the recording itself.
     cast: Option<Arc<dyn Screencast>>,
     recorder: Option<Recorder>,
@@ -395,6 +400,7 @@ impl Default for OverlayRust {
             rec_mic_muted: false,
             rec_countdown: true,
             see_through: true,
+            input_regions: native::INPUT_REGIONS,
             cast: None,
             recorder: None,
             rec_starting: false,
@@ -708,6 +714,9 @@ impl qobject::Overlay {
                 match result {
                     Ok(r) if still_wanted => {
                         let (sys, mic) = (r.config().system_audio, r.config().mic);
+                        if let Some(problem) = r.audio_problem() {
+                            o.as_mut().toast(qs(problem), qs("warn"), qs("error"));
+                        }
                         o.as_mut().rust_mut().recorder = Some(r);
                         o.as_mut().rust_mut().rec_system = sys;
                         o.as_mut().rec_system_changed();

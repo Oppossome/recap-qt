@@ -14,6 +14,14 @@ pub struct Capture {
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
+impl Capture {
+    /// Why a source records silence, for the user. PipeWire streams wait for their node
+    /// instead, so there is nothing to say.
+    pub fn problem(&self) -> Option<String> {
+        None
+    }
+}
+
 pub fn start(
     system: Option<Arc<Ring>>,
     mic: Option<Arc<Ring>>,

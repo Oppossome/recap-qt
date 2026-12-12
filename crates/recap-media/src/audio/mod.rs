@@ -1,9 +1,9 @@
 //! System audio and microphone capture (FEATURES › 04 › While recording), through PipeWire
-//! on Linux.
+//! on Linux and WASAPI on Windows.
 //!
 //! Two sources, both as 48 kHz stereo `f32`: what the default output plays (system audio)
-//! and the default input (microphone). Samples go into a [`Ring`] per source; the recorder takes them at its own pace, and the meters read each
-//! ring's level.
+//! and the default input (microphone). Samples go into a [`Ring`] per source; the recorder
+//! takes them at its own pace, and the meters read each ring's level.
 
 #[cfg_attr(target_os = "linux", path = "pipewire.rs")]
 #[cfg_attr(windows, path = "wasapi.rs")]
@@ -85,14 +85,16 @@ impl Ring {
 pub struct AudioCapture {
     pub system: Option<Arc<Ring>>,
     pub mic: Option<Arc<Ring>>,
+    /// Why a source records silence (Windows: the microphone is blocked), for a toast.
+    pub problem: Option<String>,
     _capture: Option<platform::Capture>,
 }
 
 impl AudioCapture {
     /// Start capturing. Where audio cannot be captured (CI) the rings stay empty: the
     /// recording gets silent tracks rather than failing.
-    /// `mic_device`: a PipeWire node name on Linux (Settings › Recording › Microphone), or
-    /// the default.
+    /// `mic_device`: a PipeWire node name on Linux or an endpoint id on Windows (Settings ›
+    /// Recording › Microphone), or the default.
     pub fn start(system: bool, mic: bool, mic_device: Option<String>) -> Self {
         let system = system.then(Ring::new);
         let mic = mic.then(Ring::new);
@@ -104,6 +106,7 @@ impl AudioCapture {
         Self {
             system,
             mic,
+            problem: capture.as_ref().and_then(platform::Capture::problem),
             _capture: capture,
         }
     }

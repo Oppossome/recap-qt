@@ -63,6 +63,9 @@ pub mod ffi {
         #[namespace = "recap"]
         fn set_input_passthrough(object_name: &QString, passthrough: bool);
         #[namespace = "recap"]
+        #[allow(dead_code)] // Only called on Windows.
+        fn set_window_mask(object_name: &QString, rects: &[i32]);
+        #[namespace = "recap"]
         fn set_history_shown(shown: bool);
         #[namespace = "recap"]
         fn job_started();
@@ -224,7 +227,7 @@ use recap_capture::ScreenLayout;
 use recap_core::{Frame, PxRect, Scale};
 
 pub use crate::window_shape::{
-    see_through, set_input_passthrough, set_input_region, set_window_shape,
+    INPUT_REGIONS, see_through, set_input_passthrough, set_input_region, set_window_shape,
 };
 
 /// Qt's screens, in `Qt.application.screens` order.

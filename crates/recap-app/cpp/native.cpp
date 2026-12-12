@@ -658,6 +658,21 @@ void set_input_passthrough(const QString& object_name, bool passthrough)
     window->setMask(passthrough ? QRegion(0, 0, 1, 1) : QRegion());
 }
 
+void set_window_mask(const QString& object_name, rust::Slice<const int32_t> rects)
+{
+    QWindow* window = window_named(object_name);
+    if (!window || QGuiApplication::platformName() == QLatin1String("offscreen")) {
+        return;
+    }
+    // Logical px, flat [x, y, w, h, …]. The window draws and takes clicks only there;
+    // no rects: the whole window again.
+    QRegion region;
+    for (size_t i = 0; i + 3 < rects.size(); i += 4) {
+        region += QRect(rects[i], rects[i + 1], rects[i + 2], rects[i + 3]);
+    }
+    window->setMask(region);
+}
+
 void paint_image_cover(QPainter& painter, double w, double h, double radius,
     rust::Slice<const uint8_t> rgba, int32_t width, int32_t height)
 {

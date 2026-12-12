@@ -156,11 +156,12 @@ ApplicationWindow {
         return l ? l[1] : code
     }
     MediaDevices { id: devices }
-    // PipeWire node names (what the recorder targets) with their descriptions.
+    // What the recorder targets (PipeWire node names, WASAPI endpoint ids: ASCII bytes) with
+    // their descriptions. Through an Array: apply() with a typed array reads NULs in QML.
     readonly property var microphones: {
         const list = [{ v: null, l: "System default" }]
         for (const d of devices.audioInputs) {
-            const id = String.fromCharCode.apply(null, new Uint8Array(d.id))
+            const id = String.fromCharCode.apply(null, Array.from(new Uint8Array(d.id)))
             list.push({ v: id, l: d.description })
         }
         const cur = v.recording.microphone_device

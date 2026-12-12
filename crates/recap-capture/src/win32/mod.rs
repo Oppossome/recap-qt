@@ -11,8 +11,11 @@
 //! Device pixels are the physical pixels Windows reports to a per-monitor DPI-aware process,
 //! which Qt makes Recap.
 //!
-//! Live frames for recording come with milestone 5.
+//! - **Recording:** [`cast`], frames read when the recorder asks, from Desktop Duplication
+//!   ([`dxgi`]) or else GDI, with the pointer drawn in.
 
+mod cast;
+mod dxgi;
 mod gdi;
 mod list;
 
@@ -76,6 +79,19 @@ impl CaptureBackend for Win32Backend {
 
     fn lists_windows(&self) -> bool {
         true
+    }
+
+    fn screencast(
+        &self,
+        screens: &[ScreenLayout],
+    ) -> Result<Box<dyn crate::screencast::Screencast>, CaptureError> {
+        let rects = screen_rects(screens, &monitors());
+        let sink = crate::screencast::CropSink::new(rects.len());
+        for (i, r) in rects.iter().enumerate() {
+            sink.set_size(i, r.size());
+        }
+        let gdi_only = std::env::var_os("RECAP_WIN32_GDI").is_some_and(|v| v == "1");
+        Ok(Box::new(cast::Win32Cast::new(sink, rects, gdi_only)))
     }
 }
 
@@ -255,5 +271,59 @@ mod tests {
         for w in &frozen.windows {
             eprintln!("  {:?} {:?}", w.rect, w.title);
         }
+    }
+
+    /// Recording reads the same pixels with Desktop Duplication as with GDI, and keeps
+    /// giving frames of a still screen.
+    /// `cargo test -p recap-capture win32_live -- --ignored --nocapture`
+    #[test]
+    #[ignore = "reads the real desktop"]
+    fn win32_live_cast() {
+        use crate::screencast::{Crop, CropSink, Screencast};
+        use windows_sys::Win32::UI::HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+        };
+        // SAFETY: a process-wide setting, made before any window exists.
+        unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let monitors = monitors();
+        let m = monitors[0];
+        let rect = PxRect::new(
+            m.width as i32 / 4,
+            m.height as i32 / 4,
+            m.width / 2,
+            m.height / 2,
+        );
+        let mut frames = Vec::new();
+        for gdi_only in [false, true] {
+            let cast = cast::Win32Cast::new(CropSink::new(1), vec![m], gdi_only);
+            cast.set_crop(Some(Crop { screen: 0, rect }));
+            let start = std::time::Instant::now();
+            let mut last = None;
+            for _ in 0..30 {
+                last = cast.latest();
+                assert!(last.is_some(), "a frame every time (gdi only: {gdi_only})");
+            }
+            let each = start.elapsed() / 30;
+            eprintln!(
+                "gdi only: {gdi_only}: {each:?} a frame of {}x{}",
+                rect.width, rect.height
+            );
+            let f = last.unwrap();
+            assert_eq!(f.size, rect.size());
+            assert!(
+                f.data.chunks(4).any(|p| p[..3] != [0, 0, 0]),
+                "not all black"
+            );
+            frames.push(f);
+        }
+        let same = frames[0]
+            .data
+            .chunks(4)
+            .zip(frames[1].data.chunks(4))
+            .filter(|(a, b)| a[..3] == b[..3])
+            .count();
+        let share = same as f64 / (rect.width * rect.height) as f64;
+        eprintln!("{:.2}% of pixels the same both ways", share * 100.0);
+        assert!(share > 0.95);
     }
 }

@@ -78,6 +78,7 @@ bool setup_layer_fullscreen(const QString& object_name, bool keyboard, bool acti
 void set_layer_keyboard(const QString& object_name, bool keyboard);
 // Let pointer input and drops through the window (drag-out from History) or not.
 void set_input_passthrough(const QString& object_name, bool passthrough);
+void set_window_mask(const QString& object_name, rust::Slice<const int32_t> rects);
 // A pinned image: a layer surface on the window's screen, top-left at (x, y) logical px,
 // above normal windows and without keyboard focus. False where layer shell is unavailable
 // (then a plain window at that position).

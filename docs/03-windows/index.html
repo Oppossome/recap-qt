@@ -133,7 +133,7 @@
 <main>
   <header><span class="logo"></span><h1>Recap — Windows architecture</h1></header>
   <p class="lede">How Recap would run on Microsoft Windows. The <em>what</em> stays in <a href="../01-design/FEATURES.md">FEATURES.md</a>, and the shared design stays in the <a href="../02-architecture/index.html">architecture page</a> (cited here as <b>Arch §</b>). This page covers only what is different.</p>
-  <span class="status">● In progress · 2026-12-11 · milestones 1–4 work locally, recording is next (§11) · open questions in §12</span>
+  <span class="status">● In progress · 2026-12-11 · milestones 1–5 work locally, the installer is next (§11) · open questions in §12</span>
 
   <!-- 01 -->
   <section id="goals">
@@ -240,9 +240,11 @@
     <ul>
       <li><b>Pulled, like X11.</b> <code>Screencast::latest</code> asks for a new frame, copies only the recorded region to a staging texture and passes it to <code>CropSink::offer_at</code>.</li>
       <li><b>Still screens.</b> Windows delivers a frame only when something changes, and <code>set_crop</code> clears the last one. The backend therefore keeps the newest full frame as a texture and crops again from that. Without it, recording a still screen would wait two seconds and start black.</li>
-      <li><b>Cursor.</b> It comes separately from the image, so Recap draws it. <code>draw_cursor</code> moves from <code>x11.rs</code> to a shared module and learns Windows' monochrome and masked cursors.</li>
+      <li><b>The first image.</b> A new session can hand out frames with no image yet (<code>LastPresentTime</code> 0), which read black. They are skipped for up to 500 ms, and until an image comes, frames are read with GDI. Without this, the first frame of every recording was black.</li>
+      <li><b>Cursor.</b> It comes separately from the image, so Recap draws it. Each frame is read into a GDI DIB section, and <code>DrawIconEx</code> draws the cursor onto it. That handles colour, monochrome and masked cursors the way Windows does, so <code>draw_cursor</code> stays in <code>x11.rs</code>.</li>
       <li><b>Lost access</b> (UAC prompt, lock screen, resolution change): the last frame repeats while the backend reopens the session.</li>
-      <li><b>Fallback.</b> Where duplication is refused, each frame is a <code>BitBlt</code> of the region. In the test VM a full 1080p capture took 35–70 ms, so expect 15–30 fps. Needing it should be rare: duplication worked even in that VM, which has no GPU.</li>
+      <li><b>Fallback.</b> Where duplication is refused, each frame is a <code>BitBlt</code> of the region. In the test VM a full 1080p capture took 35–70 ms, so expect 15–30 fps. Needing it should be rare: duplication worked even in that VM, which has no GPU. If the first session cannot open, the whole recording uses GDI; a session lost later is retried every 250 ms while the last frame repeats. <code>RECAP_WIN32_GDI=1</code> forces GDI for testing.</li>
+      <li><b>Measured</b> in the test VM, for a 960×540 region: 1.8–2.2 ms a frame with duplication, 23–40 ms with GDI, and both read the same pixels.</li>
     </ul>
 
     <h3>Keeping Recap out of its own captures</h3>
@@ -285,9 +287,9 @@
     <h3>Clicking through the recording overlay</h3>
     <p>While recording, only the control bar may take clicks. Windows has no per-window input region. A window is click-through as a whole (<code>WS_EX_TRANSPARENT</code>), or only where it has been cut away.</p>
     <ul>
-      <li><b>Cut it away.</b> <code>RecordMode.qml</code> already computes what must stay as <code>shapeRects</code> (border lines, corner brackets, control bar) for X11 without a compositor. <code>QWindow::setMask</code> applies it, and clicks elsewhere reach the apps.</li>
-      <li><b>Split one flag into two.</b> Today <code>seeThrough = false</code> means both “choose the area on the frozen screen” and “cut the window down”. Windows wants only the second, so a new <code>Overlay.inputRegions</code> (false on Windows) decides that.</li>
-      <li><b>Checked in the spike</b> (§11): the cut window keeps drawing and animating, and Windows finds the window below at points in the cut-away part, at 100% and 125% (hit-tested, not yet clicked by hand).</li>
+      <li><b>Cut it away.</b> <code>RecordMode.qml</code> already computes what must stay as <code>shapeRects</code> (border lines, corner brackets, control bar) for X11 without a compositor. On Windows <code>set_window_shape</code> passes them to <code>set_window_mask</code>, which applies them with <code>QWindow::setMask</code>. Clicks elsewhere reach the apps.</li>
+      <li><b>Split one flag into two.</b> Today <code>seeThrough = false</code> means both “choose the area on the frozen screen” and “cut the window down”. Windows wants only the second, so a new <code>Overlay.inputRegions</code> (false on Windows) decides that. Where it is false, <code>setInputRegion</code> is not used: the cut-down window takes clicks only where it draws.</li>
+      <li><b>Checked</b> in the spike (§11) and while recording: the cut window keeps drawing and animating. Inside the area and beyond the border, Windows finds the window below; on the border line and the control bar, it finds Recap. The recording shows neither.</li>
     </ul>
 
     <h3>Dragging out of History</h3>
@@ -326,7 +328,8 @@
       <li><b>Silence:</b> loopback sends nothing while nothing plays. The recorder already fills gaps with silence after 50 ms, so this needs no new code.</li>
       <li><b>Device changes</b> (headphones unplugged) end a stream. If it was the default device, reopen the new default; a chosen microphone records silence until it returns.</li>
       <li><b>Microphone blocked</b> in Windows' privacy settings: record silence and show a toast.</li>
-      <li><code>recording.microphone_device</code> holds a WASAPI endpoint id. Settings lists devices with Qt's <code>MediaDevices</code>, so check that its ids are the same strings.</li>
+      <li><code>recording.microphone_device</code> holds a WASAPI endpoint id. Qt's <code>MediaDevices</code> ids are the same strings (<code>{0.0.1.00000000}.{…}</code>), checked. Settings had read them with <code>String.fromCharCode.apply</code> on a typed array, which gives NULs in QML; it goes through an <code>Array</code> now.</li>
+      <li><b>As built:</b> one thread per source, polling every 10 ms. The default device is followed by comparing its endpoint id every second. The first open is awaited for up to 2 s, so a problem (no microphone, privacy block, chosen microphone missing) shows as a toast when recording starts.</li>
     </ul>
     <h3>Pipes</h3>
     <p>FFmpeg opens a Windows named pipe by path like a file, so <code>ffmpeg_args</code> changes only as noted below. <code>mkfifo</code> and the writer's <code>open</code> become <code>CreateNamedPipe</code> and <code>ConnectNamedPipe</code> in a small <code>pcm_pipe.rs</code>. Aborting still releases a waiting writer by opening the other end. If FFmpeg dies, the writer gets a broken-pipe error and ends. Both were checked in the spike.</p>
@@ -388,7 +391,7 @@
     <ul>
       <li><code>home_dir</code> uses the user profile and ignores <code>HOME</code>, which Git Bash sets. <code>~\</code> expands like <code>~/</code>. The <code>XDG_*</code> variables keep working as overrides, so test scripts are shared.</li>
       <li><b>File names:</b> patterns must also refuse <code>\ : * ? " &lt; &gt; |</code>, reserved names (<code>CON</code>, <code>NUL</code>…). A <code>:</code> would silently write to a hidden NTFS stream. A trailing dot or space is fine, because an extension always follows.</li>
-      <li><b>Open files cannot be deleted.</b> History and Quick access must stop a hover video before removing the file it plays.</li>
+      <li><b>Open files cannot be deleted.</b> Not a problem for hover videos: Recap deletes only files it owns, which are copied-only screenshots, never a recording or a GIF.</li>
     </ul>
 
     <h3>Grab text</h3>
@@ -419,14 +422,14 @@
 │   └── folders_xdg.rs, folders_win32.rs
 ├── recap-capture/src/
 │   ├── linux.rs               <span class="c"># picks the backend for a Linux session</span>
-│   ├── cursor.rs              <span class="c"># later: draw_cursor, out of x11.rs</span>
 │   ├── win32/                 <span class="c"># Win32Backend: freeze, monitors, screen matching</span>
-│   │   ├── gdi.rs             <span class="c">#   BitBlt of the virtual desktop; later also fallback frames</span>
-│   │   ├── dxgi.rs            <span class="c">#   later: Desktop Duplication</span>
+│   │   ├── gdi.rs             <span class="c">#   BitBlt into a DIB section; the cursor with DrawIconEx</span>
+│   │   ├── dxgi.rs            <span class="c">#   Desktop Duplication, one session per monitor</span>
+│   │   ├── cast.rs            <span class="c">#   live frames for recording: duplication, else GDI</span>
 │   │   └── list.rs            <span class="c">#   window list: pure filter + EnumWindows</span>
 │   └── kwin, portal*, x11, windows/{hyprland,kwin,sway}   <span class="c"># Linux only</span>
 ├── recap-media/src/
-│   ├── audio/                 <span class="c"># mod.rs (Ring), pipewire.rs, wasapi.rs (silent so far)</span>
+│   ├── audio/                 <span class="c"># mod.rs (Ring), pipewire.rs, wasapi.rs</span>
 │   ├── pcm_pipe_fifo.rs, pcm_pipe_win32.rs   <span class="c"># audio into FFmpeg</span>
 │   └── tool.rs                <span class="c"># starts ffmpeg and ffprobe</span>
 └── recap-app/
@@ -488,12 +491,12 @@
     <div class="tbl"><table>
       <tr><th>Layer</th><th>How</th></tr>
       <tr><td>Logic crates</td><td><code>cargo test</code> on <code>windows-latest</code>. Tests that use <code>/tmp</code> or Unix permissions become portable or Linux-only.</td></tr>
-      <tr><td>New pure code</td><td>Unit tests: window-list filter, monitor matching with mixed scales, file-name rules, cursor drawing, shortcut → key code.</td></tr>
+      <tr><td>New pure code</td><td>Unit tests: window-list filter, monitor matching with mixed scales, file-name rules, shortcut → key code, recording-overlay mask rects.</td></tr>
       <tr><td>Instance</td><td><code>tests/instance.rs</code>, with a private <code>RECAP_INSTANCE</code>: start a daemon, a second one is refused, other commands are refused, <code>quit</code> ends it. Tray and shortcuts are off in its settings, so it shows nothing and holds no keys. Launching again opens the Capture menu, which only the desktop test below checks.</td></tr>
       <tr><td>Registry</td><td>Launch at login is tested against a scratch key under <code>HKCU\Software</code>, removed afterwards, never the real <code>Run</code> key.</td></tr>
       <tr><td>QML</td><td>The same <code>--grab</code> scenes, offscreen with the test backend (<code>packaging/windows/grab-test.sh</code>). It sets <code>QT_QPA_FONTDIR</code>, or offscreen Qt finds no fonts and draws every letter as a box.</td></tr>
-      <tr><td>Live</td><td><code>win32_live</code> tests, ignored by default like <code>x11_live</code>: the screens frozen pixel-exact and windows listed (done); a hotkey another program holds reported as taken (done); later a window of a known colour recorded, and an excluded window absent.</td></tr>
-      <tr><td>Desktop</td><td>A script that runs a private instance on the real desktop and drives it with <code>SendInput</code>: hotkeys, the Capture menu, a screenshot with Quick access, History, pins, the Editor, the tray menu and its middle click, grab text. It sends keys only while Recap has the foreground. <code>RECAP_CAPTURABLE=1</code> turns capture exclusion off, so its screenshots show Recap's own windows. Not in CI: it needs a signed-in desktop. Start Recap without a hidden show state, or Windows applies it to the first normal window, the Editor.</td></tr>
+      <tr><td>Live</td><td><code>win32_live</code> tests, ignored by default like <code>x11_live</code>: the screens frozen pixel-exact and windows listed (done); a hotkey another program holds reported as taken (done); live frames read the same pixels with duplication and with GDI (<code>win32_live_cast</code>); system audio and the microphone are recorded, and a missing microphone is explained (<code>wasapi_live</code>).</td></tr>
+      <tr><td>Desktop</td><td>A script that runs a private instance on the real desktop and drives it with <code>SendInput</code>: hotkeys, the Capture menu, a screenshot with Quick access, History, pins, the Editor, the tray menu and its middle click, grab text, a recording with both audio tracks (checked with <code>ffprobe</code>), clicks through the recording overlay, the Trimmer and both GIF exports. It sends keys only while Recap has the foreground. <code>RECAP_CAPTURABLE=1</code> turns capture exclusion off, so its screenshots show Recap's own windows. Not in CI: it needs a signed-in desktop. Start Recap without a hidden show state, or Windows applies it to the first normal window, the Editor.</td></tr>
       <tr><td>Package</td><td>CI installs silently, then starts Recap, launches it again, quits it, and checks the bundled FFmpeg and Tesseract data.</td></tr>
       <tr><td>By hand</td><td>Two monitors at 100% and 150%; HDR; a hybrid-GPU laptop; Remote Desktop; drag-out to Explorer and a browser; headphones unplugged while recording; Windows 10.</td></tr>
     </table></div>
@@ -508,12 +511,13 @@
       <li><div><b>It compiles · works locally 2026-12-10</b><span>Target-specific dependencies and module split, folders, test backend. Remove <code>-thread_queue_size</code> (§06). <code>cargo test</code> and <code>--grab</code> pass in Windows CI. Linux otherwise unchanged.</span></div></li>
       <li><div><b>Screenshot · works locally 2026-12-11</b><span>GDI freeze, window list, overlays, single instance. Launching Recap opens the Capture menu, and a screenshot works end to end, with the Editor, Quick access, History and pins.</span></div></li>
       <li><div><b>Daily use · works locally 2026-12-11</b><span>Shortcuts with Windows defaults, tray, launch at login, fonts, grab text.</span></div></li>
-      <li><div><b>Recording</b><span>Desktop Duplication, WASAPI, named-pipe audio, the cut-down recording overlay. Trimmer and GIF export.</span></div></li>
+      <li><div><b>Recording · works locally 2026-12-11</b><span>Desktop Duplication, WASAPI, named-pipe audio, the cut-down recording overlay. Trimmer and GIF export.</span></div></li>
       <li><div><b>Installer</b><span>Inno Setup, smoke test in CI, attached to releases beside the Flatpak.</span></div></li>
     </ol>
     <p class="muted"><b>Milestone 2:</b> everything builds with MSVC, <code>cargo test</code> passes, <code>packaging/windows/grab-test.sh</code> renders all 14 scenes, and Tesseract reads text. <code>setup.ps1</code> and the Windows CI job are written. <b>Left:</b> the first CI run, for Windows and for the Linux side of the split.</p>
     <p class="muted"><b>Milestone 3:</b> on the test VM's desktop, launching Recap opens the Capture menu with the keyboard; a screenshot copies, saves to History and shows Quick access in its corner; the Editor, pins (moved by dragging), History and a second launch work; <code>quit</code> ends it. Quick access, History and the overlay are absent from a second freeze. <b>Left:</b> Show in folder by hand, and two monitors with mixed scales.</p>
     <p class="muted"><b>Milestone 4:</b> hotkeys open the Capture menu, screenshot and grab text with the keyboard; <kbd>Print</kbd> is reported as Snipping Tool's on this VM. The tray icon shows in the taskbar; its menu lists every action with its keys and starts it; the middle click opens History. Launch at login writes and removes the <code>Run</code> value. Inter and JetBrains Mono load, and grab text reads a screen with its data under a non-ASCII path. <b>Left:</b> the shortcut recorder by hand (which keys Qt sees on Windows), an Explorer restart, and the installer's <code>installed.txt</code> and <code>fonts\</code> (milestone 6).</p>
+    <p class="muted"><b>Milestone 5:</b> a recording uses Desktop Duplication and writes system audio and the microphone (also a chosen one) through named pipes; the overlay is cut down to its border and control bar and lets clicks through; the Trimmer plays, trims and exports MP4 and GIF; Quick access converts to GIF with its size estimate. Two bugs in shared QML turned up and are fixed: the GIF estimate and progress never updated (the QML compiler drops a comma expression's left side, and with it the dependency), and Settings stored microphone ids as NULs. <code>cargo-sources.json</code> lists the new <code>windows</code> crates. <b>Left:</b> headphones unplugged while recording, and the microphone privacy block, by hand; a real GPU.</p>
     <h3>Spike results</h3>
     <p>Windows 11 in a VM without a GPU; Qt 6.11.3, Rust 1.100, MSVC 2022. No design change was needed.</p>
     <div class="tbl"><table>

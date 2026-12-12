@@ -26,6 +26,8 @@ zbus = { version = "6", default-features = false, features = ["tokio", "proxy", 
 x11rb = { version = "0.14", default-features = false }
 # Plain Win32 calls.
 windows-sys = "0.61"
+# COM: Desktop Duplication (recap-capture) and WASAPI (recap-media).
+windows = { version = "0.101", default-features = false }
 recap-capture = { path = "crates/recap-capture" }
 recap-annotate = { path = "crates/recap-annotate" }
 recap-beautify = { path = "crates/recap-beautify" }

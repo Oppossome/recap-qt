@@ -194,6 +194,11 @@ impl Recorder {
         }
     }
 
+    /// Why an audio source records silence, if it does: worth telling the user.
+    pub fn audio_problem(&self) -> Option<&str> {
+        self.audio.problem.as_deref()
+    }
+
     pub fn mic_muted(&self) -> bool {
         self.shared()
             .is_some_and(|s| s.mic_muted.load(Ordering::Relaxed))

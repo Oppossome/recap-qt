@@ -21,6 +21,9 @@ fn to_device([x, y, w, h]: [f64; 4], dpr: f64) -> PxRect {
     PxRect::new(x0 as i32, y0 as i32, (x1 - x0) as u32, (y1 - y0) as u32)
 }
 
+/// Windows can take pointer input in one rectangle and draw everywhere.
+pub const INPUT_REGIONS: bool = true;
+
 /// Only this rectangle of the window takes pointer input (logical px); an empty one means
 /// the whole window again. The recording overlay lets everything but its control bar through.
 pub fn set_input_region(object_name: &QString, x: i32, y: i32, w: i32, h: i32) {
