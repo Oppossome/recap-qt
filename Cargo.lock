@@ -928,7 +928,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "recap"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "ashpd",
  "cxx",
@@ -956,21 +956,21 @@ dependencies = [
 
 [[package]]
 name = "recap-annotate"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "recap-core",
 ]
 
 [[package]]
 name = "recap-beautify"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "recap-core",
 ]
 
 [[package]]
 name = "recap-capture"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "ashpd",
  "libc",
@@ -987,7 +987,7 @@ dependencies = [
 
 [[package]]
 name = "recap-core"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "jiff",
  "png",
@@ -1002,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "recap-media"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "libc",
  "pipewire",
@@ -1016,7 +1016,7 @@ dependencies = [
 
 [[package]]
 name = "recap-ocr"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "recap-core",
  "tempfile",
