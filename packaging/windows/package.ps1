@@ -185,6 +185,8 @@ The Microsoft Visual C++ runtime DLLs, redistributed under the Visual Studio lic
 # ----- Installer --------------------------------------------------------------------------
 
 $name = "recap-$Version-x86_64-setup"
+# One installer in $Out, so recap-*-setup.exe names it: an older version's can linger in a cached target.
+Get-ChildItem -Path $Out -Filter 'recap-*-setup.exe' -ErrorAction SilentlyContinue | Remove-Item -Force
 Write-Host 'Building the installer'
 & $Iscc --quiet "--define=Version=$Version" "--define=Stage=$Stage" "--output-dir=$Out" `
     "--output-filename=$name" (Join-Path $PSScriptRoot 'recap.iss')
