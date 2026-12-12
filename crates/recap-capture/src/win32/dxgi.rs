@@ -28,10 +28,10 @@ use windows::core::Interface;
 /// Why a session could not be opened or read.
 pub type Error = windows::core::Error;
 
-/// Duplicating one monitor.
 /// How long one read waits for the first desktop image.
 const FIRST_IMAGE: Duration = Duration::from_millis(500);
 
+/// Duplicating one monitor.
 pub struct Duplication {
     context: ID3D11DeviceContext,
     device: ID3D11Device,
@@ -64,12 +64,7 @@ impl Duplication {
                     o += 1;
                     let desc = output.GetDesc()?;
                     let r = desc.DesktopCoordinates;
-                    let rect = PxRect::new(
-                        r.left,
-                        r.top,
-                        (r.right - r.left).max(0) as u32,
-                        (r.bottom - r.top).max(0) as u32,
-                    );
+                    let rect = super::ltrb(r.left, r.top, r.right, r.bottom);
                     if rect != monitor {
                         continue;
                     }
@@ -115,11 +110,11 @@ impl Duplication {
         }
     }
 
-    /// Copy `region` (device pixels of the monitor, inside it) into `out`: rows of
-    /// `region.width × 4` bytes, BGRx. `Ok(false)` while no image has come yet. An error
-    /// means the session is lost (mode change, lock screen) and must be opened again.
+    /// Copy `region` (device pixels of the monitor, inside it) of the newest image
+    /// ([`update`](Self::update)) into `out`: rows of `region.width × 4` bytes, BGRx.
+    /// `Ok(false)` while no image has come yet. An error means the session is lost (mode
+    /// change, lock screen) and must be opened again.
     pub fn read(&mut self, region: PxRect, out: &mut [u8]) -> Result<bool, Error> {
-        self.update()?;
         let Some(last) = &self.last else {
             return Ok(false);
         };
@@ -171,12 +166,13 @@ impl Duplication {
         Ok(true)
     }
 
-    /// Take the newest desktop image, if a new one came, into `last`.
-    fn update(&mut self) -> Result<(), Error> {
+    /// Take the newest desktop image, if a new one came, into `last`. True if one did.
+    pub fn update(&mut self) -> Result<bool, Error> {
         // Later images come only after a change, so do not wait for one. The first can take
         // a moment: until it comes, frames with no image (LastPresentTime 0: only the pointer
         // moved, or the session has nothing yet, which reads black) are skipped.
         let deadline = Instant::now() + FIRST_IMAGE;
+        let mut fresh = false;
         loop {
             let timeout = match self.last {
                 Some(_) => 0,
@@ -194,11 +190,12 @@ impl Duplication {
                     .AcquireNextFrame(timeout, &mut info, &mut resource)
                 {
                     Ok(()) => {}
-                    Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(()),
+                    Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(fresh),
                     Err(e) => return Err(e),
                 }
                 let copied = match resource {
                     Some(r) if info.LastPresentTime != 0 => {
+                        fresh = true;
                         self.keep(&r.cast::<ID3D11Texture2D>()?)
                     }
                     _ => Ok(()),
@@ -207,7 +204,7 @@ impl Duplication {
                 copied?;
             }
             if self.last.is_some() || timeout == 0 {
-                return Ok(());
+                return Ok(fresh);
             }
         }
     }

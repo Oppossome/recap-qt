@@ -91,9 +91,15 @@ fn main() {
             &out_dir,
         )))
         .cpp_file("cpp/native.cpp")
+        // Window placement: layer shell and X11, or topmost windows on Windows.
+        .cpp_file(if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
+            "cpp/native_win32.cpp"
+        } else {
+            "cpp/native_linux.cpp"
+        })
         .files(BRIDGES);
     if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
-        // native.cpp calls user32 itself (capture exclusion, click-through).
+        // native_win32.cpp calls user32 itself (capture exclusion, click-through).
         println!("cargo::rustc-link-lib=dylib=user32");
     }
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {

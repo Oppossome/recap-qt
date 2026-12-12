@@ -3,7 +3,9 @@
 //! progress. The finished GIF goes to Quick access and History like any capture.
 //!
 //! Cards name their source by `file://` URL. QML polls ([`poll`](qobject::Gifs::poll)) while
-//! jobs run and re-reads the progress when `generation` changes.
+//! jobs run. The reading calls take `generation` as an argument they ignore: a binding that
+//! passes `Gifs.generation` re-reads whenever it changes, which the QML compiler cannot drop
+//! as it may drop an unused read.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -50,7 +52,13 @@ pub mod qobject {
         fn prepare(self: Pin<&mut Gifs>, url: &QString);
         /// `≈ 2.1 MB · 150 frames`, or empty until the file is probed.
         #[qinvokable]
-        fn estimate(self: &Gifs, url: &QString, fps: i32, width: &QString) -> QString;
+        fn estimate(
+            self: &Gifs,
+            url: &QString,
+            fps: i32,
+            width: &QString,
+            generation: i32,
+        ) -> QString;
         /// Start converting; false if one already runs for this file.
         #[qinvokable]
         fn convert(
@@ -63,13 +71,13 @@ pub mod qobject {
         #[qinvokable]
         fn cancel(self: Pin<&mut Gifs>, url: &QString);
         #[qinvokable]
-        fn busy(self: &Gifs, url: &QString) -> bool;
+        fn busy(self: &Gifs, url: &QString, generation: i32) -> bool;
         /// 0–1.
         #[qinvokable]
-        fn progress(self: &Gifs, url: &QString) -> f64;
+        fn progress(self: &Gifs, url: &QString, generation: i32) -> f64;
         /// `Frame x / N · 15 fps · 640px`.
         #[qinvokable]
-        fn progress_text(self: &Gifs, url: &QString) -> QString;
+        fn progress_text(self: &Gifs, url: &QString, generation: i32) -> QString;
         /// Check the running jobs (QML calls this every 100 ms while `jobs > 0`).
         #[qinvokable]
         fn poll(self: Pin<&mut Gifs>);
@@ -205,7 +213,7 @@ impl qobject::Gifs {
         });
     }
 
-    fn estimate(&self, url: &QString, fps: i32, width: &QString) -> QString {
+    fn estimate(&self, url: &QString, fps: i32, width: &QString, _generation: i32) -> QString {
         let path = path_of(url);
         let Some(info) = self.info.get(&path) else {
             return QString::default();
@@ -286,18 +294,18 @@ impl qobject::Gifs {
         self.poll();
     }
 
-    fn busy(&self, url: &QString) -> bool {
+    fn busy(&self, url: &QString, _generation: i32) -> bool {
         self.running.contains_key(&path_of(url))
     }
 
-    fn progress(&self, url: &QString) -> f64 {
+    fn progress(&self, url: &QString, _generation: i32) -> f64 {
         self.running.get(&path_of(url)).map_or(0.0, |j| {
             let (done, total) = j.job.progress();
             done as f64 / total.max(1) as f64
         })
     }
 
-    fn progress_text(&self, url: &QString) -> QString {
+    fn progress_text(&self, url: &QString, _generation: i32) -> QString {
         self.running
             .get(&path_of(url))
             .map_or_else(QString::default, |j| {

@@ -42,10 +42,7 @@ fn recap(home: &Path, instance: &str, args: &[&str]) -> Command {
 
 /// The resident process holds the mutex `Local\<instance>`.
 fn running(instance: &str) -> bool {
-    let name: Vec<u16> = format!("Local\\{instance}")
-        .encode_utf16()
-        .chain([0])
-        .collect();
+    let name = recap_core::wide(format!("Local\\{instance}"));
     // SAFETY: a NUL-terminated name; the handle is closed at once.
     unsafe {
         let mutex = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr());

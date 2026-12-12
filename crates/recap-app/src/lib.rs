@@ -8,8 +8,6 @@
 mod autostart;
 mod bridge;
 mod captures;
-// Only Linux uses the command-line spellings.
-#[cfg_attr(windows, allow(dead_code))]
 mod command;
 mod context;
 mod controller;
@@ -24,6 +22,10 @@ mod media_jobs;
 mod pins;
 mod qt_painter;
 mod recording;
+#[cfg(windows)]
+#[path = "registry_win32.rs"]
+mod registry;
+mod shape;
 mod shortcuts;
 mod tray;
 mod trim;

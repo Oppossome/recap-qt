@@ -3,7 +3,7 @@
 //! scratch folders the same way as on Linux.
 
 use std::ffi::OsString;
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::sync::OnceLock;
@@ -126,7 +126,7 @@ pub fn managed_settings_files() -> Vec<PathBuf> {
 
 /// Whether the Administrators group or the system owns `path`.
 fn administrator_owns(path: &Path) -> bool {
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let wide = crate::wide(path);
     let mut owner = null_mut();
     let mut descriptor = null_mut();
     // SAFETY: `wide` is NUL-terminated; `owner` points into `descriptor`, which is freed

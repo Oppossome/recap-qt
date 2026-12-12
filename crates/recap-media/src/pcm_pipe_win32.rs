@@ -44,7 +44,7 @@ impl PcmPipes {
 
     pub fn create(&mut self, name: &str) -> io::Result<PcmPipe> {
         let path = format!("{}-{name}", self.prefix);
-        let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
+        let wide = recap_core::wide(&path);
         // SAFETY: `wide` is NUL-terminated. The handle is checked, then owned.
         let handle = unsafe {
             let handle = CreateNamedPipeW(

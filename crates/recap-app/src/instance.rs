@@ -34,10 +34,7 @@ fn name(suffix: &str) -> Vec<u16> {
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| crate::APP_ID.to_owned());
-    format!("Local\\{base}{suffix}")
-        .encode_utf16()
-        .chain([0])
-        .collect()
+    recap_core::wide(format!("Local\\{base}{suffix}"))
 }
 
 fn last_error(what: &str) -> String {

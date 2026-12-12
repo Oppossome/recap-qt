@@ -139,7 +139,7 @@
   <section id="goals">
     <h2><span class="n">01</span>Goals and scope</h2>
     <p class="sub">Windows was a non-goal for v1 (Arch §01). This is the plan for adding it without disturbing Linux.</p>
-    <div class="callout"><b>In short:</b> the models, QML and Qt painting stay shared. Everything that touches the desktop gets a Win32 counterpart behind the seam it already has: a capture backend, an audio source, a tray, key bindings, and one more branch in <code>native.cpp</code>.</div>
+    <div class="callout"><b>In short:</b> the models, QML and Qt painting stay shared. Everything that touches the desktop gets a Win32 counterpart behind the seam it already has: a capture backend, an audio source, a tray, key bindings, and window placement (<code>native_win32.cpp</code> beside <code>native_linux.cpp</code>).</div>
     <div class="tbl"><table>
       <tr><th>Constraint</th><th>Consequence</th></tr>
       <tr><td>All eight screens, same behaviour</td><td>No Windows-only UI. Differences a user can notice are listed in §12.</td></tr>
@@ -216,7 +216,7 @@
 
     <h3>Keyboard focus</h3>
     <p>Windows lets a background process take focus only if the user just acted on it, and the Capture menu needs the keyboard at once. A hotkey press or a tray click counts. After a Start menu launch the right belongs to the new process, so it calls <code>AllowSetForegroundWindow</code> before setting the event.</p>
-    <p>That was not always enough in testing: now and then the overlay showed while another app kept the keyboard. When the overlay is not in front after activating, <code>native.cpp</code> briefly attaches to the foreground window's input queue (<code>AttachThreadInput</code>) and sets the foreground from there.</p>
+    <p>That was not always enough in testing: now and then the overlay showed while another app kept the keyboard. When the overlay is not in front after activating, <code>native_win32.cpp</code> briefly attaches to the foreground window's input queue (<code>AttachThreadInput</code>) and sets the foreground from there.</p>
 
     <h3>Log</h3>
     <p>Release builds are GUI programs without a stderr, so messages go to <code>%LOCALAPPDATA%\Recap\recap.log</code>, replaced each time Recap starts. Debug builds stay console programs, so <code>cargo run</code> and the tests print as usual.</p>
@@ -288,7 +288,7 @@
     <p>While recording, only the control bar may take clicks. Windows has no per-window input region. A window is click-through as a whole (<code>WS_EX_TRANSPARENT</code>), or only where it has been cut away.</p>
     <ul>
       <li><b>Cut it away.</b> <code>RecordMode.qml</code> already computes what must stay as <code>shapeRects</code> (border lines, corner brackets, control bar) for X11 without a compositor. On Windows <code>set_window_shape</code> passes them to <code>set_window_mask</code>, which applies them with <code>QWindow::setMask</code>. Clicks elsewhere reach the apps.</li>
-      <li><b>Split one flag into two.</b> Today <code>seeThrough = false</code> means both “choose the area on the frozen screen” and “cut the window down”. Windows wants only the second, so a new <code>Overlay.inputRegions</code> (false on Windows) decides that. Where it is false, <code>setInputRegion</code> is not used: the cut-down window takes clicks only where it draws.</li>
+      <li><b>The backend decides, not QML.</b> <code>seeThrough = false</code> still means “choose the area on the frozen screen”. Cutting the window down no longer hangs on it: QML always sends both the shape and the input region, and each <code>window_shape</code> backend applies what it needs. X11 shapes the window only without a compositor; Windows applies the shape and ignores the input region, since the cut-down window takes clicks only where it draws.</li>
       <li><b>Checked</b> in the spike (§11) and while recording: the cut window keeps drawing and animating. Inside the area and beyond the border, Windows finds the window below; on the border line and the control bar, it finds Recap. The recording shows neither.</li>
     </ul>
 
@@ -433,7 +433,8 @@
 │   ├── pcm_pipe_fifo.rs, pcm_pipe_win32.rs   <span class="c"># audio into FFmpeg</span>
 │   └── tool.rs                <span class="c"># starts ffmpeg and ffprobe</span>
 └── recap-app/
-    ├── cpp/native.cpp         <span class="c"># is_windows() branches beside is_x11(); bundled fonts</span>
+    ├── cpp/native.cpp         <span class="c"># shared Qt calls; bundled fonts</span>
+    ├── cpp/native_linux.cpp, native_win32.cpp   <span class="c"># window placement: layer shell and X11; topmost windows</span>
     ├── src/main.rs            <span class="c"># later: GUI subsystem in Windows release builds</span>
     ├── src/instance.rs        <span class="c"># stands in for daemon.rs on Windows: the mutex and events</span>
     ├── src/shortcuts/         <span class="c"># mod.rs shared; linux.rs, win32.rs</span>

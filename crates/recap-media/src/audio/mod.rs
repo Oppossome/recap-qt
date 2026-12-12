@@ -39,11 +39,21 @@ impl Ring {
     /// Add samples (interleaved stereo) and update the level.
     pub fn push(&self, samples: &[f32]) {
         let peak = samples.iter().fold(0f32, |m, s| m.max(s.abs())).min(1.0);
+        self.append(peak, samples.iter().copied());
+    }
+
+    /// `n` samples of silence.
+    #[cfg(windows)]
+    pub fn push_silence(&self, n: usize) {
+        self.append(0.0, std::iter::repeat_n(0.0, n));
+    }
+
+    fn append(&self, peak: f32, samples: impl Iterator<Item = f32>) {
         let old = f32::from_bits(self.level.load(Ordering::Relaxed));
         self.level
             .store(peak.max(old * 0.85).to_bits(), Ordering::Relaxed);
         let mut q = self.lock();
-        q.extend(samples.iter().copied());
+        q.extend(samples);
         let max = RATE as usize * CHANNELS as usize * RING_SECONDS;
         let excess = q.len().saturating_sub(max);
         q.drain(..excess);

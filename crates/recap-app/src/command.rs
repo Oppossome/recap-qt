@@ -99,6 +99,7 @@ impl Command {
     }
 
     /// The CLI arguments that do the same (compositor key bindings run these).
+    #[cfg_attr(windows, allow(dead_code))] // Linux key bindings only.
     pub fn cli_args(&self) -> Vec<String> {
         let path = |p: &Path| p.to_string_lossy().into_owned();
         match self {

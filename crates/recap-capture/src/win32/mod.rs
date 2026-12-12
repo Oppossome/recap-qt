@@ -62,13 +62,14 @@ impl CaptureBackend for Win32Backend {
         let windows = list::windows();
         let desktop = virtual_desktop();
         let rects = screen_rects(screens, &monitors());
-        let data = gdi::grab(desktop)?;
+        let canvas = gdi::grab(desktop)?;
+        let data = canvas.pixels();
         let screens = screens
             .iter()
             .zip(rects)
             .map(|(s, rect)| {
                 let local = rect.translated(-desktop.x, -desktop.y);
-                crate::frozen_screen(s, rect, crate::bgrx_crop(&data, desktop.width, local))
+                crate::frozen_screen(s, rect, crate::bgrx_crop(data, desktop.width, local))
             })
             .collect();
         Ok(Frozen {
@@ -96,11 +97,16 @@ impl CaptureBackend for Win32Backend {
 }
 
 fn to_rect(r: RECT) -> PxRect {
+    ltrb(r.left, r.top, r.right, r.bottom)
+}
+
+/// A rectangle from its edges (`RECT`, in either binding crate).
+fn ltrb(left: i32, top: i32, right: i32, bottom: i32) -> PxRect {
     PxRect::new(
-        r.left,
-        r.top,
-        (r.right - r.left).max(0) as u32,
-        (r.bottom - r.top).max(0) as u32,
+        left,
+        top,
+        (right - left).max(0) as u32,
+        (bottom - top).max(0) as u32,
     )
 }
 
