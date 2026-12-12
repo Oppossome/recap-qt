@@ -460,11 +460,11 @@
     <div class="tbl"><table>
       <tr><th>Part</th><th>From</th></tr>
       <tr><td>Rust</td><td>rustup, <code>x86_64-pc-windows-msvc</code>; Visual Studio 2022 Build Tools with a Windows SDK. Built with Rust 1.100, MSVC 14.44 and SDK 10.0.22621</td></tr>
-      <tr><td>Qt 6.11</td><td>The official MSVC build (6.11.3 in the spike), found through <code>QMAKE</code>. <code>aqt</code> 3.3 cannot find 6.11, so fetch Qt's archives directly and check their SHA-1 files: <code>qtbase</code>, <code>qtdeclarative</code>, <code>qtsvg</code>, <code>qttools</code>, <code>qtmultimedia</code>, <code>qtshadertools</code></td></tr>
-      <tr><td>Tesseract, Leptonica</td><td>vcpkg, pinned. <code>recap-ocr/build.rs</code> finds the library, whose name differs on Windows</td></tr>
-      <tr><td>FFmpeg</td><td>A pinned release (not a nightly) GPL build of <code>ffmpeg.exe</code> and <code>ffprobe.exe</code> with x264, VP9 and Opus, checked by hash. 8.1 and 9.1 both work once <code>-thread_queue_size</code> is gone (§06)</td></tr>
+      <tr><td>Qt 6.11</td><td>The official MSVC build (6.11.3 in the spike), found through <code>QMAKE</code>. <code>aqt</code> 3.3 cannot find 6.11, so Qt's archives are fetched directly and checked by hash: <code>qtbase</code>, <code>qtdeclarative</code>, <code>qtsvg</code>, <code>qttools</code>, <code>qtmultimedia</code>, <code>qtshadertools</code></td></tr>
+      <tr><td>Tesseract, Leptonica</td><td>vcpkg, pinned (Tesseract 5.5.3). Building it takes about half an hour the first time. <code>RECAP_TESSERACT_LIB</code> tells <code>recap-ocr/build.rs</code> where the library is</td></tr>
+      <tr><td>FFmpeg</td><td>A pinned GPL build of <code>ffmpeg.exe</code> and <code>ffprobe.exe</code> with x264, VP9 and Opus, checked by hash. 8.1 and 9.1 both work once <code>-thread_queue_size</code> is gone (§06)</td></tr>
     </table></div>
-    <p>A <code>packaging/windows/setup.ps1</code> fetches all of this. It is the Windows answer to <code>shell.nix</code>.</p>
+    <p><code>packaging/windows/setup.ps1</code> fetches all of this except Rust and the Build Tools into <code>%LOCALAPPDATA%\recap-dev</code>, and writes an <code>env.ps1</code> and <code>env.sh</code> to load in each shell. It is the Windows answer to <code>shell.nix</code>, and CI uses it too.</p>
 
     <h3>Installer</h3>
     <p>Inno Setup, per user, into <code>%LOCALAPPDATA%\Programs\Recap</code>. No UAC prompt.</p>
@@ -503,7 +503,7 @@
       <li><div><b>Recording</b><span>Desktop Duplication, WASAPI, named-pipe audio, the cut-down recording overlay. Trimmer and GIF export.</span></div></li>
       <li><div><b>Installer</b><span>Inno Setup, smoke test in CI, attached to releases beside the Flatpak.</span></div></li>
     </ol>
-    <p class="muted"><b>Milestone 2 so far:</b> everything builds with MSVC, <code>cargo test</code> passes, and <code>packaging/windows/grab-test.sh</code> renders all 14 scenes. <b>Left:</b> Tesseract (the OCR crate linked against a stand-in), <code>setup.ps1</code>, the Windows CI job, and a Linux CI run.</p>
+    <p class="muted"><b>Milestone 2:</b> everything builds with MSVC, <code>cargo test</code> passes, <code>packaging/windows/grab-test.sh</code> renders all 14 scenes, and Tesseract reads text. <code>setup.ps1</code> and the Windows CI job are written. <b>Left:</b> the first CI run, for Windows and for the Linux side of the split.</p>
     <h3>Spike results</h3>
     <p>Windows 11 in a VM without a GPU; Qt 6.11.3, Rust 1.100, MSVC 2022. No design change was needed.</p>
     <div class="tbl"><table>

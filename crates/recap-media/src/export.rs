@@ -565,7 +565,9 @@ mod tests {
         let job = ExportJob::start(s.clone());
         std::thread::sleep(Duration::from_millis(300));
         job.cancel();
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        // Long: the first start of FFmpeg or ffprobe can take half a minute on Windows, while
+        // the virus scanner reads it, and std starts one process at a time.
+        let deadline = std::time::Instant::now() + Duration::from_secs(90);
         while job.state() == JobState::Running && std::time::Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }

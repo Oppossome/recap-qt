@@ -126,6 +126,64 @@ jobs:
           test -s /tmp/recap-x11-tool.png
           ls /tmp/recap-x11/Videos/Recap/*.mp4
 
+  # The Windows port (docs/03-windows): it has no package yet, so releases do not wait for it.
+  windows:
+    runs-on: windows-latest
+    # The first run builds Tesseract, about half an hour.
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore Qt, FFmpeg and Tesseract
+        id: deps
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/AppData/Local/recap-dev/qt-*
+            ~/AppData/Local/recap-dev/ffmpeg-*
+            ~/AppData/Local/recap-dev/tesseract-*
+            ~/AppData/Local/recap-dev/tessdata-*
+          key: windows-deps-${{ hashFiles('packaging/windows/setup.ps1') }}
+      - name: Set up
+        shell: powershell
+        run: packaging/windows/setup.ps1
+      # Saved here, not at the end: a failing test must not cost another Tesseract build.
+      - name: Save Qt, FFmpeg and Tesseract
+        if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/AppData/Local/recap-dev/qt-*
+            ~/AppData/Local/recap-dev/ffmpeg-*
+            ~/AppData/Local/recap-dev/tesseract-*
+            ~/AppData/Local/recap-dev/tessdata-*
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --workspace
+      - name: QML loads
+        timeout-minutes: 15
+        run: |
+          cargo build --workspace
+          bash packaging/windows/grab-test.sh grabs
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: windows-grabs
+          path: grabs
+          if-no-files-found: ignore
+
   # The packages (architecture §04 › Packaging): built for every pull request and every push to
   # main, then the same smoke test runs against each installed result.
   nix:
