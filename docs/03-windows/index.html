@@ -133,7 +133,7 @@
 <main>
   <header><span class="logo"></span><h1>Recap — Windows architecture</h1></header>
   <p class="lede">How Recap would run on Microsoft Windows. The <em>what</em> stays in <a href="../01-design/FEATURES.md">FEATURES.md</a>, and the shared design stays in the <a href="../02-architecture/index.html">architecture page</a> (cited here as <b>Arch §</b>). This page covers only what is different.</p>
-  <span class="status">● In progress · 2026-12-11 · milestones 1–5 work locally, the installer is next (§11) · open questions in §12</span>
+  <span class="status">● In progress · 2026-12-11 · milestones 1–6 work locally; the first CI run is next (§11) · open questions in §12</span>
 
   <!-- 01 -->
   <section id="goals">
@@ -219,7 +219,7 @@
     <p>That was not always enough in testing: now and then the overlay showed while another app kept the keyboard. When the overlay is not in front after activating, <code>native_win32.cpp</code> briefly attaches to the foreground window's input queue (<code>AttachThreadInput</code>) and sets the foreground from there.</p>
 
     <h3>Log</h3>
-    <p>Release builds are GUI programs without a stderr, so messages go to <code>%LOCALAPPDATA%\Recap\recap.log</code>, replaced each time Recap starts. Debug builds stay console programs, so <code>cargo run</code> and the tests print as usual.</p>
+    <p>Release builds are GUI programs without a stderr, so messages go to <code>%LOCALAPPDATA%\Recap\recap.log</code>, replaced each time Recap starts. Only the resident program writes it, once it holds the mutex, so a second launch leaves it alone. Rust's stderr is pointed at the file with <code>SetStdHandle</code>; Qt's messages, which without a console would go to the debugger, follow it through a message handler in <code>native_win32.cpp</code>. Debug builds stay console programs, so <code>cargo run</code> and the tests print as usual.</p>
   </section>
 
   <!-- 04 -->
@@ -434,8 +434,8 @@
 │   └── tool.rs                <span class="c"># starts ffmpeg and ffprobe</span>
 └── recap-app/
     ├── cpp/native.cpp         <span class="c"># shared Qt calls; bundled fonts</span>
-    ├── cpp/native_linux.cpp, native_win32.cpp   <span class="c"># window placement: layer shell and X11; topmost windows</span>
-    ├── src/main.rs            <span class="c"># later: GUI subsystem in Windows release builds</span>
+    ├── cpp/native_linux.cpp, native_win32.cpp   <span class="c"># window placement: layer shell and X11; topmost windows; the release log</span>
+    ├── src/main.rs            <span class="c"># GUI subsystem in Windows release builds</span>
     ├── src/instance.rs        <span class="c"># stands in for daemon.rs on Windows: the mutex and events</span>
     ├── src/shortcuts/         <span class="c"># mod.rs shared; linux.rs, win32.rs</span>
     ├── src/tray/              <span class="c"># menu.rs + icon.rs shared; linux.rs, sni.rs, dbusmenu.rs; win32.rs</span>
@@ -444,7 +444,13 @@
     ├── src/window_shape_x11.rs, window_shape_win32.rs   <span class="c"># input regions and shapes, out of native.rs</span>
     ├── src/win_keys.rs        <span class="c"># RegisterHotKey on its own thread</span>
     ├── recap.manifest         <span class="c"># UTF-8 code page</span>
-    └── build.rs               <span class="c"># manifest and /utf-8; later: icon and version</span></pre>
+    └── build.rs               <span class="c"># manifest and /utf-8; later: icon and version</span>
+packaging/windows/
+├── setup.ps1                  <span class="c"># the dev environment, also for CI (§09)</span>
+├── package.ps1, recap.iss     <span class="c"># the installer</span>
+├── smoke-test.ps1             <span class="c"># installs, runs and uninstalls it</span>
+├── grab-test.sh               <span class="c"># the --grab scenes offscreen</span>
+└── licenses/LGPL-3.0.txt      <span class="c"># Qt's licence, which Qt's archives lack</span></pre>
     <ul>
       <li><b>Where <code>cfg</code> goes:</b> on <code>mod</code> lines and in <code>Cargo.toml</code>, not inside functions. Both platforms' modules export the same names, so callers need no <code>cfg</code>. Where a module has two files, <code>cfg_attr(…, path = …)</code> picks one.</li>
       <li><b>Dependencies:</b> <code>ashpd</code>, <code>zbus</code>, <code>pipewire</code>, <code>x11rb</code> and <code>libc</code> move to <code>[target.'cfg(target_os = "linux")'.dependencies]</code>. Plain Win32 calls use <code>windows-sys</code>, which the tree already pulled in. Capture and audio are COM, so they add Microsoft's <code>windows</code> crate.</li>
@@ -477,12 +483,15 @@
     <p><code>packaging/windows/setup.ps1</code> fetches all of this except Rust and the Build Tools into <code>%LOCALAPPDATA%\recap-dev</code>, and writes an <code>env.ps1</code> and <code>env.sh</code> to load in each shell. It is the Windows answer to <code>shell.nix</code>, and CI uses it too.</p>
 
     <h3>Installer</h3>
-    <p>Inno Setup, per user, into <code>%LOCALAPPDATA%\Programs\Recap</code>. No UAC prompt.</p>
+    <p>Inno Setup 7.1, per user, into <code>%LOCALAPPDATA%\Programs\Recap</code>. No UAC prompt. <code>setup.ps1</code> installs Inno Setup into <code>recap-dev</code> like the rest. <code>package.ps1</code> builds a release <code>recap.exe</code>, gathers what it needs into <code>target\package\Recap</code>, and runs <code>recap.iss</code> over it, which makes <code>recap-&lt;version&gt;-x86_64-setup.exe</code>.</p>
     <ul>
-      <li><b>Contents:</b> <code>recap.exe</code>, the Qt files <code>windeployqt --qmldir</code> picks, FFmpeg, Tesseract with English data in <code>tessdata\</code>, Inter and JetBrains Mono in <code>fonts\</code>, the <code>installed.txt</code> marker (§07), and licences (FFmpeg's GPL text and source offer included).</li>
-      <li><b>Adds:</b> a Start menu entry, “Recap”, and an uninstaller. Settings opens from the tray.</li>
-      <li><b>Updates</b> run <code>recap.exe quit</code> first, because Windows cannot replace a running program. The installer asks before doing so, as it would end a recording in progress.</li>
-      <li><b>Uninstall</b> removes the autostart entry. Settings, history and captures stay.</li>
+      <li><b>Contents:</b> <code>recap.exe</code>; the Qt files <code>windeployqt --qmldir</code> picks, without translations, Mesa's software OpenGL, the QML debugger, touch and network plugins; <code>ffmpeg.exe</code> and <code>ffprobe.exe</code>; Tesseract with English data in <code>tessdata\</code>; Inter and JetBrains Mono in <code>fonts\</code>; the <code>installed.txt</code> marker (§07); and <code>licenses\</code>.</li>
+      <li><b>DLLs:</b> after <code>windeployqt</code>, <code>package.ps1</code> follows every file's imports with <code>dumpbin /dependents</code> and copies what is missing from Tesseract's build, Qt or the C++ runtime, until nothing is. The runtime goes beside the program, so nothing is installed for all users.</li>
+      <li><b>Licences:</b> <code>licenses\README.txt</code> names each part and its licence: Recap's, Qt's LGPL 3 (the text is in the repository, as Qt's archives have none), FFmpeg's GPL 3 with where its source is and a written offer, each vcpkg port's copyright file (found through the files vcpkg says it installed), and the fonts' OFL.</li>
+      <li><b>Size:</b> 137 MB to download, 465 MB installed. 330 MB of that is FFmpeg: the pinned build links everything into each of its two programs. Its shared build would roughly halve that (§12).</li>
+      <li><b>Adds:</b> a Start menu entry, “Recap”, and an uninstaller. Settings opens from the tray. The last page says where the tray icon may be.</li>
+      <li><b>Updates</b> run <code>recap.exe quit</code> first, because Windows cannot replace a running program. The installer asks before doing so, as it would end a recording in progress. It looks for the mutex, renamed by <code>RECAP_INSTANCE</code> as in Recap, so the smoke test can update a private instance. They also remove every DLL and every folder the new version brings, so no older Qt plugin is left behind; <code>recap.iss</code> lists the folders from the staged files as it compiles.</li>
+      <li><b>Uninstall</b> quits Recap and removes the login entry if it starts this copy. Settings, history and captures stay.</li>
     </ul>
   </section>
 
@@ -498,7 +507,7 @@
       <tr><td>QML</td><td>The same <code>--grab</code> scenes, offscreen with the test backend (<code>packaging/windows/grab-test.sh</code>). It sets <code>QT_QPA_FONTDIR</code>, or offscreen Qt finds no fonts and draws every letter as a box.</td></tr>
       <tr><td>Live</td><td><code>win32_live</code> tests, ignored by default like <code>x11_live</code>: the screens frozen pixel-exact and windows listed (done); a hotkey another program holds reported as taken (done); live frames read the same pixels with duplication and with GDI (<code>win32_live_cast</code>); system audio and the microphone are recorded, and a missing microphone is explained (<code>wasapi_live</code>).</td></tr>
       <tr><td>Desktop</td><td>A script that runs a private instance on the real desktop and drives it with <code>SendInput</code>: hotkeys, the Capture menu, a screenshot with Quick access, History, pins, the Editor, the tray menu and its middle click, grab text, a recording with both audio tracks (checked with <code>ffprobe</code>), clicks through the recording overlay, the Trimmer and both GIF exports. It sends keys only while Recap has the foreground. <code>RECAP_CAPTURABLE=1</code> turns capture exclusion off, so its screenshots show Recap's own windows. Not in CI: it needs a signed-in desktop. Start Recap without a hidden show state, or Windows applies it to the first normal window, the Editor.</td></tr>
-      <tr><td>Package</td><td>CI installs silently, then starts Recap, launches it again, quits it, and checks the bundled FFmpeg and Tesseract data.</td></tr>
+      <tr><td>Package</td><td><code>packaging/windows/smoke-test.ps1</code>, in CI after the checks: installs silently into a scratch folder with only Windows' own folders on <code>PATH</code>, checks the files and the bundled FFmpeg's encoders, starts the daemon (which writes its log), refuses a second one, launches again, checks the login entry, installs again over the running daemon, quits it, records through the installed program, then uninstalls and checks that the program, Start menu entry and login entry are gone and the settings stay. Private instance name and settings, so a running Recap is left alone.</td></tr>
       <tr><td>By hand</td><td>Two monitors at 100% and 150%; HDR; a hybrid-GPU laptop; Remote Desktop; drag-out to Explorer and a browser; headphones unplugged while recording; Windows 10.</td></tr>
     </table></div>
   </section>
@@ -513,12 +522,13 @@
       <li><div><b>Screenshot · works locally 2026-12-11</b><span>GDI freeze, window list, overlays, single instance. Launching Recap opens the Capture menu, and a screenshot works end to end, with the Editor, Quick access, History and pins.</span></div></li>
       <li><div><b>Daily use · works locally 2026-12-11</b><span>Shortcuts with Windows defaults, tray, launch at login, fonts, grab text.</span></div></li>
       <li><div><b>Recording · works locally 2026-12-11</b><span>Desktop Duplication, WASAPI, named-pipe audio, the cut-down recording overlay. Trimmer and GIF export.</span></div></li>
-      <li><div><b>Installer</b><span>Inno Setup, smoke test in CI, attached to releases beside the Flatpak.</span></div></li>
+      <li><div><b>Installer · works locally 2026-12-11</b><span>Inno Setup, smoke test in CI, attached to releases beside the Flatpak.</span></div></li>
     </ol>
     <p class="muted"><b>Milestone 2:</b> everything builds with MSVC, <code>cargo test</code> passes, <code>packaging/windows/grab-test.sh</code> renders all 14 scenes, and Tesseract reads text. <code>setup.ps1</code> and the Windows CI job are written. <b>Left:</b> the first CI run, for Windows and for the Linux side of the split.</p>
     <p class="muted"><b>Milestone 3:</b> on the test VM's desktop, launching Recap opens the Capture menu with the keyboard; a screenshot copies, saves to History and shows Quick access in its corner; the Editor, pins (moved by dragging), History and a second launch work; <code>quit</code> ends it. Quick access, History and the overlay are absent from a second freeze. <b>Left:</b> Show in folder by hand, and two monitors with mixed scales.</p>
     <p class="muted"><b>Milestone 4:</b> hotkeys open the Capture menu, screenshot and grab text with the keyboard; <kbd>Print</kbd> is reported as Snipping Tool's on this VM. The tray icon shows in the taskbar; its menu lists every action with its keys and starts it; the middle click opens History. Launch at login writes and removes the <code>Run</code> value. Inter and JetBrains Mono load, and grab text reads a screen with its data under a non-ASCII path. <b>Left:</b> the shortcut recorder by hand (which keys Qt sees on Windows), an Explorer restart, and the installer's <code>installed.txt</code> and <code>fonts\</code> (milestone 6).</p>
     <p class="muted"><b>Milestone 5:</b> a recording uses Desktop Duplication and writes system audio and the microphone (also a chosen one) through named pipes; the overlay is cut down to its border and control bar and lets clicks through; the Trimmer plays, trims and exports MP4 and GIF; Quick access converts to GIF with its size estimate. Two bugs in shared QML turned up and are fixed: the GIF estimate and progress never updated (the QML compiler drops a comma expression's left side, and with it the dependency), and Settings stored microphone ids as NULs. <code>cargo-sources.json</code> lists the new <code>windows</code> crates. <b>Left:</b> headphones unplugged while recording, and the microphone privacy block, by hand; a real GPU.</p>
+    <p class="muted"><b>Milestone 6:</b> <code>package.ps1</code> builds the installer and <code>smoke-test.ps1</code> passes on the test VM, updating over a running Recap included. Release builds are GUI programs and log to <code>recap.log</code>. CI builds and tests the installer in the Windows job, and a <code>v*</code> tag waits for it and attaches it to the release beside the Flatpak. <b>Left:</b> the first CI run; the installer's pages by hand; an icon for <code>recap.exe</code> and the installer.</p>
     <h3>Spike results</h3>
     <p>Windows 11 in a VM without a GPU; Qt 6.11.3, Rust 1.100, MSVC 2022. No design change was needed.</p>
     <div class="tbl"><table>
@@ -538,6 +548,8 @@
     <ol class="q">
       <li><b>Default shortcuts.</b> Built as proposed: Pick colour and History are unset rather than fight Windows over keys. Is that acceptable, or should they get defaults? <span class="where">§07</span></li>
       <li><b>Code signing.</b> Unsigned, SmartScreen warns new users. A certificate is a yearly cost. Needed for a public release, not for the work before it. <span class="where">§09</span></li>
+      <li><b>Inno Setup's licence.</b> Inno Setup 7's compiler prints “Non-commercial use only”. Recap is free software, but check the terms before anyone ships it commercially. <span class="where">§09</span></li>
+      <li><b>FFmpeg's size.</b> Two static programs are 330 MB of the 465 MB installed. The same builder's shared build would roughly halve that, but its DLLs would sit beside the different FFmpeg version Qt Multimedia brings. <span class="where">§09</span></li>
       <li><b>Windows 10.</b> Supporting it costs little now but needs a test machine, and ends when Recap moves past Qt 6.12. <span class="where">§01</span></li>
       <li><b>Trimming other videos.</b> Without the CLI, nothing opens a video that Recap did not record. Is an <b>Open…</b> button in the Trimmer, like the Editor's, worth adding? <span class="where">§03</span></li>
       <li><b>HDR.</b> How far off are GDI colours on an HDR desktop? Check on real hardware. If it is bad, HDR monitors need a float capture and tone mapping. <span class="where">§04</span></li>

@@ -3,11 +3,11 @@
 Fetch what Recap needs to build and run on Windows: the counterpart of shell.nix.
 
 .DESCRIPTION
-Qt, FFmpeg, Tesseract and its English data, and the Inter and JetBrains Mono fonts go into one
-folder; nothing is installed outside it, except that vcpkg keeps its build cache in
-%LOCALAPPDATA%\vcpkg. Versions are pinned and downloads are checked against their hashes. What
-is there already is kept, so running the script again is quick. Tesseract is built from source:
-the first run takes about half an hour.
+Qt, FFmpeg, Tesseract and its English data, the Inter and JetBrains Mono fonts, and Inno Setup
+(which builds the installer) go into one folder. Nothing is installed outside it, except that
+vcpkg keeps its build cache in %LOCALAPPDATA%\vcpkg. Versions are pinned and downloads are
+checked against their hashes. What is there already is kept, so running the script again is
+quick. Tesseract is built from source: the first run takes about half an hour.
 
 Needed first: Rust, Git, and the Visual Studio 2022 Build Tools with the C++ workload.
 
@@ -27,6 +27,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'common.ps1')
 $Dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Dir)
 
 # ----- Pins -------------------------------------------------------------------------------
@@ -72,26 +73,24 @@ $MonoVersion = '2.304'
 $MonoUrl = "https://github.com/JetBrains/JetBrainsMono/releases/download/v$MonoVersion/JetBrainsMono-$MonoVersion.zip"
 $MonoHash = '6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf'
 
+# Inno Setup, which builds the installer (package.ps1).
+$InnoVersion = '7.1.1'
+$InnoUrl = "https://github.com/jrsoftware/issrc/releases/download/is-$($InnoVersion.Replace('.', '_'))/innosetup-$InnoVersion-x64.exe"
+$InnoHash = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
+
 $Qt = Join-Path $Dir "qt-$QtVersion"
 $Ffmpeg = Join-Path $Dir $FfmpegName
 $Vcpkg = Join-Path $Dir "vcpkg-$VcpkgTag"
 $Tesseract = Join-Path $Dir "tesseract-vcpkg-$VcpkgTag"
 $Tessdata = Join-Path $Dir 'tessdata-4.1.0'
 $Fonts = Join-Path $Dir "fonts-inter-$InterVersion-jbm-$MonoVersion"
+$Inno = Join-Path $Dir "innosetup-$InnoVersion"
 
 # ----- Helpers ----------------------------------------------------------------------------
 
 # Windows' own curl and tar (which reads 7z and zip), not Git's.
 $Curl = Join-Path $env:SystemRoot 'System32\curl.exe'
 $Tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-
-function Assert-Ran([string]$What) {
-    if ($LASTEXITCODE -ne 0) { throw "$What failed (exit code $LASTEXITCODE)" }
-}
-
-function New-Folder([string]$Path) {
-    New-Item -ItemType Directory -Force $Path | Out-Null
-}
 
 function Get-Checked([string]$Url, [string]$Hash, [string]$File) {
     & $Curl --fail --silent --show-error --location --retry 3 --output $File $Url
@@ -131,13 +130,7 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
     throw 'Git is missing. Install it from https://git-scm.com, then run this again in a new shell.'
 }
-$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-$msvc = $null
-if (Test-Path $vswhere) {
-    $msvc = & $vswhere -latest -products * -property installationPath `
-        -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64
-}
-if (-not $msvc) {
+if (-not (Find-Msvc)) {
     throw ('The C++ build tools are missing. Install "Build Tools for Visual Studio 2022" with ' +
         '"Desktop development with C++" from https://visualstudio.microsoft.com/downloads/.')
 }
@@ -210,6 +203,18 @@ Install-Part 'Fonts' $Fonts {
     Remove-Item $archive
 }
 
+Install-Part "Inno Setup $InnoVersion" $Inno {
+    param($into)
+    $setup = Join-Path $Dir 'innosetup.exe'
+    Get-Checked $InnoUrl $InnoHash $setup
+    # Portable: no uninstaller, and not listed under installed apps.
+    $run = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @(
+        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', '/PORTABLE=1',
+        "/DIR=`"$into`"")
+    if ($run.ExitCode -ne 0) { throw "Installing Inno Setup failed (exit code $($run.ExitCode))" }
+    Remove-Item $setup
+}
+
 # ----- Environment --------------------------------------------------------------------------
 
 $vars = [ordered]@{
@@ -218,7 +223,7 @@ $vars = [ordered]@{
     RECAP_TESSERACT_LIB = Join-Path $Tesseract "$Triplet\lib"
     TESSDATA_PREFIX     = $Tessdata
 }
-$paths = @((Join-Path $Qt 'bin'), (Join-Path $Ffmpeg 'bin'), (Join-Path $Tesseract "$Triplet\bin"))
+$paths = @((Join-Path $Qt 'bin'), (Join-Path $Ffmpeg 'bin'), (Join-Path $Tesseract "$Triplet\bin"), $Inno)
 if ($cargoBin) {
     $vars['CARGO_HOME'] = Join-Path $Dir 'cargo'
     if (Test-Path (Join-Path $Dir 'rustup')) { $vars['RUSTUP_HOME'] = Join-Path $Dir 'rustup' }

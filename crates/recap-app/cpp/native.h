@@ -79,6 +79,10 @@ void set_layer_keyboard(const QString& object_name, bool keyboard);
 // Let pointer input and drops through the window (drag-out from History) or not.
 void set_input_passthrough(const QString& object_name, bool passthrough);
 void set_window_mask(const QString& object_name, rust::Slice<const int32_t> rects);
+// Windows: Qt's messages go to the process's standard error handle, which the log file of a
+// release build replaces (docs/03-windows §03 › Log). Without a console, Qt would otherwise
+// send them to the debugger.
+void log_qt_to_stderr();
 // A pinned image: a layer surface on the window's screen, top-left at (x, y) logical px,
 // above normal windows and without keyboard focus. False where layer shell is unavailable
 // (then a plain window at that position).

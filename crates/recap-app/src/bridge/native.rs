@@ -68,6 +68,10 @@ pub mod ffi {
         #[allow(dead_code)] // Only called on Windows.
         fn set_window_mask(object_name: &QString, rects: &[i32]);
         #[namespace = "recap"]
+        #[cfg(windows)]
+        #[allow(dead_code)] // Only called in release builds.
+        fn log_qt_to_stderr();
+        #[namespace = "recap"]
         fn set_history_shown(shown: bool);
         #[namespace = "recap"]
         fn job_started();
@@ -299,3 +303,7 @@ pub fn encode(frame: &Frame, format: &str, quality: i32) -> Option<Vec<u8>> {
 pub use ffi::{
     move_layer_window, set_editors_open, set_resident, setup_layer_pin_drag, setup_layer_pinned,
 };
+
+// The log of Windows release builds (`log_to_file` in lib.rs).
+#[cfg(all(windows, not(debug_assertions)))]
+pub use ffi::log_qt_to_stderr;

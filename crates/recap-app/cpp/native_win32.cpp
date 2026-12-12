@@ -1,11 +1,14 @@
 // Window placement on Windows (native.h, docs/03-windows §05): no layer shell, and none
 // needed. Apps may place topmost windows anywhere, and Windows keeps chosen windows out of
-// every capture. The offscreen test platform gets the plain fallbacks.
+// every capture. The offscreen test platform gets the plain fallbacks. Also Qt's messages for the
+// log file of release builds (§03).
 
 #include "native.h"
 #include "native_placement.h"
 
+#include <QtCore/QByteArray>
 #include <QtCore/QMetaObject>
+#include <QtCore/QtLogging>
 #include <QtCore/QVariant>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QScreen>
@@ -213,6 +216,15 @@ void move_layer_window(const QString& object_name, int32_t x, int32_t y)
     if (QWindow* window = window_named(object_name)) {
         detail::place_at(window, x, y);
     }
+}
+
+void log_qt_to_stderr()
+{
+    qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& context, const QString& text) {
+        const QByteArray line = (qFormatLogMessage(type, context, text) + u'\n').toUtf8();
+        DWORD written = 0;
+        WriteFile(GetStdHandle(STD_ERROR_HANDLE), line.constData(), DWORD(line.size()), &written, nullptr);
+    });
 }
 
 } // namespace recap

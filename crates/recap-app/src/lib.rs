@@ -93,6 +93,8 @@ pub fn run() {
             eprintln!("recap: {e}");
             std::process::exit(1);
         }
+        #[cfg(all(windows, not(debug_assertions)))]
+        log_to_file();
     }
     if let Some(cmd) = first {
         // Waits until QML is up.
@@ -154,3 +156,22 @@ fn use_portal_dialogs() {
 /// Windows has native dialogs.
 #[cfg(windows)]
 fn use_portal_dialogs() {}
+
+/// Release builds on Windows are GUI programs, without a console: the resident process writes
+/// its messages to `recap.log` in Recap's data folder, emptied at each start (docs/03-windows
+/// §03 › Log). Only the resident one, so that a second launch leaves the log alone.
+#[cfg(all(windows, not(debug_assertions)))]
+fn log_to_file() {
+    use std::os::windows::io::IntoRawHandle;
+    use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, SetStdHandle};
+
+    let dir = recap_core::naming::data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let Ok(file) = std::fs::File::create(dir.join("recap.log")) else {
+        return;
+    };
+    // SAFETY: a handle this process owns and keeps open until it exits. Rust's stderr writes
+    // to whatever handle this names at the time.
+    unsafe { SetStdHandle(STD_ERROR_HANDLE, file.into_raw_handle()) };
+    native::log_qt_to_stderr();
+}
