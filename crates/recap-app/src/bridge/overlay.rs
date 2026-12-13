@@ -4,6 +4,7 @@
 //! QML works in logical pixels of each screen; the controller in device pixels. This is the
 //! only place that converts (architecture §07).
 
+use crate::bridge::Say;
 use crate::bridge::set;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -21,7 +22,7 @@ use recap_core::{Frame, FrozenDesktop, PxPoint, PxRect, PxSize};
 use recap_media::Recorder;
 
 use crate::bridge::annotation_host::{self, AnnotationHost};
-use crate::bridge::{native, qs, qt_cursor};
+use crate::bridge::{native, qt_cursor};
 use crate::captures::{self, Toast};
 use crate::command::Mode;
 use crate::context;
@@ -516,10 +517,7 @@ impl qobject::Overlay {
         }
         // Whether to choose the recording area over the live screen or the frozen one.
         let see_through = native::see_through();
-        if self.see_through != see_through {
-            self.as_mut().rust_mut().see_through = see_through;
-            self.as_mut().see_through_changed();
-        }
+        set!(self, see_through, see_through, see_through_changed);
         self.as_mut().sync();
 
         let ctx = context::get().clone();
@@ -628,11 +626,8 @@ impl qobject::Overlay {
         }
         let frame = crate::qt_painter::render_over(&region, at, &ops);
         if frame.is_none() {
-            self.as_mut().toast(
-                QString::from("Could not draw the annotations"),
-                QString::from("warn"),
-                QString::from("error"),
-            );
+            self.as_mut()
+                .say(Toast::error("Could not draw the annotations"));
         }
         frame
     }
@@ -641,7 +636,7 @@ impl qobject::Overlay {
 
     fn error(mut self: Pin<&mut Self>, text: &str) {
         eprintln!("recap: {text}");
-        self.as_mut().toast(qs(text), qs("warn"), qs("error"));
+        self.as_mut().say(Toast::error(text));
     }
 
     /// Ask for the live screens and wait for them to report their size (the first frames).
@@ -714,14 +709,6 @@ impl qobject::Overlay {
         self.as_mut().end_cast();
         self.as_mut().sync();
         self.exit_when_idle(0);
-    }
-
-    fn say(self: Pin<&mut Self>, t: Toast) {
-        self.toast(
-            QString::from(&t.text),
-            QString::from(t.icon),
-            QString::from(t.tone),
-        );
     }
 
     fn escape(mut self: Pin<&mut Self>) {
@@ -821,11 +808,8 @@ impl qobject::Overlay {
                     Ok(r) => r,
                     Err(e) => {
                         eprintln!("recap: could not read text: {e}");
-                        o.as_mut().toast(
-                            QString::from(&format!("Could not read text: {e}")),
-                            QString::from("warn"),
-                            QString::from("error"),
-                        );
+                        o.as_mut()
+                            .say(Toast::error(format!("Could not read text: {e}")));
                         recap_ocr::OcrResult::default()
                     }
                 };
@@ -959,45 +943,7 @@ impl qobject::Overlay {
 
     // ----- annotations: the shared controls (see `annotation_host`) ---------------------
 
-    fn set_tool(self: Pin<&mut Self>, tool: QString) {
-        annotation_host::set_tool(self, &tool);
-    }
-
-    fn tool_key(self: Pin<&mut Self>, key: QString) -> bool {
-        annotation_host::tool_key(self, &key)
-    }
-
-    fn set_colour(self: Pin<&mut Self>, colour: QString) {
-        annotation_host::set_colour(self, &colour);
-    }
-
-    fn set_stroke_size(self: Pin<&mut Self>, size: i32) {
-        annotation_host::set_stroke_size(self, size);
-    }
-
-    fn undo(self: Pin<&mut Self>) {
-        annotation_host::undo(self);
-    }
-
-    fn redo(self: Pin<&mut Self>) {
-        annotation_host::redo(self);
-    }
-
-    fn delete_selected(self: Pin<&mut Self>) -> bool {
-        annotation_host::delete_selected(self)
-    }
-
-    fn set_draft_text(self: Pin<&mut Self>, text: QString) {
-        annotation_host::set_draft_text(self, &text);
-    }
-
-    fn commit_text(self: Pin<&mut Self>) {
-        annotation_host::commit_text(self);
-    }
-
-    fn cancel_text(self: Pin<&mut Self>) {
-        annotation_host::cancel_text(self);
-    }
+    annotation_host::controls!();
 
     fn confirm(self: Pin<&mut Self>) {
         let (copy, save) = context::get()

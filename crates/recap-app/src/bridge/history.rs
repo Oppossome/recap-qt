@@ -7,6 +7,7 @@
 //!
 //! [`HistoryStore`]: recap_core::history::HistoryStore
 
+use crate::bridge::Say;
 use crate::bridge::set;
 use std::path::Path;
 use std::pin::Pin;
@@ -309,9 +310,7 @@ impl qobject::History {
     }
 
     fn set_filter(mut self: Pin<&mut Self>, filter: QString) {
-        if self.filter != filter {
-            self.as_mut().rust_mut().filter = filter;
-            self.as_mut().filter_changed();
+        if set!(self, filter, filter, filter_changed) {
             self.sync();
         }
     }
@@ -319,10 +318,7 @@ impl qobject::History {
     fn show(mut self: Pin<&mut Self>) {
         native::set_history_shown(true);
         let see_through = native::see_through();
-        if self.see_through != see_through {
-            self.as_mut().rust_mut().see_through = see_through;
-            self.as_mut().see_through_changed();
-        }
+        set!(self, see_through, see_through, see_through_changed);
         if !self.shown {
             self.as_mut().rust_mut().shown = true;
             self.as_mut().shown_changed();
@@ -429,10 +425,6 @@ impl qobject::History {
             captures::saved(&dest)
         });
         self.say(toast.unwrap_or_else(|t| t));
-    }
-
-    fn say(self: Pin<&mut Self>, t: Toast) {
-        self.toast(qs(&t.text), qs(t.icon), qs(t.tone));
     }
 
     fn toggle_pin(mut self: Pin<&mut Self>, id: i32) {

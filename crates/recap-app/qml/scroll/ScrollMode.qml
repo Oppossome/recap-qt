@@ -44,41 +44,10 @@ Item {
     }
 
     // Choosing: crosshair guides, the window under the pointer, the dragged area.
-    Item {
-        anchors.fill: parent
-        visible: mode.choosing && Overlay.crosshairGuides && mode.pointerHere && !mode.mine
-        Rectangle { x: 0; y: Math.round(Overlay.pointer.y); width: parent.width; height: 1; color: Qt.rgba(169 / 255, 157 / 255, 1, 0.45) }
-        Rectangle { x: Math.round(Overlay.pointer.x); y: 0; width: 1; height: parent.height; color: Qt.rgba(169 / 255, 157 / 255, 1, 0.45) }
-    }
-    Shape {
-        visible: mode.hovering
-        anchors.fill: parent
-        ShapePath {
-            strokeColor: mode.tint
-            strokeWidth: 2
-            fillColor: "transparent"
-            strokeStyle: ShapePath.DashLine
-            dashPattern: [3, 2.5]
-            PathRectangle { x: Overlay.hoverRect.x; y: Overlay.hoverRect.y; width: Overlay.hoverRect.width; height: Overlay.hoverRect.height }
-        }
-    }
-    SizeLabel {
-        visible: mode.hovering
-        region: Overlay.hoverRect
-        text: "Scroll area  ·  " + Overlay.hoverLabel
-    }
-    Rectangle {
-        visible: mode.choosing && mode.mine
-        x: mode.sel.x - 1; y: mode.sel.y - 1
-        width: mode.sel.width + 2; height: mode.sel.height + 2
-        color: "transparent"
-        border.color: mode.tint
-        border.width: 2
-    }
-    SizeLabel {
-        visible: mode.choosing && mode.mine
-        region: mode.sel
-        text: Overlay.sizeLabel
+    AreaChoice {
+        mode: mode
+        guide: Qt.rgba(169 / 255, 157 / 255, 1, 0.45)
+        hoverPrefix: "Scroll area  ·  "
     }
 
     MouseArea {

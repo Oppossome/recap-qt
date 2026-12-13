@@ -2,6 +2,7 @@
 //! thread ([`ScrollWorker`]) and what Done, Copy, Save and Open in editor do with the image.
 //! The overlay state itself is [`ScrollSession`](crate::scrolling::ScrollSession).
 
+use crate::bridge::Say;
 use crate::bridge::set;
 use std::pin::Pin;
 use std::sync::Arc;

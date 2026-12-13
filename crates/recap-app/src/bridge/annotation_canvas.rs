@@ -4,6 +4,7 @@
 //! So the scene is recorded into a [`DisplayList`] on the GUI thread whenever `revision`
 //! changes, and `paint` only replays it through [`QtPainter`].
 
+use crate::bridge::set;
 use std::pin::Pin;
 
 use cxx_qt::CxxQtType;
@@ -80,17 +81,13 @@ impl cxx_qt::Constructor<()> for qobject::AnnotationCanvas {
 
 impl qobject::AnnotationCanvas {
     fn set_screen_index(mut self: Pin<&mut Self>, value: i32) {
-        if self.screen_index != value {
-            self.as_mut().rust_mut().screen_index = value;
-            self.as_mut().screen_index_changed();
+        if set!(self, screen_index, value, screen_index_changed) {
             self.record();
         }
     }
 
     fn set_revision(mut self: Pin<&mut Self>, value: i32) {
-        if self.revision != value {
-            self.as_mut().rust_mut().revision = value;
-            self.as_mut().revision_changed();
+        if set!(self, revision, value, revision_changed) {
             self.record();
         }
     }

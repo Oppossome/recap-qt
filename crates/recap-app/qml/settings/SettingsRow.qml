@@ -15,7 +15,10 @@ Item {
     property bool last: false
     // The settings the control writes, keyed like settings.toml (`files.jpg_quality`).
     // When the system configuration fixes one (managed.toml), the control is locked.
-    property var keys: []
+    // A switch or a segmented choice for one setting, instead of a control of its own.
+    property string toggle
+    property string choice
+    property var keys: toggle !== "" ? [toggle] : choice !== "" ? [choice] : []
     readonly property bool managed: Window.window && Window.window.isManaged
         ? keys.some(k => Window.window.isManaged(k)) : false
     default property alias control: ctl.data
@@ -87,6 +90,21 @@ Item {
         height: childrenRect.height
         enabled: !row.managed
         opacity: row.managed ? 0.45 : 1
+        Loader {
+            active: row.toggle !== ""
+            sourceComponent: Toggle {
+                checked: Window.window.get(row.toggle)
+                onToggled: (c) => Window.window.set(row.toggle, c)
+            }
+        }
+        Loader {
+            active: row.choice !== ""
+            sourceComponent: Seg {
+                options: Window.window.choices[row.choice]
+                current: Window.window.get(row.choice)
+                onPicked: (x) => Window.window.set(row.choice, x)
+            }
+        }
     }
 
     Rectangle {

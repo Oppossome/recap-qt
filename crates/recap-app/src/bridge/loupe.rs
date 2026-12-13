@@ -4,6 +4,7 @@
 //!
 //! The pixels are copied out on the GUI thread when the aim moves; `paint` only draws them.
 
+use crate::bridge::set;
 use std::pin::Pin;
 
 use cxx_qt::CxxQtType;
@@ -106,33 +107,25 @@ pub fn patch(frame: &Frame, c: PxPoint) -> Frame {
 
 impl qobject::Loupe {
     fn set_screen_index(mut self: Pin<&mut Self>, v: i32) {
-        if self.screen_index != v {
-            self.as_mut().rust_mut().screen_index = v;
-            self.as_mut().screen_index_changed();
+        if set!(self, screen_index, v, screen_index_changed) {
             self.reload();
         }
     }
 
     fn set_aim_x(mut self: Pin<&mut Self>, v: f64) {
-        if self.aim_x != v {
-            self.as_mut().rust_mut().aim_x = v;
-            self.as_mut().aim_x_changed();
+        if set!(self, aim_x, v, aim_x_changed) {
             self.reload();
         }
     }
 
     fn set_aim_y(mut self: Pin<&mut Self>, v: f64) {
-        if self.aim_y != v {
-            self.as_mut().rust_mut().aim_y = v;
-            self.as_mut().aim_y_changed();
+        if set!(self, aim_y, v, aim_y_changed) {
             self.reload();
         }
     }
 
     fn set_generation(mut self: Pin<&mut Self>, v: i32) {
-        if self.generation != v {
-            self.as_mut().rust_mut().generation = v;
-            self.as_mut().generation_changed();
+        if set!(self, generation, v, generation_changed) {
             // New frames: read the pixels again even if the aim is the same.
             self.as_mut().rust_mut().centre = None;
             self.reload();

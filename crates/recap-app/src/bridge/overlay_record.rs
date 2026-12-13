@@ -1,6 +1,7 @@
 //! The `Overlay` bridge's recording (FEATURES › 04): the screencast, the recorder and the
 //! meters. The overlay state itself is [`RecordSession`](crate::recording::RecordSession).
 
+use crate::bridge::Say;
 use crate::bridge::set;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -140,11 +141,8 @@ impl qobject::Overlay {
             }
         });
         if paused {
-            self.as_mut().toast(
-                qs("Paused — press Space to resume"),
-                qs("pause"),
-                qs("info"),
-            );
+            self.as_mut()
+                .say(Toast::info("Paused — press Space to resume", "pause"));
         }
         self.as_mut().record_tick();
         self.as_mut().sync();

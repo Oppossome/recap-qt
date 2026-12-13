@@ -3,6 +3,7 @@
 //! The QImage wraps the frame's pixels without copying; the frame is kept alive until Qt
 //! releases the image.
 
+use crate::bridge::set;
 use cxx_qt_lib::c_void;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -110,17 +111,13 @@ impl cxx_qt::Constructor<()> for qobject::FrozenScreen {
 
 impl qobject::FrozenScreen {
     fn set_screen_index(mut self: Pin<&mut Self>, value: i32) {
-        if self.screen_index != value {
-            self.as_mut().rust_mut().screen_index = value;
-            self.as_mut().screen_index_changed();
+        if set!(self, screen_index, value, screen_index_changed) {
             self.reload();
         }
     }
 
     fn set_generation(mut self: Pin<&mut Self>, value: i32) {
-        if self.generation != value {
-            self.as_mut().rust_mut().generation = value;
-            self.as_mut().generation_changed();
+        if set!(self, generation, value, generation_changed) {
             self.reload();
         }
     }

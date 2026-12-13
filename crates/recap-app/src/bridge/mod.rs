@@ -18,8 +18,12 @@ pub mod settings;
 pub mod trimmer;
 pub mod windows;
 
+use std::pin::Pin;
+
 use cxx_qt_lib::QString;
 use recap_core::selection::CursorHint;
+
+use crate::captures::Toast;
 
 pub(crate) fn qs(s: &str) -> QString {
     QString::from(s)
@@ -41,14 +45,40 @@ pub(crate) fn qt_cursor(c: CursorHint) -> i32 {
     }
 }
 
-/// Set a property of `$this` and notify, if the value changed.
+/// Set a property of `$this` and notify, if the value changed. True if it changed.
 macro_rules! set {
     ($this:ident, $field:ident, $value:expr, $notify:ident) => {{
         let value = $value;
-        if $this.$field != value {
+        let changed = $this.$field != value;
+        if changed {
             $this.as_mut().rust_mut().$field = value;
             $this.as_mut().$notify();
         }
+        changed
     }};
 }
 pub(crate) use set;
+
+/// A bridge with a `toast(text, icon, tone)` signal: show a [`Toast`] with it.
+pub(crate) trait Say {
+    fn say(self: Pin<&mut Self>, t: Toast);
+}
+
+macro_rules! say {
+    ($($bridge:ident::$t:ident),*) => {$(
+        impl Say for $bridge::qobject::$t {
+            fn say(self: Pin<&mut Self>, t: Toast) {
+                self.toast(qs(&t.text), qs(t.icon), qs(t.tone));
+            }
+        }
+    )*};
+}
+say!(
+    editor_session::EditorSession,
+    gifs::Gifs,
+    history::History,
+    overlay::Overlay,
+    quick_access::QuickAccess,
+    trimmer::TrimmerSession,
+    windows::Windows
+);

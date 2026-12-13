@@ -5,6 +5,7 @@
 //! model's rows so delegates (and their animations) survive changes. Card ids are passed to
 //! QML as `i32`.
 
+use crate::bridge::Say;
 use crate::bridge::set;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -517,10 +518,6 @@ impl qobject::QuickAccess {
         captures::screenshot_saved_later(frame.clone(), card.history_id, dest.clone(), bytes);
         self.as_mut().sync();
         self.say(captures::saved(&dest));
-    }
-
-    fn say(self: Pin<&mut Self>, t: Toast) {
-        self.toast(qs(&t.text), qs(t.icon), qs(t.tone));
     }
 
     fn dismiss(self: Pin<&mut Self>, id: i32) {

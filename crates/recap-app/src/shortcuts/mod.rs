@@ -10,7 +10,9 @@ mod win_keys;
 #[cfg(target_os = "linux")]
 mod x11_keys;
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+
+use tokio::sync::watch;
 
 use recap_core::settings::{Settings, ShortcutAction, Shortcuts};
 
@@ -32,18 +34,14 @@ fn bound(s: &Shortcuts) -> Vec<(ShortcutAction, String)> {
 
 /// While Settings records a shortcut, Recap's own bindings are released so the keys reach
 /// the recorder (otherwise "Used by …" could never be seen: those keys are all bound).
-static PAUSE: std::sync::OnceLock<tokio::sync::watch::Sender<bool>> = std::sync::OnceLock::new();
-
-fn pause_tx() -> &'static tokio::sync::watch::Sender<bool> {
-    PAUSE.get_or_init(|| tokio::sync::watch::channel(false).0)
-}
+static PAUSE: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sender::new(false));
 
 /// Release (`true`) or restore (`false`) the global shortcuts. Any thread.
 pub fn set_paused(paused: bool) {
-    pause_tx().send_if_modified(|p| std::mem::replace(p, paused) != paused);
+    PAUSE.send_if_modified(|p| std::mem::replace(p, paused) != paused);
 }
 
-type Pause = tokio::sync::watch::Receiver<bool>;
+type Pause = watch::Receiver<bool>;
 
 /// The keys the desktop actually bound (GlobalShortcuts portal). The desktop has the final
 /// say: KDE ignores preferred triggers after the first bind, and the user changes them in
@@ -56,17 +54,13 @@ pub struct SystemShortcuts {
     pub configurable: bool,
 }
 
-type SystemTx = tokio::sync::watch::Sender<Option<SystemShortcuts>>;
-static SYSTEM: std::sync::OnceLock<SystemTx> = std::sync::OnceLock::new();
+static SYSTEM: LazyLock<watch::Sender<Option<SystemShortcuts>>> =
+    LazyLock::new(|| watch::Sender::new(None));
 static CONFIGURE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
-fn system_tx() -> &'static SystemTx {
-    SYSTEM.get_or_init(|| tokio::sync::watch::channel(None).0)
-}
-
 /// Follow what the desktop bound (Settings shows it instead of Recap's preferred keys).
-pub fn system() -> tokio::sync::watch::Receiver<Option<SystemShortcuts>> {
-    system_tx().subscribe()
+pub fn system() -> watch::Receiver<Option<SystemShortcuts>> {
+    SYSTEM.subscribe()
 }
 
 /// Open the desktop's own dialog for Recap's shortcuts. Any thread.
@@ -74,30 +68,21 @@ pub fn configure() {
     CONFIGURE.notify_one();
 }
 
-type Rx = tokio::sync::watch::Receiver<Arc<Settings>>;
+type Rx = watch::Receiver<Arc<Settings>>;
 
-type TakenTx = tokio::sync::watch::Sender<Vec<ShortcutAction>>;
-static TAKEN: std::sync::OnceLock<TakenTx> = std::sync::OnceLock::new();
-
-fn taken_tx() -> &'static TakenTx {
-    TAKEN.get_or_init(|| tokio::sync::watch::channel(Vec::new()).0)
-}
+static TAKEN: LazyLock<watch::Sender<Vec<ShortcutAction>>> =
+    LazyLock::new(|| watch::Sender::new(Vec::new()));
 
 /// Shortcuts another app already holds, so Recap could not bind them (X11: the key grab
 /// was refused). Empty elsewhere.
-pub fn taken() -> tokio::sync::watch::Receiver<Vec<ShortcutAction>> {
-    taken_tx().subscribe()
+pub fn taken() -> watch::Receiver<Vec<ShortcutAction>> {
+    TAKEN.subscribe()
 }
 
-type ManualTx = tokio::sync::watch::Sender<Option<String>>;
-static MANUAL: std::sync::OnceLock<ManualTx> = std::sync::OnceLock::new();
-
-fn manual_tx() -> &'static ManualTx {
-    MANUAL.get_or_init(|| tokio::sync::watch::channel(None).0)
-}
+static MANUAL: LazyLock<watch::Sender<Option<String>>> = LazyLock::new(|| watch::Sender::new(None));
 
 /// Lines for the user to add to their compositor config, where Recap cannot bind keys
 /// itself (the Flatpak on Sway: no socket, no `swaymsg`). `None` otherwise.
-pub fn manual() -> tokio::sync::watch::Receiver<Option<String>> {
-    manual_tx().subscribe()
+pub fn manual() -> watch::Receiver<Option<String>> {
+    MANUAL.subscribe()
 }

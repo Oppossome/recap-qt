@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use futures_util::StreamExt;
 use recap_core::settings::{ShortcutAction, Shortcuts};
 
-use super::{CONFIGURE, Pause, Rx, bound, manual_tx, pause_tx, split, system_tx, taken_tx};
+use super::{CONFIGURE, MANUAL, PAUSE, Pause, Rx, SYSTEM, TAKEN, bound, split};
 use crate::APP_ID;
 use crate::bridge::daemon::deliver;
 use crate::command::Command;
@@ -96,7 +96,7 @@ fn shell_command(exe: &Path, cmd: &Command) -> String {
 pub fn follow() {
     let ctx = context::get();
     let rx = ctx.settings.subscribe();
-    let pause = pause_tx().subscribe();
+    let pause = PAUSE.subscribe();
     ctx.runtime.spawn(async move {
         match portal(rx.clone(), pause.clone()).await {
             Ok(()) => {}
@@ -116,7 +116,7 @@ pub fn follow() {
 
 /// Merge reported shortcuts (all of them, or the changed ones) into what is shown.
 fn publish(shortcuts: &[ashpd::desktop::global_shortcuts::Shortcut], configurable: bool) {
-    system_tx().send_modify(|cur| {
+    SYSTEM.send_modify(|cur| {
         let mut next = cur.take().unwrap_or_default();
         next.configurable = configurable;
         for s in shortcuts {
@@ -258,7 +258,7 @@ async fn x11(mut rx: Rx, mut pause: Pause) {
             }
             // While Settings records a key nothing is grabbed: keep showing what was taken.
             if !paused {
-                taken_tx().send_replace(taken);
+                TAKEN.send_replace(taken);
             }
             current = Some(wanted);
             reread = false;
@@ -320,7 +320,7 @@ async fn compositor(mut rx: Rx, mut pause: Pause) {
         let command = crate::install::host_command();
         loop {
             let lines = config_lines(&kind, &rx.borrow_and_update().shortcuts, &command);
-            manual_tx().send_replace(Some(lines));
+            MANUAL.send_replace(Some(lines));
             if rx.changed().await.is_err() {
                 return;
             }

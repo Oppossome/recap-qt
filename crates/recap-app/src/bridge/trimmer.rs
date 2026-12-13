@@ -6,6 +6,7 @@
 //! and the export. Each window has its own session and its own job, so Trimmers export side
 //! by side; closing a window cancels its own export only.
 
+use crate::bridge::set;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -353,14 +354,8 @@ impl qobject::TrimmerSession {
     /// Push the range out, and the estimate that follows it.
     fn range_changed(mut self: Pin<&mut Self>) {
         let r = self.range;
-        if self.start != r.start {
-            self.as_mut().rust_mut().start = r.start;
-            self.as_mut().start_changed();
-        }
-        if self.end != r.end {
-            self.as_mut().rust_mut().end = r.end;
-            self.as_mut().end_changed();
-        }
+        set!(self, start, r.start, start_changed);
+        set!(self, end, r.end, end_changed);
         self.update_estimate();
     }
 
@@ -439,17 +434,13 @@ impl qobject::TrimmerSession {
     }
 
     fn set_keep_system(mut self: Pin<&mut Self>, v: bool) {
-        if self.keep_system != v {
-            self.as_mut().rust_mut().keep_system = v;
-            self.as_mut().keep_system_changed();
+        if set!(self, keep_system, v, keep_system_changed) {
             self.update_estimate();
         }
     }
 
     fn set_keep_mic(mut self: Pin<&mut Self>, v: bool) {
-        if self.keep_mic != v {
-            self.as_mut().rust_mut().keep_mic = v;
-            self.as_mut().keep_mic_changed();
+        if set!(self, keep_mic, v, keep_mic_changed) {
             self.update_estimate();
         }
     }

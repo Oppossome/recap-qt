@@ -6,6 +6,8 @@
 //!
 //! [`WindowRegistry`]: self
 
+use crate::bridge::Say;
+use crate::captures::Toast;
 use recap_core::settings::SettingsSection;
 use recap_core::sync::MutexExt;
 use std::collections::BTreeMap;
@@ -272,16 +274,9 @@ impl qobject::Windows {
         let path = PathBuf::from(path.to_string());
         let Some(frame) = native::load_image(&path) else {
             eprintln!("recap: could not open {} as an image", path.display());
-            self.as_mut().toast(
-                QString::from(&format!(
-                    "Could not open {}",
-                    path.file_name()
-                        .map(|n| n.to_string_lossy())
-                        .unwrap_or_default()
-                )),
-                QString::from("warn"),
-                QString::from("error"),
-            );
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            self.as_mut()
+                .say(Toast::error(format!("Could not open {name}")));
             return false;
         };
         let name = path
@@ -307,11 +302,7 @@ impl qobject::Windows {
         let path = PathBuf::from(path.to_string());
         if !path.is_file() {
             eprintln!("recap: {} is not a file", path.display());
-            self.as_mut().toast(
-                QString::from("Could not open that video"),
-                QString::from("warn"),
-                QString::from("error"),
-            );
+            self.as_mut().say(Toast::error("Could not open that video"));
             return false;
         }
         open_trimmer(path);

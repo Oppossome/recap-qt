@@ -9,7 +9,9 @@ use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
 use recap_core::settings::{Choice, SettingsSection};
 
+use crate::bridge::set;
 use crate::context;
+use tokio::sync::watch;
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -148,65 +150,26 @@ impl cxx_qt::Initialize for qobject::AppSettings {
         self.as_mut().rust_mut().managed =
             QString::from(&serde_json::to_string(&managed).unwrap_or_default());
         // Follow the store: the Capture menu, Settings window and resets all write to it.
-        let thread = self.qt_thread();
-        let mut rx = ctx.settings.subscribe();
-        ctx.runtime.spawn(async move {
-            while rx.changed().await.is_ok() {
-                if thread.queue(|s| s.refresh()).is_err() {
-                    break;
-                }
-            }
-        });
+        self.follow(ctx.settings.subscribe(), |_| (), |s, ()| s.refresh());
         // And what the desktop bound (portal), which it may change on its own.
-        let thread = self.qt_thread();
-        let mut system = crate::shortcuts::system();
-        ctx.runtime.spawn(async move {
-            loop {
-                let current = system.borrow_and_update().clone();
-                if thread.queue(move |s| s.set_system(current)).is_err() {
-                    break;
-                }
-                if system.changed().await.is_err() {
-                    break;
-                }
-            }
-        });
+        self.follow(crate::shortcuts::system(), Clone::clone, Self::set_system);
         // And the config lines to show where Recap cannot bind keys (Flatpak on Sway).
-        let thread = self.qt_thread();
-        let mut manual = crate::shortcuts::manual();
-        ctx.runtime.spawn(async move {
-            loop {
-                let lines = QString::from(&manual.borrow_and_update().clone().unwrap_or_default());
-                let update = move |mut s: Pin<&mut qobject::AppSettings>| {
-                    if s.manual_bindings != lines {
-                        s.as_mut().rust_mut().manual_bindings = lines;
-                        s.as_mut().manual_bindings_changed();
-                    }
-                };
-                if thread.queue(update).is_err() || manual.changed().await.is_err() {
-                    break;
-                }
-            }
-        });
-        // And the keys another app holds (X11), so Settings can say so.
-        let thread = self.qt_thread();
-        let mut taken = crate::shortcuts::taken();
-        ctx.runtime.spawn(async move {
-            loop {
-                // Actions serialize as their `shortcuts.*` keys.
-                let json = serde_json::to_string(&*taken.borrow_and_update());
-                let json = QString::from(&json.unwrap_or_else(|_| "[]".into()));
-                let update = move |mut s: Pin<&mut qobject::AppSettings>| {
-                    if s.shortcuts_taken != json {
-                        s.as_mut().rust_mut().shortcuts_taken = json;
-                        s.as_mut().shortcuts_taken_changed();
-                    }
-                };
-                if thread.queue(update).is_err() || taken.changed().await.is_err() {
-                    break;
-                }
-            }
-        });
+        self.follow(
+            crate::shortcuts::manual(),
+            |m| QString::from(m.as_deref().unwrap_or_default()),
+            |mut s, lines| {
+                set!(s, manual_bindings, lines, manual_bindings_changed);
+            },
+        );
+        // And the keys another app holds (X11), so Settings can say so. Actions serialize
+        // as their `shortcuts.*` keys.
+        self.follow(
+            crate::shortcuts::taken(),
+            |t| QString::from(&serde_json::to_string(t).unwrap_or_else(|_| "[]".into())),
+            |mut s, json| {
+                set!(s, shortcuts_taken, json, shortcuts_taken_changed);
+            },
+        );
         self.refresh();
     }
 }
@@ -337,16 +300,37 @@ impl qobject::AppSettings {
                 .collect();
             serde_json::Value::Object(map).to_string()
         });
-        let json = QString::from(&json);
-        if self.system_shortcuts != json {
-            self.as_mut().rust_mut().system_shortcuts = json;
-            self.as_mut().system_shortcuts_changed();
-        }
+        set!(
+            self,
+            system_shortcuts,
+            QString::from(&json),
+            system_shortcuts_changed
+        );
         let configurable = system.is_some_and(|s| s.configurable);
-        if self.shortcuts_configurable != configurable {
-            self.as_mut().rust_mut().shortcuts_configurable = configurable;
-            self.as_mut().shortcuts_configurable_changed();
-        }
+        set!(
+            self,
+            shortcuts_configurable,
+            configurable,
+            shortcuts_configurable_changed
+        );
+    }
+
+    /// Run `apply` on the Qt thread with what `rx` holds (`map`ped), now and on each change.
+    fn follow<T: Send + Sync + 'static, V: Send + 'static>(
+        &self,
+        mut rx: watch::Receiver<T>,
+        map: impl Fn(&T) -> V + Send + 'static,
+        apply: fn(Pin<&mut Self>, V),
+    ) {
+        let thread = self.qt_thread();
+        context::get().runtime.spawn(async move {
+            loop {
+                let value = map(&rx.borrow_and_update());
+                if thread.queue(move |s| apply(s, value)).is_err() || rx.changed().await.is_err() {
+                    break;
+                }
+            }
+        });
     }
 
     /// Set the setting at dotted `path`; the error is the message to show.
@@ -370,29 +354,18 @@ impl qobject::AppSettings {
     /// Copy the store's current values into the properties, notifying only what changed.
     fn refresh(mut self: Pin<&mut Self>) {
         let s = context::get().settings.get();
-
-        if self.system_audio != s.recording.system_audio {
-            self.as_mut().rust_mut().system_audio = s.recording.system_audio;
-            self.as_mut().system_audio_changed();
-        }
-        if self.microphone != s.recording.microphone {
-            self.as_mut().rust_mut().microphone = s.recording.microphone;
-            self.as_mut().microphone_changed();
-        }
-        if self.toasts != s.general.toasts {
-            self.as_mut().rust_mut().toasts = s.general.toasts;
-            self.as_mut().toasts_changed();
-        }
+        set!(
+            self,
+            system_audio,
+            s.recording.system_audio,
+            system_audio_changed
+        );
+        set!(self, microphone, s.recording.microphone, microphone_changed);
+        set!(self, toasts, s.general.toasts, toasts_changed);
         let fmt = QString::from(&s.text_colour.colour_format.id());
-        if self.colour_format != fmt {
-            self.as_mut().rust_mut().colour_format = fmt;
-            self.as_mut().colour_format_changed();
-        }
+        set!(self, colour_format, fmt, colour_format_changed);
         let values = QString::from(&serde_json::to_string(&*s).unwrap_or_default());
-        if self.values != values {
-            self.as_mut().rust_mut().values = values;
-            self.as_mut().values_changed();
-        }
+        set!(self, values, values, values_changed);
     }
 }
 
