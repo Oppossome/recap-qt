@@ -72,6 +72,7 @@ fn one_resident_daemon_that_quit_ends() {
         "capture_menu",
         "screenshot",
         "record",
+        "scrolling_capture",
         "grab_text",
         "pick_colour",
         "history",

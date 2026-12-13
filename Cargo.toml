@@ -18,7 +18,7 @@ tokio = { version = "1", features = ["sync"] }
 tempfile = "3"
 jiff = "1"
 png = "0.18"
-ashpd = { version = "0.14", default-features = false, features = ["tokio", "screenshot", "screencast", "global_shortcuts", "background"] }
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "screenshot", "screencast", "remote_desktop", "global_shortcuts", "background"] }
 pipewire = "0.9"
 libc = "0.2"
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
@@ -33,6 +33,7 @@ recap-annotate = { path = "crates/recap-annotate" }
 recap-beautify = { path = "crates/recap-beautify" }
 recap-ocr = { path = "crates/recap-ocr" }
 recap-media = { path = "crates/recap-media" }
+recap-stitch = { path = "crates/recap-stitch" }
 cxx = "1"
 cxx-qt = "0.10"
 cxx-qt-lib = { version = "0.10", features = ["qt_full"] }
@@ -54,6 +55,9 @@ opt-level = 3
 [profile.dev.package.crc32fast]
 opt-level = 3
 [profile.dev.package.recap-beautify]
+opt-level = 3
+# Row profiles and matching run on every frame of a scrolling capture.
+[profile.dev.package.recap-stitch]
 opt-level = 3
 [profile.dev.package.adler2]
 opt-level = 3

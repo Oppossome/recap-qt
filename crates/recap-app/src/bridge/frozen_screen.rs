@@ -72,7 +72,11 @@ extern "C" fn release_frame(info: *mut c_void) {
 
 /// A QImage over the frame's pixels.
 fn wrap(frame: Frame) -> QImage {
-    let frame = Arc::new(frame);
+    wrap_shared(Arc::new(frame))
+}
+
+/// A QImage over the pixels of a shared frame, which it keeps alive.
+pub(crate) fn wrap_shared(frame: Arc<Frame>) -> QImage {
     let data = frame.data().as_ptr();
     let (w, h) = (frame.width() as i32, frame.height() as i32);
     let info = Box::into_raw(Box::new(frame)).cast::<c_void>();

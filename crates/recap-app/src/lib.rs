@@ -18,6 +18,7 @@ mod file_manager;
 mod history_jobs;
 #[cfg(target_os = "linux")]
 mod install;
+mod live_select;
 mod media_jobs;
 mod pins;
 mod qt_painter;
@@ -25,6 +26,8 @@ mod recording;
 #[cfg(windows)]
 #[path = "registry_win32.rs"]
 mod registry;
+mod scroll_worker;
+mod scrolling;
 mod shape;
 mod shortcuts;
 mod tray;

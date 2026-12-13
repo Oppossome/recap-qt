@@ -85,6 +85,7 @@ impl CaptureBackend for Win32Backend {
     fn screencast(
         &self,
         screens: &[ScreenLayout],
+        options: crate::screencast::CastOptions,
     ) -> Result<Box<dyn crate::screencast::Screencast>, CaptureError> {
         let rects = screen_rects(screens, &monitors());
         let sink = crate::screencast::CropSink::new(rects.len());
@@ -92,7 +93,12 @@ impl CaptureBackend for Win32Backend {
             sink.set_size(i, r.size());
         }
         let gdi_only = std::env::var_os("RECAP_WIN32_GDI").is_some_and(|v| v == "1");
-        Ok(Box::new(cast::Win32Cast::new(sink, rects, gdi_only)))
+        Ok(Box::new(cast::Win32Cast::new(
+            sink,
+            rects,
+            gdi_only,
+            !options.hide_cursor,
+        )))
     }
 }
 
@@ -301,7 +307,7 @@ mod tests {
         );
         let mut frames = Vec::new();
         for gdi_only in [false, true] {
-            let cast = cast::Win32Cast::new(CropSink::new(1), vec![m], gdi_only);
+            let cast = cast::Win32Cast::new(CropSink::new(1), vec![m], gdi_only, true);
             cast.set_crop(Some(Crop { screen: 0, rect }));
             let start = std::time::Instant::now();
             let mut last = None;

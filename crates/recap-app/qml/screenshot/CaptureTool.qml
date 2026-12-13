@@ -51,6 +51,8 @@ Item {
             Overlay.openEditor()
         } else if (ctrl && e.key === Qt.Key_P) {
             Overlay.pin()
+        } else if (ctrl && e.key === Qt.Key_L) {
+            Overlay.scrollFromTool()
         } else if (!ctrl && !alt && e.text.length === 1 && Overlay.toolKey(e.text)) {
             bar.closePopover()
         } else {

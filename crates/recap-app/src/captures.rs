@@ -30,6 +30,14 @@ impl Toast {
         }
     }
 
+    pub fn info(text: impl Into<String>, icon: &'static str) -> Self {
+        Self {
+            text: text.into(),
+            icon,
+            tone: "info",
+        }
+    }
+
     pub fn error(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),

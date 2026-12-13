@@ -945,6 +945,7 @@ dependencies = [
  "recap-core",
  "recap-media",
  "recap-ocr",
+ "recap-stitch",
  "serde",
  "serde_json",
  "tempfile",
@@ -1021,6 +1022,13 @@ dependencies = [
  "recap-core",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "recap-stitch"
+version = "0.3.0"
+dependencies = [
+ "recap-core",
 ]
 
 [[package]]

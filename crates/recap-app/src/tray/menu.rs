@@ -92,6 +92,11 @@ pub fn menu(shortcuts: &Shortcuts, state: &TrayState) -> Vec<Entry> {
     } else {
         out.push(action(1, "Capture…", ShortcutAction::CaptureMenu));
         out.push(action(2, "Screenshot", ShortcutAction::Screenshot));
+        out.push(action(
+            6,
+            "Scrolling capture",
+            ShortcutAction::ScrollingCapture,
+        ));
         out.push(action(3, "Record", ShortcutAction::Record));
         out.push(action(4, "Grab text", ShortcutAction::GrabText));
         out.push(action(5, "Pick colour", ShortcutAction::PickColour));
@@ -130,6 +135,7 @@ mod tests {
             [
                 "Capture…",
                 "Screenshot",
+                "Scrolling capture",
                 "Record",
                 "Grab text",
                 "Pick colour",

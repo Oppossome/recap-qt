@@ -3,7 +3,8 @@ import QtQuick.Controls.Basic
 import Recap
 
 // The floating toolbar under the selection (FEATURES › 02 › Toolbar): annotation tools,
-// colour & stroke, undo / redo, then the actions: Edit, Pin, Done, Cancel.
+// colour & stroke, undo / redo, then the actions: Scrolling capture, Edit, Pin, Done,
+// Cancel.
 Rectangle {
     id: root
 
@@ -37,6 +38,11 @@ Rectangle {
         }
         Item { width: 4; height: 1 }
 
+        IconButton {
+            iconName: "scroll"
+            tip: "Scrolling capture   Ctrl+L"
+            onClicked: Overlay.scrollFromTool()
+        }
         IconButton {
             iconName: "edit"
             tip: "Open in editor   Ctrl+E"

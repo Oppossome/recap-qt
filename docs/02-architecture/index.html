@@ -132,7 +132,7 @@
 <main>
   <header><span class="logo"></span><h1>Recap — Architecture</h1></header>
   <p class="lede">How the Recap codebase is organised, and why. The <em>what</em> lives in <a href="../01-design/FEATURES.md">FEATURES.md</a> and the <a href="../01-design/index.html">HTML mockups</a>; this page is the <em>how</em>.</p>
-  <span class="status">● Built through milestone 14 · updated 2026-12-12 · scrolling capture (09) planned in §04 · open and decided questions in §10</span>
+  <span class="status">● Built through milestone 15 · updated 2026-12-12 · open and decided questions in §10</span>
 
   <!-- 01 -->
   <section id="goals">
@@ -142,7 +142,7 @@
       <tr><th>Constraint</th><th>Source</th><th>Consequence</th></tr>
       <tr><td>Linux desktop, Wayland first, X11 too; Windows</td><td><code>shell.nix</code> (qtwayland, portal, PipeWire); §10; <a href="../03-windows/index.html">03-windows</a></td><td>On Wayland, capture goes through xdg-desktop-portal + PipeWire, KWin's own screenshot interface on KDE, or compositor protocols, with no direct framebuffer access. On X11 it reads the root window directly (§04 › X11). Windows has its own backends, covered on its own page.</td></tr>
       <tr><td>Rust + Qt 6</td><td><code>Cargo.toml</code>, <code>shell.nix</code></td><td>Logic in Rust, UI in QML, joined with <b>cxx-qt</b>.</td></tr>
-      <tr><td>Nine screens (09 planned), four flows</td><td>FEATURES › User flows</td><td>One long-running process with an overlay state machine plus independent windows, not nine programs.</td></tr>
+      <tr><td>Nine screens, four flows</td><td>FEATURES › User flows</td><td>One long-running process with an overlay state machine plus independent windows, not nine programs.</td></tr>
       <tr><td>Annotation engine shared by 02 and 03</td><td>FEATURES › Annotation engine</td><td>Annotation model is its own crate, used by both screens.</td></tr>
       <tr><td>Shapes in image pixels, HiDPI-safe</td><td>FEATURES › Annotation › Output</td><td>All models use <b>device pixels</b>; QML (logical pixels) converts at the boundary.</td></tr>
       <tr><td>Frozen multi-monitor overlays</td><td>FEATURES › 01, Shared</td><td>A <code>FrozenDesktop</code> (one frame per output) is captured once and shared by 01, 02, OCR and colour pick.</td></tr>
@@ -218,9 +218,9 @@
       <tr><td>Middle click (<code>SecondaryActivate</code>)</td><td><code>History</code></td><td></td></tr>
       <tr><td>Menu › Capture…</td><td><code>Capture(None)</code></td><td>The Capture menu (01), the first item</td></tr>
       <tr><td>Menu › Screenshot / Record / Grab text / Pick colour</td><td><code>Capture(Some(mode))</code></td><td>Shortcut shown as the item's <code>shortcut</code> property, from <code>settings.shortcuts</code></td></tr>
-      <tr><td>Menu › Scrolling capture <i>(planned)</i></td><td><code>Capture(Some(Mode::Scroll))</code></td><td>After Screenshot (§04 › <a href="#scrolling">Scrolling capture</a>)</td></tr>
+      <tr><td>Menu › Scrolling capture</td><td><code>Capture(Some(Mode::Scroll))</code></td><td>After Screenshot (§04 › <a href="#scrolling">Scrolling capture</a>)</td></tr>
       <tr><td>Menu › History</td><td><code>History</code></td><td></td></tr>
-      <tr><td>Menu › Stop recording</td><td><code>StopRecording</code>: the control bar's Stop. Also <code>recap stop</code> and D-Bus <code>StopRecording</code></td><td>Only while recording; replaces the five capture items</td></tr>
+      <tr><td>Menu › Stop recording</td><td><code>StopRecording</code>: the control bar's Stop. Also <code>recap stop</code> and D-Bus <code>StopRecording</code></td><td>Only while recording; replaces the six capture items</td></tr>
       <tr><td>Menu › Settings…</td><td><code>Settings(None)</code></td><td></td></tr>
       <tr><td>Menu › Quit Recap</td><td><code>Quit</code></td><td>Same as <code>recap quit</code></td></tr>
     </table></div>
@@ -261,7 +261,7 @@
 │   ├── recap-capture/         <span class="c"># screen freeze, window list, live screencast (backends)</span>
 │   ├── recap-media/           <span class="c"># recording, audio levels, trim/export, GIF, thumbnails (ffmpeg)</span>
 │   ├── recap-ocr/             <span class="c"># Tesseract wrapper</span>
-│   ├── recap-stitch/          <span class="c"># planned (09): frame matching, fixed headers, gaps; §04 › Scrolling capture</span>
+│   ├── recap-stitch/          <span class="c"># scrolling capture (09): frame matching, fixed headers, gaps, preview</span>
 │   └── recap-app/             <span class="c"># the binary: cxx-qt bridges, AppController, D-Bus, QML</span>
 │       ├── src/
 │       │   ├── lib.rs         <span class="c"># daemon start (`recap::run`), APP_ID; a library so tests/ links the bridges</span>
@@ -272,6 +272,9 @@
 │       │   ├── captures.rs    <span class="c"># where a finished capture goes: clipboard, file, Quick access, History</span>
 │       │   ├── controller.rs  <span class="c"># AppController: overlay state machine, Quick access, History sheet</span>
 │       │   ├── recording.rs   <span class="c"># RecordSession: the recording overlay's phases (pure logic)</span>
+│       │   ├── scrolling.rs   <span class="c"># ScrollSession: the scrolling capture's phases, Auto-scroll pacing (pure logic)</span>
+│       │   ├── scroll_worker.rs <span class="c"># the stitching thread: frames in, status and preview out</span>
+│       │   ├── live_select.rs <span class="c"># choosing an area on the live screens (recording and scrolling capture)</span>
 │       │   ├── shortcuts/     <span class="c"># binds global shortcuts from settings (portal, compositor, X11; win32.rs)</span>
 │       │   ├── x11_keys.rs    <span class="c"># X11 without the portal: XGrabKey on the root window</span>
 │       │   ├── autostart.rs   <span class="c"># writes/removes the autostart entry (Background portal in a Flatpak)</span>
@@ -293,7 +296,7 @@
 │           ├── trimmer/       <span class="c"># TrimmerWindow, Timeline, TrimPanel, ExportDialog (06)</span>
 │           ├── settings/      <span class="c"># SettingsWindow, SettingsSection, SettingsRow, KeyRecorder (07)</span>
 │           ├── history/       <span class="c"># HistorySheet (08)</span>
-│           ├── scroll/        <span class="c"># planned: ScrollMode, ScrollToolbar, ScrollPreview (09)</span>
+│           ├── scroll/        <span class="c"># ScrollMode, ScrollToolbar, ScrollPreviewPanel (09)</span>
 │           ├── pins/          <span class="c"># PinnedWindow, PinBody, PinDragLayer</span>
 │           └── dev/           <span class="c"># GrabScene: the `--grab` scenes CI renders</span>
 ├── assets/icons/              <span class="c"># SVGs ported from docs/01-design/ui.js</span>
@@ -309,17 +312,17 @@
 
     <h3>Crate dependency graph</h3>
     <div class="graph">
-      <svg viewBox="0 0 880 230" role="img" aria-label="recap-app depends on all six crates; each of those depends only on recap-core. recap-stitch is planned.">
+      <svg viewBox="0 0 880 230" role="img" aria-label="recap-app depends on all six crates; each of those depends only on recap-core.">
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#646b7a"/></marker>
         </defs>
         <g stroke="#646b7a" stroke-width="1.4" fill="none" marker-end="url(#ah)">
           <!-- app → middle row -->
           <path d="M440,48 L85,92"/><path d="M440,48 L226,92"/><path d="M440,48 L367,92"/>
-          <path d="M440,48 L508,92"/><path d="M440,48 L649,92"/><path d="M440,48 L790,92" stroke-dasharray="5 4"/>
+          <path d="M440,48 L508,92"/><path d="M440,48 L649,92"/><path d="M440,48 L790,92"/>
           <!-- middle row → core -->
           <path d="M85,128 L405,178"/><path d="M226,128 L418,178"/><path d="M367,128 L432,178"/>
-          <path d="M508,128 L448,178"/><path d="M649,128 L462,178"/><path d="M790,128 L475,178" stroke-dasharray="5 4"/>
+          <path d="M508,128 L448,178"/><path d="M649,128 L462,178"/><path d="M790,128 L475,178"/>
         </g>
         <g>
           <rect x="360" y="12" width="160" height="36" rx="9" fill="rgba(124,108,255,.18)" stroke="rgba(124,108,255,.6)"/>
@@ -330,12 +333,12 @@
           <rect x="25" y="92" width="120" height="36" rx="9"/><rect x="166" y="92" width="120" height="36" rx="9"/>
           <rect x="307" y="92" width="120" height="36" rx="9"/><rect x="448" y="92" width="120" height="36" rx="9"/>
           <rect x="589" y="92" width="120" height="36" rx="9"/>
-          <rect x="730" y="92" width="120" height="36" rx="9" stroke-dasharray="5 4"/>
+          <rect x="730" y="92" width="120" height="36" rx="9"/>
         </g>
         <g text-anchor="middle">
           <text x="85" y="115">annotate</text><text x="226" y="115">beautify</text><text x="367" y="115">capture</text>
           <text x="508" y="115">media</text><text x="649" y="115">ocr</text><text x="790" y="115">stitch</text>
-          <text x="790" y="145" class="lbl">planned (09)</text>
+          <text x="790" y="145" class="lbl">scrolling capture (09)</text>
         </g>
         <g>
           <rect x="360" y="180" width="160" height="36" rx="9" fill="rgba(61,220,151,.12)" stroke="rgba(61,220,151,.5)"/>
@@ -357,7 +360,7 @@
       <tr><td><a href="../01-design/06-video-trimmer.html">06-video-trimmer</a></td><td><code>qml/trimmer/</code></td><td><code>bridge/trimmer.rs</code> · <code>TrimmerSession</code>, one per window</td><td>media</td></tr>
       <tr><td><a href="../01-design/07-settings.html">07-settings</a></td><td><code>qml/settings/</code></td><td><code>bridge/settings.rs</code> · <code>AppSettings</code> singleton</td><td>core::settings, media (mic list), ocr (languages)</td></tr>
       <tr><td><a href="../01-design/08-history.html">08-history</a></td><td><code>qml/history/</code> + <code>components/CaptureCard</code></td><td><code>bridge/history.rs</code> · <code>History</code> singleton</td><td>core::history, media (thumbnails, GIF)</td></tr>
-      <tr><td><a href="../01-design/09-scrolling-capture.html">09-scrolling-capture</a> <i>(planned)</i></td><td><code>qml/scroll/</code></td><td><code>bridge/overlay.rs</code> (phases in <code>scrolling.rs</code>)</td><td>capture (screencast), stitch</td></tr>
+      <tr><td><a href="../01-design/09-scrolling-capture.html">09-scrolling-capture</a></td><td><code>qml/scroll/</code></td><td><code>bridge/overlay.rs</code> + <code>overlay_scroll.rs</code> (phases in <code>scrolling.rs</code>, thread in <code>scroll_worker.rs</code>) · <code>bridge/scroll_preview.rs</code></td><td>capture (screencast), stitch</td></tr>
       <tr><td><code>annotate.js</code></td><td><code>components/AnnotationCanvas</code></td><td><code>bridge/annotation_canvas.rs</code></td><td>annotate</td></tr>
       <tr><td><code>ui.js</code>, <code>shared.css</code></td><td><code>theme/</code>, <code>components/</code></td><td>—</td><td>—</td></tr>
       <tr><td><code>shared.css</code> › <code>.cap</code>, <code>.gifpop</code></td><td><code>components/CaptureCard</code>, <code>components/GifPopover</code></td><td>—</td><td>media (GIF jobs)</td></tr>
@@ -735,8 +738,8 @@
       <li><b>Disk format:</b> <code>history.json</code> with a <code>version</code> field, written debounced and atomically like <code>settings.toml</code>. An unreadable index starts empty and is kept as <code>.bak</code>.</li>
     </ul>
 
-    <h3 id="scrolling">Scrolling capture (09) · planned</h3>
-    <p><b>Not built.</b> The spec is <a href="../01-design/FEATURES.md">FEATURES › 09</a> and the <a href="../01-design/09-scrolling-capture.html">mockup</a>; this is how it fits the code. Recording (04) already has almost everything it needs: live frames of one region, area selection on live screens, an overlay that lets input through. What is new is the stitching, which goes into a pure-Rust crate, and sending scroll input to another app, for Auto-scroll.</p>
+    <h3 id="scrolling">Scrolling capture (09)</h3>
+    <p>Built in milestone 15. The spec is <a href="../01-design/FEATURES.md">FEATURES › 09</a> and the <a href="../01-design/09-scrolling-capture.html">mockup</a>; this is how it fits the code. Recording (04) already has almost everything it needs: live frames of one region, area selection on live screens, an overlay that lets input through. What is new is the stitching, which goes into a pure-Rust crate, and sending scroll input to another app, for Auto-scroll.</p>
     <div class="proc">
       <div class="col">
         <div class="node"><code>Screencast</code><small>set_crop(region) · latest() · no cursor</small></div>
@@ -758,8 +761,8 @@
     <div class="tbl"><table>
       <tr><th>Need</th><th>Reused</th><th>New</th></tr>
       <tr><td>Live frames of the region</td><td><code>CaptureBackend::screencast</code>, <code>Screencast::set_crop</code> / <code>latest</code>, the cast-size mapping of <code>record_cast_ready</code></td><td>A cast option without the cursor. The cursor sits over the page and changes between frames, so it must not be stitched in (table below)</td></tr>
-      <tr><td>Area selection on live screens</td><td>Recording's Select phase: <code>RegionSelect</code> per screen, windows listed at the start (<code>AppController::windows</code>), one screen only</td><td>The 40 px rule and the scroll-area highlight (below)</td></tr>
-      <tr><td>Input reaches the app</td><td>Recording's input regions: layer-shell input region, SHAPE input shape on X11, the click-through overlay on Windows (<a href="../03-windows/index.html">03-windows §05</a>)</td><td>The preview panel is a second input region beside the toolbar</td></tr>
+      <tr><td>Area selection on live screens</td><td>Recording's Select phase, now shared as <code>LiveSelect</code> (<code>live_select.rs</code>): <code>RegionSelect</code> per screen, windows listed at the start (<code>AppController::windows</code>), one screen only</td><td>A click (or a drag under 40 px) takes the window under it; on the bare desktop it is refused (below)</td></tr>
+      <tr><td>Input reaches the app</td><td>Recording's input regions: layer-shell input region, SHAPE input shape on X11, the click-through overlay on Windows (<a href="../03-windows/index.html">03-windows §05</a>)</td><td>None: only the toolbar takes the pointer; the preview panel is for looking</td></tr>
       <tr><td>Output</td><td><code>Capture::Image { path: None, frame }</code> through <code>captures.rs</code>, exactly as the capture tool hands one over: <i>Enter key does</i>, Quick access, History (kind Screenshot)</td><td>None: a stitched image is an ordinary screenshot</td></tr>
       <tr><td>Starting</td><td><code>Command::Capture(Some(mode))</code>, shortcuts, CLI, D-Bus, tray</td><td><code>Mode::Scroll</code> (<code>recap scroll</code>); <code>ShortcutAction::ScrollingCapture</code> (<kbd>Super+Shift+S</kbd>); a tray item after Screenshot; <kbd>Ctrl+L</kbd> in the capture tool. The Capture menu's cards are a QML list, so it stays at four</td></tr>
     </table></div>
@@ -767,10 +770,10 @@
     <h4>Overlay and session</h4>
     <ul>
       <li><b>State:</b> <code>OverlayState::Scroll</code> holding a <code>ScrollSession</code> (<code>recap-app/src/scrolling.rs</code>, pure logic like <code>recording.rs</code>). Phases: <code>Starting</code> (asking for the cast) → <code>Select</code> → <code>Capturing</code> → <code>Finishing</code> (the image is being put together and handed to <code>captures.rs</code>).</li>
-      <li><b>From the capture tool</b> (<kbd>Ctrl+L</kbd>): the region chosen on the frozen screen goes with it. The frozen desktop is dropped, the cast starts, and the session goes from <code>Starting</code> to <code>Capturing</code> without <code>Select</code>. A region that turns out not to scroll falls back to the whole window under it, with a toast (FEATURES › 09).</li>
+      <li><b>From the capture tool</b> (<kbd>Ctrl+L</kbd>): the region chosen on the frozen screen goes with it, scaled to the cast's resolution. The cast starts, and the session goes from <code>Starting</code> to <code>Capturing</code> without <code>Select</code> (or to <code>Select</code> if that screen was not shared). The frozen desktop stays until the overlay closes, as when recording: the cast layout is worked out from it. A region that does not scroll is not replaced; after five seconds without movement a toast says "Nothing scrolls there".</li>
       <li><b>Live screens:</b> like recording, Quick access and History stay hidden, and nothing else is frozen.</li>
       <li><b>Keyboard:</b> while capturing, the app under the region must keep the keyboard so <kbd>↑</kbd> <kbd>PgDn</kbd> <kbd>Space</kbd> scroll it. The overlay therefore takes no keyboard focus, and the toolbar takes keys only after a click, like the recording control bar. <kbd>Enter</kbd>, <kbd>Esc</kbd> and <kbd>Ctrl+C</kbd> / <kbd>S</kbd> / <kbd>E</kbd> work once the toolbar has been clicked. Pressing the Scrolling capture shortcut again while capturing does <b>Done</b>, the way the tray's Stop recording ends a recording (§10).</li>
-      <li><b>Keeping Recap out of the frames.</b> On Wayland and X11 the cast contains the overlay itself, so nothing is drawn <em>inside</em> the region while capturing: the marching outline goes just outside it, the toolbar and preview beside it, and the dim only outside. The mockup tints the fixed header inside the region; that marker moves to the outline instead (§10). On X11 without a compositing manager, only the outline, toolbar and preview are drawn, as when recording. On Windows the overlay windows are already left out of captures (<code>WDA_EXCLUDEFROMCAPTURE</code>).</li>
+      <li><b>Keeping Recap out of the frames.</b> On Wayland and X11 the cast contains the overlay itself, so nothing is drawn <em>inside</em> the region while capturing: the marching outline goes just outside it, the toolbar and preview beside it, and the dim only outside. The mockup tints the fixed header inside the region; here the header is marked by ticks on both sides of the outline, and the size tag says "header kept once" (§10). On X11 without a compositing manager, only the outline, toolbar and preview are drawn, as when recording. On Windows the overlay windows are already left out of captures (<code>WDA_EXCLUDEFROMCAPTURE</code>).</li>
     </ul>
 
     <h4>Stitching: <code>recap-stitch</code></h4>
@@ -783,39 +786,41 @@
     <span class="k">pub fn</span> restart(&amp;<span class="k">mut</span> self, frame: &amp;<span class="t">VideoFrame</span>);     <span class="c">// Start over</span>
     <span class="k">pub fn</span> status(&amp;self) -&gt; <span class="t">Status</span>;    <span class="c">// size, header rows, gaps, where the last frame sits</span>
     <span class="k">pub fn</span> preview(&amp;self, max: <span class="t">PxSize</span>) -&gt; <span class="t">Frame</span>;   <span class="c">// scaled copy for the panel</span>
-    <span class="k">pub fn</span> finish(self) -&gt; <span class="t">Frame</span>;     <span class="c">// header + the segment holding the start</span>
+    <span class="k">pub fn</span> finish(&amp;self) -&gt; <span class="t">Frame</span>;    <span class="c">// header + the segment holding the start + footer</span>
 }</pre>
     <ol>
-      <li><b>Row signatures.</b> Each row of a frame becomes a 64-bit hash of its pixels, plus a flag for rows of one flat colour. Matching compares hashes, not pixels.</li>
-      <li><b>Fixed rows.</b> When the middle of the region moves but rows at its top stay identical, those rows are the fixed header. They are kept once, from the first frame, and left out of matching. Fixed rows at the bottom (a page footer bar) are treated the same way and kept once at the bottom. Until the page first moves, nothing is assumed fixed.</li>
-      <li><b>Offset.</b> The new frame's moving rows are matched against the image near the last frame's position: the vertical shift with the most equal row hashes over at least 24 px of overlap. Flat rows are not counted, so blank margins never cause a match, and a shift is only taken when no other shift scores almost as well. Trying the last shift first makes steady scrolling cheap. Matching against the stitched image rather than only the previous frame is what makes scrolling back up harmless.</li>
+      <li><b>Row profiles.</b> Real casts are not pixel-exact: fractional scaling resamples text as it scrolls, streams dither, and whatever is under the pointer lights up. So rows are never compared for equality. Each row becomes 32 luminance averages across its width (every other column sampled), plus a flag for rows without detail. The rightmost 24 columns are left out, so a moving scroll bar does not break matches.</li>
+      <li><b>Fixed rows.</b> When the middle of the region moves but rows at its top stay the same (within noise), those rows are the fixed header. They are kept once, from the first frame, and left out of matching. Fixed rows at the bottom (a page footer bar) are treated the same way and kept once at the bottom. Until the page first moves, nothing is assumed fixed.</li>
+      <li><b>Offset, coarse.</b> The frame's moving rows and the image are reduced to four column profiles, averaged over blocks of rows (about 128 blocks per frame), and every shift (in block steps) is scored by normalized cross-correlation, which ignores brightness changes and noise. The best six peaks are candidates. Shifts within one frame height of the last position are searched first; the whole image only if nothing fits there.</li>
+      <li><b>Offset, fine.</b> Each candidate and the shifts around it are checked row by row: the mean profile distance over at least 24 rows of overlap, leaving out the worst fifth (a caret, a hover highlight). Rows without detail on both sides do not count, so blank margins never cause a match. A shift is taken when it is close enough and no other place (more than 2 rows away) fits almost as well; between equals, the last position wins, and with no last position it is a gap rather than a guess. Matching against the stitched image rather than only the previous frame is what makes scrolling back up harmless. A 1600 × 1000 region costs about 8 ms per frame.</li>
       <li><b>Extending.</b> Rows outside the image are added above or below. Rows already there are kept as first seen, so content that changes in place (a blinking caret, a GIF) does not churn the image.</li>
       <li><b>Gaps.</b> A frame that matches nowhere starts a new segment. A segment's place is not known, only that it follows the direction of the last scroll, so the preview shows the gap as a band of fixed height. Segments merge when a frame overlaps two of them. <code>finish</code> keeps the segment holding the start (FEATURES › 09 › Gaps).</li>
-      <li><b>Storage.</b> Rows are kept in chunks, so adding at the top costs no copy; <code>finish</code> joins them into one <code>Frame</code>. At the 20,000 px limit, a 2560 px wide region is about 200 MB.</li>
+      <li><b>Storage.</b> Rows are kept in a <code>VecDeque</code> per segment, so adding at the top costs no copy; <code>finish</code> joins them into one <code>Frame</code>. At the 20,000 px limit, a 2560 px wide region is about 200 MB. The crate is built with <code>opt-level = 3</code> in dev builds too, since it profiles and matches every frame.</li>
     </ol>
-    <p>The <code>Stitcher</code> runs on a thread of its own. It takes <code>Screencast::latest()</code> about 30 times a second and skips frames when it falls behind (only the newest counts). It sends the GUI a <code>Status</code> and a fresh preview at most 10 times a second through <code>CxxQtThread::queue</code>.</p>
+    <p>The <code>Stitcher</code> runs on a thread of its own (<code>scroll_worker.rs</code>, no Qt). It takes <code>Screencast::latest()</code> about 30 times a second, skips a frame it has already seen, and drops frames when it falls behind (only the newest counts). It sends the GUI a <code>Status</code> and a fresh preview at most 10 times a second through <code>CxxQtThread::queue</code>, plus events: end of page, Auto-scroll stopped, limit, gap, not moving. Commands go the other way over a channel: Start over, Auto-scroll on/off, Finish. Updates from a thread that was stopped (Esc) are dropped by a generation number. The preview is drawn by the <code>ScrollPreview</code> item (<code>bridge/scroll_preview.rs</code>).</p>
 
     <h4>The scroll area</h4>
-    <p>FEATURES › 09 highlights a window's <em>scroll area</em> (the content below its toolbars) before anything has scrolled, and clips a drag to it. No window source knows that, so the first version uses what Recap already has: hovering highlights the whole window (the same list as snapping), and a dragged region is used as drawn. The fixed-row detection above then removes toolbars inside the region on its own, as soon as the page moves. "Nothing scrolls there" is shown when the page has not moved after a few seconds, not up front. Asking the app through accessibility (AT-SPI on Linux, UI Automation on Windows) could find the real scroll area later (§10).</p>
+    <p>FEATURES › 09 highlights a window's <em>scroll area</em> (the content below its toolbars) before anything has scrolled, and clips a drag to it. No window source knows that, so the first version uses what Recap already has: hovering highlights the whole window (the same list as snapping), and a dragged region is used as drawn. The fixed-row detection above then removes toolbars inside the region on its own, as soon as the page moves. "Nothing scrolls there" is shown when the page has not moved after five seconds, not up front; a click on the bare desktop (which would select the whole screen) is refused with it at once. Asking the app through accessibility (AT-SPI on Linux, UI Automation on Windows) could find the real scroll area later (§10).</p>
 
     <h4>Per platform</h4>
     <div class="tbl"><table>
       <tr><th>Platform</th><th>Frames</th><th>Cursor left out</th><th>Auto-scroll input</th></tr>
-      <tr><td>Wayland (portal; the kwin backend casts through the portal too)</td><td>ScreenCast portal + PipeWire, as for recording; the restore token (<code>PersistMode::ExplicitlyRevoked</code>) avoids asking every time</td><td><code>CursorMode::HIDDEN</code> instead of <code>EMBEDDED</code></td><td>RemoteDesktop portal (pointer axis), started together with the cast so there is one dialog; offered by KDE and GNOME. Where it is missing (wlroots portals), Auto-scroll is hidden</td></tr>
+      <tr><td>Wayland (portal; the kwin backend casts through the portal too)</td><td>ScreenCast portal + PipeWire, as for recording; the restore token (<code>PersistMode::ExplicitlyRevoked</code>) avoids asking every time</td><td><code>CursorMode::HIDDEN</code> instead of <code>EMBEDDED</code></td><td>RemoteDesktop portal (pointer axis), started together with the cast so there is one dialog; offered by KDE and GNOME. Where it is missing (wlroots portals) or refused, the cast runs without it and Auto-scroll is disabled, with a tooltip saying why</td></tr>
       <tr><td>X11</td><td>MIT-SHM grab of the region per frame</td><td>Skip the XFixes cursor blend</td><td>XTest (wheel buttons 4/5; <code>x11rb</code> feature <code>xtest</code>)</td></tr>
       <tr><td>Windows</td><td>Desktop Duplication</td><td>Skip <code>Canvas::draw_cursor</code></td><td><code>SendInput</code> with <code>MOUSEEVENTF_WHEEL</code></td></tr>
-      <tr><td>test</td><td>A long synthetic page with a fixed header that scrolls on request</td><td>No cursor</td><td>Scrolls the synthetic page</td></tr>
+      <tr><td>test</td><td>The Browser window of the test desktop shows a long synthetic page (five screens) that scrolls under the wheel; the Terminal over it stays put</td><td>No cursor</td><td>Scrolls the synthetic page</td></tr>
     </table></div>
     <ul>
-      <li><b>Auto-scroll</b> is an <code>AutoScroll</code> trait next to <code>Screencast</code> in <code>recap-capture</code>, returned by the backend when it can send input. A wheel event goes to whatever is under the pointer, so Auto-scroll first moves the pointer into the region. It stops at <b>Stop</b>, or when the page has not moved for half a second after a step ("Reached the end of the page"). Recap cannot see the user's own wheel over another app on Wayland, so "scrolling by hand ends it" is detected only as motion it did not cause (§10).</li>
+      <li><b>Auto-scroll</b> is an <code>AutoScroll</code> trait next to <code>Screencast</code> in <code>recap-capture</code>, returned by <code>Screencast::auto_scroll</code> when the cast can send input (<code>CastOptions::SCROLL</code> asks for it). A wheel event goes to whatever is under the pointer, so each step first moves the pointer to the middle of the region. Pacing is <code>AutoPace</code> in <code>scrolling.rs</code>: one notch, then the next only once the page has been seen to move (at most every 110 ms). It stops at <b>Stop</b>, at the size limit, or when a notch has not moved the page for half a second ("Reached the end of the page"). Recap cannot see the user's own wheel over another app on Wayland, so "scrolling by hand ends it" is detected as the page moving up, which Auto-scroll never does (§10).</li>
       <li><b>Flatpak:</b> no new permissions; the RemoteDesktop portal needs none.</li>
     </ul>
 
     <h4>Tests</h4>
     <ul>
-      <li><code>recap-stitch</code>: a long synthetic page cut into frames at chosen shifts: down and up, exactly 24 px of overlap and one less, a fixed header and footer, blank margins, a blinking caret, a gap that later closes, a gap at <code>finish</code>, the 20,000 px limit.</li>
-      <li><code>scrolling.rs</code>: phases and <kbd>Esc</kbd>, like <code>recording.rs</code>.</li>
-      <li>A <code>--grab scroll</code> scene in CI with the test backend, scrolling the synthetic page, and an <code>x11_live</code> test that scrolls a real window through XTest under <code>Xvfb</code>.</li>
+      <li><code>recap-stitch</code>: a long synthetic page cut into frames at chosen shifts: down and up, exactly 24 px of overlap and one less, a fixed header and footer, blank margins, a blinking caret, a gap that later closes, a gap at <code>finish</code>, the 20,000 px limit. And frames like a real cast: a text page resampled at fractional scroll positions (1.25× scaling), noise in every frame, a hover highlight under the pointer, fast scrolling back up, a jump past the frame; the image is checked for drift against the page.</li>
+      <li><code>scrolling.rs</code> and <code>controller.rs</code>: phases, the carried region, <kbd>Esc</kbd>, Auto-scroll pacing. <code>scroll_worker.rs</code>: Auto-scroll runs a fake page to its end and the image is the whole page.</li>
+      <li><code>--grab scroll</code> and <code>--grab scroll-tool</code> scenes in CI with the test backend: choose the Browser page (directly, or in the capture tool and <kbd>Ctrl+L</kbd>), Auto-scroll it to the end, render, save.</li>
+      <li>Not yet: an <code>x11_live</code> test that scrolls a real window through XTest under <code>Xvfb</code>, and a check of the RemoteDesktop path on a live KDE or GNOME session. The Windows code is built only by the Windows CI.</li>
     </ul>
   </section>
 
@@ -844,7 +849,7 @@
       <div class="flow"><b>Screenshot side exits</b>
         <span class="st purple">Screenshot</span><span class="ev"><i>Ctrl+E</i> · open Editor window</span><span class="st">Idle</span>
         <span class="st purple">Screenshot</span><span class="ev"><i>Ctrl+P</i> · open pinned window</span><span class="st">Idle</span>
-        <span class="st purple">Screenshot</span><span class="ev"><i>Ctrl+L</i> · unfreeze, keep the region <i>(planned)</i></span><span class="st purple">Scroll</span>
+        <span class="st purple">Screenshot</span><span class="ev"><i>Ctrl+L</i> · unfreeze, keep the region</span><span class="st purple">Scroll</span>
         <span class="st purple">Screenshot</span><span class="ev"><i>Esc</i> at region select</span><span class="st purple">Menu</span>
       </div>
       <div class="flow"><b>Recording</b>
@@ -852,11 +857,11 @@
         <span class="st red">Record</span><span class="ev"><i>Stop</i> · add Quick access card</span><span class="st">Idle</span>
         <span class="st red">Record</span><span class="ev"><i>Esc</i> at area select (live screens: there is no frozen menu to go back to)</span><span class="st">Idle</span>
       </div>
-      <div class="flow"><b>Scrolling capture <i>(planned, §04 › <a href="#scrolling">Scrolling capture</a>)</i></b>
+      <div class="flow"><b>Scrolling capture <i>(§04 › <a href="#scrolling">Scrolling capture</a>)</i></b>
         <span class="st">Freezing</span><span class="ev"><i>shortcut / <code>recap scroll</code></i> · list windows, then unfreeze, start the screencast</span>
         <span class="st purple">Scroll</span><span class="ev"><i>Done / Copy / Save</i> · add Quick access card</span><span class="st">Idle</span>
         <span class="st purple">Scroll</span><span class="ev"><i>Ctrl+E</i> · open Editor window</span><span class="st">Idle</span>
-        <span class="st purple">Scroll</span><span class="ev"><i>Esc</i> at area select · freeze again (FEATURES › 09; §10)</span><span class="st">Freezing</span><span class="ev"><i>frozen</i></span><span class="st purple">Menu</span>
+        <span class="st purple">Scroll</span><span class="ev"><i>Esc</i> while capturing · back to area select; at area select · freeze again (FEATURES › 09; §10)</span><span class="st">Freezing</span><span class="ev"><i>frozen</i></span><span class="st purple">Menu</span>
       </div>
       <div class="flow"><b>In place</b>
         <span class="st purple">Menu</span><span class="ev"><i>3</i></span><span class="st blue">Ocr</span><span class="ev"><i>Esc</i></span><span class="st purple">Menu</span>
@@ -997,7 +1002,7 @@
       <li><div><b>Window snapping</b><span><code>WindowSource</code> with Sway and Hyprland IPC and the KWin script, mapped onto the frozen screens by <code>to_device</code>; parsers tested from recorded output, KWin checked live.</span></div></li>
       <li><div><b>Packaging</b><span><code>packaging/</code> (desktop files, D-Bus service, metainfo, icon); <code>nix/package.nix</code> with <code>default.nix</code> and <code>flake.nix</code>, <code>shell.nix</code> sharing its inputs; the Flatpak manifest with bundled ffmpeg, x264 and tesseract; <code>install.rs</code>, <code>RECAP_EXEC</code>, the Background portal for autostart and the unique-name tray in the sandbox; both built and smoke-tested in CI (§04 › Packaging).</span></div></li>
       <li><div><b>X11</b><span><code>X11Backend</code> (freeze, EWMH windows, screencast), override-redirect overlays with keyboard grab, <code>XGrabKey</code> shortcuts, Xvfb in CI.</span></div></li>
-      <li><div><b>Scrolling capture</b> <i>(planned)</i><span>In order: <code>recap-stitch</code> with its tests; the cast without a cursor and the test backend's scrolling page; <code>OverlayState::Scroll</code> with <code>scrolling.rs</code>, QML in <code>qml/scroll/</code>, the <code>--grab scroll</code> scene; entry from the capture tool, <code>recap scroll</code>, the shortcut and the tray; Auto-scroll last, per platform (§04 › <a href="#scrolling">Scrolling capture</a>).</span></div></li>
+      <li><div><b>Scrolling capture</b><span><code>recap-stitch</code> with its tests; casts without the cursor and with scroll input (<code>CastOptions</code>, <code>AutoScroll</code>: RemoteDesktop portal, XTest, <code>SendInput</code>) and the test backend's scrolling page; <code>OverlayState::Scroll</code> with <code>scrolling.rs</code>, the stitching thread, QML in <code>qml/scroll/</code>, the <code>--grab scroll</code> scenes; entry from the capture tool, <code>recap scroll</code>, the shortcut and the tray (§04 › <a href="#scrolling">Scrolling capture</a>).</span></div></li>
     </ol>
   </section>
 
@@ -1007,16 +1012,16 @@
     <p class="sub">Still open, then the ones settled since this page was written (checked against the code on 2026-12-12).</p>
     <ol class="q">
       <li><b>Target compositors.</b> Which desktops must work in v1 (KDE, GNOME, Sway, Hyprland)? Today: KDE freezes through KWin (the portal when KWin refuses), GNOME and Hyprland through the portal, X11 and Windows through their own backends. The wlroots backend is still marked “comes later” (<code>recap-capture/src/lib.rs</code>), so on Sway capture goes through xdg-desktop-portal-wlr; Recap binds Sway's shortcuts in the compositor (<code>shortcuts/</code>).</li>
-      <li><b>Scrolling capture: the scroll area.</b> FEATURES › 09 highlights a window's scroll area before anything scrolls, and refuses areas that don't scroll up front. Proposed: start with the whole window plus detected fixed rows, and refuse only after the page has not moved. Ask accessibility (AT-SPI, UI Automation) later if that is not good enough; AT-SPI gives window-relative positions on Wayland, so it would also need the window list. <span class="where">§04 › <a href="#scrolling">Scrolling capture</a></span></li>
-      <li><b>Scrolling capture: keys.</b> The page has to keep the keyboard while it is captured, so <kbd>Enter</kbd>, <kbd>Esc</kbd> and <kbd>Ctrl+C</kbd> reach Recap only after a click on the toolbar. Proposed: accept that, make the Scrolling capture shortcut do Done while capturing, and say so in FEATURES › 09. <span class="where">§04 › <a href="#scrolling">Scrolling capture</a></span></li>
-      <li><b>Scrolling capture: header marker.</b> The mockup tints the fixed header inside the region, but on Wayland and X11 anything drawn there ends up in the frames. Proposed: mark the header rows on the outline, outside the region, and change the mockup and FEATURES to match. <span class="where">§04 › <a href="#scrolling">Scrolling capture</a></span></li>
-      <li><b>Scrolling capture: <kbd>Esc</kbd> at area select.</b> FEATURES says back to the Capture menu, which means freezing the screens again; recording closes instead. Proposed: freeze again, as specified; the frozen desktop from before is gone either way. <span class="where">§05 › Overlay states</span></li>
-      <li><b>Scrolling capture: Auto-scroll on Wayland.</b> It needs the RemoteDesktop portal (one more permission in the same dialog as the cast), which the wlroots portals lack; there the button is hidden. "Scrolling by hand ends it" can only be guessed from motion Recap did not cause. Also open: a default shortcut on Windows, where <kbd>Super+Shift+S</kbd> belongs to Snipping Tool. <span class="where">§04 › <a href="#scrolling">Scrolling capture</a></span></li>
       <li><b>Where the packages are published.</b> Flathub (needs the metainfo, screenshots and a review of the permissions above) or a self-hosted Flatpak repo first; nixpkgs or the flake only. Also: which OCR languages beyond English go into the Flatpak (bundled, or one extension per language). <span class="where">§04 › <a href="#packaging">Packaging</a></span></li>
     </ol>
 
     <h3>Decided</h3>
     <ol class="q done">
+      <li><b>Scrolling capture: the scroll area.</b> As proposed: hovering highlights the whole window, a drag is used as drawn, fixed rows are found once the page moves, and "Nothing scrolls there" comes after five seconds without movement (at once for a click on the bare desktop). Accessibility (AT-SPI, UI Automation) is not used. <span class="where">§04 › <a href="#scrolling">Scrolling capture</a></span></li>
+      <li><b>Scrolling capture: keys.</b> As proposed: the page keeps the keyboard; <kbd>Enter</kbd>, <kbd>Esc</kbd>, <kbd>Ctrl+C</kbd> / <kbd>S</kbd> / <kbd>E</kbd> reach Recap after a click on the toolbar, and the Scrolling capture shortcut (or <code>recap scroll</code>) pressed again while capturing does Done. FEATURES › 09 says so. <span class="where"><code>OverlayWindow.qml</code>, <code>Main.qml</code> › <code>run</code></span></li>
+      <li><b>Scrolling capture: header marker.</b> As proposed: nothing is drawn inside the region; ticks on both sides of the outline mark where the fixed header ends, and the size tag says "header kept once". <span class="where"><code>ScrollMode.qml</code></span></li>
+      <li><b>Scrolling capture: <kbd>Esc</kbd> at area select.</b> As proposed: the overlay closes and the screens freeze again for the Capture menu (<code>EscapeOutcome::Refreeze</code>, after a short delay so the overlay is off the screen first). <kbd>Esc</kbd> while capturing goes back to area select. <span class="where"><code>controller.rs</code> › <code>escape</code></span></li>
+      <li><b>Scrolling capture: Auto-scroll on Wayland.</b> The cast asks for the RemoteDesktop portal in the same session (one dialog), and falls back to a plain cast where it is missing or refused; Auto-scroll is then disabled. Scrolling by hand is detected as the page moving up. No default shortcut on Windows, where <kbd>Super+Shift+S</kbd> belongs to Snipping Tool. <span class="where"><code>recap-capture</code> › <code>portal_cast.rs</code></span></li>
       <li><b>Sway in the Flatpak.</b> Built as proposed in milestone 13: no window snapping and no key binding there, because the Sway socket cannot be granted. Settings › Shortcuts keeps the recorder and shows the <code>bindsym</code> lines for the chosen keys, with Copy. <code>--filesystem=xdg-run</code> was not taken: it shares the whole runtime directory, and <code>swaymsg</code> would still be missing. <span class="where">§04 › <a href="#packaging">Packaging</a></span></li>
       <li><b>Window snapping on Wayland.</b> Accepted as proposed: Sway and Hyprland IPC, a KWin script on KDE, EWMH on X11, and off elsewhere (stock GNOME). Built for Sway, Hyprland and KDE in milestone 12; EWMH with X11 in milestone 14. <span class="where">§04 › <a href="#snapping">Window snapping</a></span></li>
       <li><b>X11 support.</b> In scope: an X11 capture backend, override-redirect overlays, and <code>XGrabKey</code> shortcuts when there is no portal. Wayland stays first. Built in milestone 14, with a fallback for X11 without a compositing manager. <span class="where">§04 › <a href="#x11">X11</a></span></li>

@@ -22,6 +22,7 @@ fn portal_id(action: ShortcutAction) -> &'static str {
         ShortcutAction::CaptureMenu => "capture-menu",
         ShortcutAction::Screenshot => "screenshot",
         ShortcutAction::Record => "record",
+        ShortcutAction::ScrollingCapture => "scrolling-capture",
         ShortcutAction::GrabText => "grab-text",
         ShortcutAction::PickColour => "pick-colour",
         ShortcutAction::History => "history",
@@ -422,6 +423,7 @@ mod tests {
                 "capture-menu",
                 "screenshot",
                 "record",
+                "scrolling-capture",
                 "grab-text",
                 "pick-colour",
                 "history"
@@ -469,6 +471,7 @@ mod tests {
     fn config_lines_for_the_flatpak() {
         let s = Shortcuts {
             record: None,
+            scrolling_capture: None,
             grab_text: None,
             pick_colour: None,
             history: None,

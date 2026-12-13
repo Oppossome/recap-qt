@@ -350,6 +350,8 @@ pub struct Shortcuts {
     #[serde(with = "unset_as_empty")]
     pub record: Option<String>,
     #[serde(with = "unset_as_empty")]
+    pub scrolling_capture: Option<String>,
+    #[serde(with = "unset_as_empty")]
     pub grab_text: Option<String>,
     #[serde(with = "unset_as_empty")]
     pub pick_colour: Option<String>,
@@ -363,6 +365,7 @@ impl Default for Shortcuts {
             capture_menu: Some("Print".into()),
             screenshot: Some("Shift+Print".into()),
             record: Some("Super+Shift+R".into()),
+            scrolling_capture: Some("Super+Shift+S".into()),
             grab_text: Some("Super+Shift+T".into()),
             pick_colour: Some("Super+Shift+C".into()),
             history: Some("Super+Shift+H".into()),
@@ -373,12 +376,14 @@ impl Default for Shortcuts {
 impl Shortcuts {
     /// The defaults on Windows (docs/03-windows §07). Windows keeps Win-key shortcuts for
     /// itself, and Snipping Tool or PowerToys hold most of the others, so Recap keeps to the
-    /// Print key and leaves Pick colour and History unset.
+    /// Print key and leaves Pick colour, History and Scrolling capture unset (Snipping Tool
+    /// holds `Win+Shift+S`).
     pub fn windows() -> Self {
         Self {
             capture_menu: Some("Print".into()),
             screenshot: Some("Shift+Print".into()),
             record: Some("Ctrl+Print".into()),
+            scrolling_capture: None,
             grab_text: Some("Ctrl+Shift+Print".into()),
             pick_colour: None,
             history: None,
@@ -393,16 +398,18 @@ pub enum ShortcutAction {
     CaptureMenu,
     Screenshot,
     Record,
+    ScrollingCapture,
     GrabText,
     PickColour,
     History,
 }
 
 impl ShortcutAction {
-    pub const ALL: [ShortcutAction; 6] = [
+    pub const ALL: [ShortcutAction; 7] = [
         ShortcutAction::CaptureMenu,
         ShortcutAction::Screenshot,
         ShortcutAction::Record,
+        ShortcutAction::ScrollingCapture,
         ShortcutAction::GrabText,
         ShortcutAction::PickColour,
         ShortcutAction::History,
@@ -413,6 +420,7 @@ impl ShortcutAction {
             ShortcutAction::CaptureMenu => "Open capture menu",
             ShortcutAction::Screenshot => "Screenshot",
             ShortcutAction::Record => "Record",
+            ShortcutAction::ScrollingCapture => "Scrolling capture",
             ShortcutAction::GrabText => "Grab text",
             ShortcutAction::PickColour => "Pick colour",
             ShortcutAction::History => "Open history",
@@ -434,6 +442,7 @@ impl Shortcuts {
             ShortcutAction::CaptureMenu => &self.capture_menu,
             ShortcutAction::Screenshot => &self.screenshot,
             ShortcutAction::Record => &self.record,
+            ShortcutAction::ScrollingCapture => &self.scrolling_capture,
             ShortcutAction::GrabText => &self.grab_text,
             ShortcutAction::PickColour => &self.pick_colour,
             ShortcutAction::History => &self.history,
@@ -445,6 +454,7 @@ impl Shortcuts {
             ShortcutAction::CaptureMenu => &mut self.capture_menu,
             ShortcutAction::Screenshot => &mut self.screenshot,
             ShortcutAction::Record => &mut self.record,
+            ShortcutAction::ScrollingCapture => &mut self.scrolling_capture,
             ShortcutAction::GrabText => &mut self.grab_text,
             ShortcutAction::PickColour => &mut self.pick_colour,
             ShortcutAction::History => &mut self.history,

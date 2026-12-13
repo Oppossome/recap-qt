@@ -134,6 +134,17 @@ impl PxRect {
             && other.bottom() <= self.bottom()
     }
 
+    /// Every coordinate multiplied by `k`, rounded (from one resolution to another).
+    pub fn scaled(&self, k: f64) -> PxRect {
+        let r = |v: f64| (v * k).round();
+        PxRect::new(
+            r(self.x as f64) as i32,
+            r(self.y as f64) as i32,
+            r(self.width as f64) as u32,
+            r(self.height as f64) as u32,
+        )
+    }
+
     /// The overlap of two rectangles, or `None` if they do not overlap.
     pub fn intersect(&self, other: &PxRect) -> Option<PxRect> {
         let x0 = self.x.max(other.x);
@@ -202,6 +213,14 @@ mod tests {
     fn round_even_rounds_down() {
         assert_eq!(PxSize::new(641, 479).round_even(), PxSize::new(640, 478));
         assert_eq!(PxSize::new(640, 480).round_even(), PxSize::new(640, 480));
+    }
+
+    #[test]
+    fn scaled_rounds_each_coordinate() {
+        assert_eq!(
+            PxRect::new(10, -3, 101, 50).scaled(1.5),
+            PxRect::new(15, -5, 152, 75)
+        );
     }
 
     #[test]

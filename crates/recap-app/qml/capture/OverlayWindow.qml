@@ -11,17 +11,24 @@ ApplicationWindow {
     required property int index
 
     readonly property bool recording: Overlay.state === "record"
+    readonly property bool scrolling: Overlay.state === "scroll"
+    // Scrolling capture after the area is chosen: over the live screen, keys after a click.
+    readonly property bool scrollingLive: scrolling && ["capturing", "finishing"].indexOf(Overlay.scrollPhase) >= 0
+    // Recording or scrolling capture, past choosing: input goes to the apps.
+    readonly property bool passThrough: recordingLive || scrollingLive
     // Recording: shared screens while choosing an area, then only the one being recorded.
     readonly property bool shown: ["menu", "screenshot", "ocr", "colour"].indexOf(Overlay.state) >= 0
         || (recording && ["select", "countdown"].indexOf(Overlay.recPhase) >= 0 && Overlay.isShared(index))
         || (recording && ["live", "paused", "saving"].indexOf(Overlay.recPhase) >= 0
             && Overlay.activeScreen === index)
+        || (scrolling && Overlay.scrollPhase === "select" && Overlay.isShared(index))
+        || (scrollingLive && Overlay.activeScreen === index)
     readonly property bool recordingLive: recording && ["live", "paused", "saving"].indexOf(Overlay.recPhase) >= 0
     readonly property bool isFocusScreen: Overlay.focusScreen === index
     // The frozen frame: not while recording, which happens over the live screen, except
     // where nothing composites translucent windows (X11 without a compositing manager):
     // there the area is chosen and counted down on the frozen screen.
-    readonly property bool frozenShown: !recording || (!Overlay.seeThrough && !recordingLive)
+    readonly property bool frozenShown: (!recording && !scrolling) || (!Overlay.seeThrough && !passThrough)
     // Everything is inside `page` so a dev grab (dev/GrabScene.qml) can render it.
     readonly property Item page: page
 
@@ -59,16 +66,16 @@ ApplicationWindow {
         if (layered) {
             // While recording, typing goes to the apps; the control bar takes the keyboard
             // only once clicked.
-            if (recordingLive) Overlay.setKeyboardMode(objectName, focused ? 2 : 0)
+            if (passThrough) Overlay.setKeyboardMode(objectName, focused ? 2 : 0)
             else Overlay.setKeyboard(objectName, focused)
-        } else if (focused && !recordingLive && Qt.platform.pluginName !== "offscreen") {
+        } else if (focused && !passThrough && Qt.platform.pluginName !== "offscreen") {
             raise()
             requestActivate()
         }
     }
     onShownChanged: activate()
     onIsFocusScreenChanged: activate()
-    onRecordingLiveChanged: activate()
+    onPassThroughChanged: activate()
 
     Item {
         id: page
@@ -119,6 +126,15 @@ ApplicationWindow {
             screenIndex: win.index
             windowName: win.objectName
             visible: win.recording
+            enabled: visible
+            onVisibleChanged: if (visible) forceActiveFocus()
+        }
+
+        ScrollMode {
+            anchors.fill: parent
+            screenIndex: win.index
+            windowName: win.objectName
+            visible: win.scrolling
             enabled: visible
             onVisibleChanged: if (visible) forceActiveFocus()
         }

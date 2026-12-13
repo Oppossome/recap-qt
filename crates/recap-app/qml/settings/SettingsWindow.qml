@@ -407,7 +407,8 @@ ApplicationWindow {
                             readonly property var descriptions: ({
                                 capture_menu: "Freezes the screens and shows the menu.",
                                 screenshot: "Skips the menu and goes straight to region select.",
-                                record: "Goes straight to recording area select."
+                                record: "Goes straight to recording area select.",
+                                scrolling_capture: "Goes straight to picking the area to scroll. Pressed again while capturing, it finishes."
                             })
                             model: win.choices.shortcuts.map(a => ({ k: a.v, l: a.l, d: descriptions[a.v] || "" }))
                             delegate: SettingsRow {

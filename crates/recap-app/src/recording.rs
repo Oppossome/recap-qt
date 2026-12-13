@@ -9,8 +9,10 @@
 //!   (menu)                                                         Stop ──▶ Saving ──▶ (idle)
 //! ```
 
-use recap_core::selection::{Phase, RegionSelect, SnapWindow};
+use recap_core::selection::SnapWindow;
 use recap_core::{PxPoint, PxRect, PxSize};
+
+use crate::live_select::LiveSelect;
 
 /// A drag smaller than this (logical px) falls back to the window under the pointer or the
 /// whole screen.
@@ -50,13 +52,9 @@ impl RecPhase {
 #[derive(Debug, Clone)]
 pub struct RecordSession {
     pub phase: RecPhase,
-    /// One per screen; `None` for screens that are not shared.
-    selects: Vec<Option<RegionSelect>>,
-    scales: Vec<f64>,
+    live: LiveSelect,
     /// The chosen area: screen and rectangle in its device pixels (even sizes).
     pub region: Option<(usize, PxRect)>,
-    /// The window under the pointer when the drag began (small drags fall back to it).
-    press_window: Option<PxRect>,
 }
 
 impl Default for RecordSession {
@@ -69,10 +67,8 @@ impl RecordSession {
     pub fn new() -> Self {
         Self {
             phase: RecPhase::Starting,
-            selects: Vec::new(),
-            scales: Vec::new(),
+            live: LiveSelect::default(),
             region: None,
-            press_window: None,
         }
     }
 
@@ -85,47 +81,19 @@ impl RecordSession {
         scales: &[f64],
         windows: Vec<Vec<SnapWindow>>,
     ) {
-        let mut windows = windows.into_iter();
-        self.selects = sizes
-            .iter()
-            .zip(scales)
-            .map(|(size, &scale)| {
-                let w = windows.next().unwrap_or_default();
-                size.map(|s| RegionSelect::new(PxRect::new(0, 0, s.width, s.height), scale, w))
-            })
-            .collect();
-        self.scales = scales.to_vec();
+        self.live = LiveSelect::new(sizes, scales, windows);
         self.region = None;
         self.phase = RecPhase::Select;
     }
 
-    /// Device pixels per logical pixel of a shared screen.
-    pub fn scale(&self, screen: usize) -> Option<f64> {
-        self.is_shared(screen)
-            .then(|| self.scales.get(screen).copied())
-            .flatten()
-    }
-
-    pub fn is_shared(&self, screen: usize) -> bool {
-        self.selects.get(screen).is_some_and(Option::is_some)
-    }
-
-    pub fn select(&self, screen: usize) -> Option<&RegionSelect> {
-        self.selects.get(screen)?.as_ref()
-    }
-
-    fn select_mut(&mut self, screen: usize) -> Option<&mut RegionSelect> {
-        self.selects.get_mut(screen)?.as_mut()
+    /// The live-screen selection.
+    pub fn live(&self) -> &LiveSelect {
+        &self.live
     }
 
     /// The screen with the area (chosen, or being dragged).
     pub fn active_screen(&self) -> Option<usize> {
-        if let Some((s, _)) = self.region {
-            return Some(s);
-        }
-        self.selects
-            .iter()
-            .position(|s| s.as_ref().is_some_and(|s| s.is_dragging()))
+        self.live.active_screen(self.region)
     }
 
     pub fn press(&mut self, screen: usize, p: PxPoint) {
@@ -135,15 +103,7 @@ impl RecordSession {
         if self.active_screen().is_some_and(|a| a != screen) {
             return;
         }
-        let window = self.select_mut(screen).and_then(|s| {
-            // Without a drag this only moves the pointer, so the hovered window is current.
-            s.motion(p);
-            s.hovered_window().map(|w| w.rect)
-        });
-        self.press_window = window;
-        if let Some(s) = self.select_mut(screen) {
-            s.press(p);
-        }
+        self.live.press(screen, p);
     }
 
     pub fn motion(&mut self, screen: usize, p: PxPoint) {
@@ -152,11 +112,7 @@ impl RecordSession {
         }
         match self.active_screen() {
             Some(a) if a != screen => {}
-            _ => {
-                if let Some(s) = self.select_mut(screen) {
-                    s.motion(p);
-                }
-            }
+            _ => self.live.motion(screen, p),
         }
     }
 
@@ -165,24 +121,15 @@ impl RecordSession {
         if self.phase != RecPhase::Select {
             return false;
         }
-        let scale = self.scales.get(screen).copied().unwrap_or(1.0);
-        let window = self.press_window;
-        let Some(s) = self.select_mut(screen) else {
+        let Some(d) = self.live.release(screen, p) else {
             return false;
         };
-        if !s.is_dragging() {
-            return false;
-        }
-        s.release(p);
-        let Some(mut rect) = s.selection().filter(|_| s.phase() == Phase::Edit) else {
-            return false;
-        };
-        let bounds = s.bounds();
         // Too small to be meant: the window that was under the pointer, or the screen.
-        let (min_w, min_h) = ((MIN_WIDTH * scale) as u32, (MIN_HEIGHT * scale) as u32);
-        if rect.width < min_w || rect.height < min_h {
-            rect = window.unwrap_or(bounds);
-        }
+        let rect = if d.is_small(MIN_WIDTH, MIN_HEIGHT) {
+            d.window.unwrap_or(d.bounds)
+        } else {
+            d.rect
+        };
         self.choose(screen, rect)
     }
 
@@ -191,7 +138,7 @@ impl RecordSession {
         if self.phase != RecPhase::Select {
             return false;
         }
-        let Some(bounds) = self.select(screen).map(RegionSelect::bounds) else {
+        let Some(bounds) = self.live.bounds(screen) else {
             return false;
         };
         self.choose(screen, bounds)
@@ -210,9 +157,7 @@ impl RecordSession {
     /// Back to choosing an area (Esc in the countdown, Discard).
     pub fn reselect(&mut self) {
         self.region = None;
-        for s in self.selects.iter_mut().flatten() {
-            s.reset();
-        }
+        self.live.reset();
         self.phase = RecPhase::Select;
     }
 }
@@ -270,7 +215,7 @@ mod tests {
         assert!(!drag(&mut r, 1, (10, 10), (200, 200)));
         assert!(!r.select_full(1));
         assert!(r.region.is_none());
-        assert!(r.is_shared(0) && !r.is_shared(1));
+        assert!(r.live().is_shared(0) && !r.live().is_shared(1));
     }
 
     #[test]

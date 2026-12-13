@@ -27,7 +27,9 @@ use recap_core::{Capture, Frame, FrozenDesktop, PxPoint, PxRect, PxSize};
 use recap_ocr::OcrResult;
 
 use crate::command::Mode;
+use crate::live_select::LiveSelect;
 use crate::recording::{RecPhase, RecordSession};
+use crate::scrolling::{ScrollPhase, ScrollSession};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayState {
@@ -41,6 +43,8 @@ pub enum OverlayState {
     Colour,
     /// Recording over the live screens (see [`RecordSession`] for its phases).
     Record,
+    /// Scrolling capture over the live screens (see [`ScrollSession`]).
+    Scroll,
 }
 
 impl OverlayState {
@@ -53,6 +57,7 @@ impl OverlayState {
             OverlayState::Ocr => "ocr",
             OverlayState::Colour => "colour",
             OverlayState::Record => "record",
+            OverlayState::Scroll => "scroll",
         }
     }
 }
@@ -92,6 +97,9 @@ pub enum EscapeOutcome {
     Cancelled,
     /// Recording: the recording is thrown away and the area chosen again.
     Discard,
+    /// Scrolling capture: area selection was left; freeze the screens again for the
+    /// Capture menu.
+    Refreeze,
     Ignored,
 }
 
@@ -108,6 +116,7 @@ enum Session {
     Ocr(OcrSelect),
     Colour,
     Record(RecordSession),
+    Scroll(ScrollSession),
 }
 
 impl Session {
@@ -120,6 +129,7 @@ impl Session {
             Session::Ocr(_) => OverlayState::Ocr,
             Session::Colour => OverlayState::Colour,
             Session::Record(_) => OverlayState::Record,
+            Session::Scroll(_) => OverlayState::Scroll,
         }
     }
 }
@@ -227,8 +237,8 @@ impl AppController {
                 .or(self.pointer_screen)
                 .unwrap_or(self.menu_screen),
             Session::Ocr(ocr) if ocr.rect.is_some() => ocr.screen,
-            Session::Record(r) => r
-                .active_screen()
+            Session::Record(_) | Session::Scroll(_) => self
+                .live_active_screen()
                 .or(self.pointer_screen)
                 .unwrap_or(self.menu_screen),
             Session::Ocr(_) | Session::Colour => self.pointer_screen.unwrap_or(self.menu_screen),
@@ -306,6 +316,7 @@ impl AppController {
             Mode::Ocr => Session::Ocr(self.new_ocr()),
             Mode::Colour => Session::Colour,
             Mode::Record => Session::Record(RecordSession::new()),
+            Mode::Scroll => Session::Scroll(ScrollSession::new()),
         };
         self.set_session(next);
         true
@@ -350,6 +361,22 @@ impl AppController {
                     EscapeOutcome::Discard
                 }
                 RecPhase::Saving => EscapeOutcome::Ignored,
+            },
+            Session::Scroll(scroll) => match scroll.phase {
+                ScrollPhase::Starting => {
+                    self.close();
+                    EscapeOutcome::Cancelled
+                }
+                // Back to the Capture menu, on screens frozen again (FEATURES › 09).
+                ScrollPhase::Select => {
+                    self.close();
+                    EscapeOutcome::Refreeze
+                }
+                ScrollPhase::Capturing => {
+                    scroll.reselect();
+                    EscapeOutcome::ReselectRegion
+                }
+                ScrollPhase::Finishing => EscapeOutcome::Ignored,
             },
             Session::Idle | Session::Freezing => EscapeOutcome::Ignored,
         }
@@ -548,46 +575,47 @@ impl AppController {
         }
     }
 
-    /// The screencast is running: `sizes[i]` is the frame size of screen `i`, `None` for
-    /// screens that are not shared. Windows are moved into each screen's pixels.
-    pub fn record_cast_ready(&mut self, sizes: &[Option<PxSize>]) {
+    /// What a selection on the live screens needs: for each screen in `sizes` (the cast's
+    /// frame sizes, `None` for screens that are not shared), its scale, its windows in its
+    /// own pixels, and how many cast pixels make one frozen pixel (the cast may have a
+    /// different resolution than the screenshot).
+    fn cast_layout(&self, sizes: &[Option<PxSize>]) -> CastLayout {
         let screens = self
             .desktop
             .as_ref()
             .map(|d| d.screens.clone())
             .unwrap_or_default();
-        let mut scales = Vec::new();
-        let mut windows = Vec::new();
+        let mut out = CastLayout::default();
         for (i, size) in sizes.iter().enumerate() {
             let Some(s) = screens.get(i) else {
-                scales.push(1.0);
-                windows.push(Vec::new());
+                out.scales.push(1.0);
+                out.windows.push(Vec::new());
+                out.cast_per_frozen.push(1.0);
                 continue;
             };
             let g = s.output.geometry;
-            // The cast may have a different resolution than the screenshot.
             let k = size.map_or(1.0, |sz| sz.width as f64 / g.width.max(1) as f64);
-            scales.push(s.output.scale.0 * k);
-            windows.push(
+            out.scales.push(s.output.scale.0 * k);
+            out.cast_per_frozen.push(k);
+            out.windows.push(
                 self.windows
                     .iter()
-                    .map(|w| {
-                        let r = w.rect.translated(-g.x, -g.y);
-                        SnapWindow {
-                            rect: PxRect::new(
-                                (r.x as f64 * k).round() as i32,
-                                (r.y as f64 * k).round() as i32,
-                                (r.width as f64 * k).round() as u32,
-                                (r.height as f64 * k).round() as u32,
-                            ),
-                            title: w.title.clone(),
-                        }
+                    .map(|w| SnapWindow {
+                        rect: w.rect.translated(-g.x, -g.y).scaled(k),
+                        title: w.title.clone(),
                     })
                     .collect(),
             );
         }
+        out
+    }
+
+    /// The screencast is running: `sizes[i]` is the frame size of screen `i`, `None` for
+    /// screens that are not shared. Windows are moved into each screen's pixels.
+    pub fn record_cast_ready(&mut self, sizes: &[Option<PxSize>]) {
+        let layout = self.cast_layout(sizes);
         if let Some(r) = self.record_mut() {
-            r.cast_ready(sizes, &scales, windows);
+            r.cast_ready(sizes, &layout.scales, layout.windows);
         }
     }
 
@@ -598,10 +626,79 @@ impl AppController {
         }
     }
 
-    /// Device pixels per logical pixel of the shared `screen`.
-    pub fn record_scale(&self, screen: usize) -> f64 {
-        self.record()
-            .and_then(|r| r.scale(screen))
+    // ----- Scrolling capture --------------------------------------------------------------
+
+    pub fn scroll(&self) -> Option<&ScrollSession> {
+        match &self.session {
+            Session::Scroll(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `None` once the overlay has moved on, so late results change nothing.
+    pub fn scroll_mut(&mut self) -> Option<&mut ScrollSession> {
+        match &mut self.session {
+            Session::Scroll(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `Ctrl+L` in the capture tool: scroll the chosen region (FEATURES › 09 › Starting).
+    /// False without one.
+    pub fn scroll_from_tool(&mut self) -> bool {
+        if self.state() != OverlayState::Screenshot {
+            return false;
+        }
+        let Some((screen, rect)) = self.chosen() else {
+            return false;
+        };
+        self.set_session(Session::Scroll(ScrollSession::carrying(screen, rect)));
+        true
+    }
+
+    /// The screencast for scrolling capture is running (see [`Self::record_cast_ready`]);
+    /// `can_auto`: it can turn the wheel.
+    pub fn scroll_cast_ready(&mut self, sizes: &[Option<PxSize>], can_auto: bool) {
+        let layout = self.cast_layout(sizes);
+        if let Some(s) = self.scroll_mut() {
+            s.cast_ready(
+                sizes,
+                &layout.scales,
+                layout.windows,
+                &layout.cast_per_frozen,
+                can_auto,
+            );
+        }
+    }
+
+    /// The screens could not be shared: back to the Capture menu (still frozen).
+    pub fn scroll_failed(&mut self) {
+        if self.state() == OverlayState::Scroll {
+            self.set_session(Session::Menu);
+        }
+    }
+
+    // ----- Both on the live screens -----------------------------------------------------
+
+    /// Recording or scrolling capture: the selection on the live screens and the area
+    /// chosen with it.
+    pub fn live(&self) -> Option<(&LiveSelect, Option<(usize, PxRect)>)> {
+        match &self.session {
+            Session::Record(r) => Some((r.live(), r.region)),
+            Session::Scroll(s) => Some((s.live(), s.region)),
+            _ => None,
+        }
+    }
+
+    /// Recording or scrolling capture: the screen with the area (chosen, or being dragged).
+    pub fn live_active_screen(&self) -> Option<usize> {
+        self.live().and_then(|(l, region)| l.active_screen(region))
+    }
+
+    /// Device pixels per logical pixel of `screen`: of the cast while on the live screens.
+    pub fn live_scale(&self, screen: usize) -> f64 {
+        self.live()
+            .and_then(|(l, _)| l.scale(screen))
             .unwrap_or_else(|| self.scale(screen))
     }
 
@@ -835,6 +932,14 @@ impl AppController {
 
 thread_local! {
     static CONTROLLER: RefCell<AppController> = RefCell::default();
+}
+
+/// See [`AppController::cast_layout`].
+#[derive(Default)]
+struct CastLayout {
+    scales: Vec<f64>,
+    windows: Vec<Vec<SnapWindow>>,
+    cast_per_frozen: Vec<f64>,
 }
 
 /// Run `f` with the controller. GUI thread only; do not call re-entrantly.
@@ -1297,7 +1402,9 @@ mod tests {
     fn recording_only_on_shared_screens() {
         let mut c = recording();
         assert!(!c.record_mut().unwrap().select_full(1));
-        assert!(c.record().unwrap().is_shared(0) && !c.record().unwrap().is_shared(1));
+        assert!(
+            c.record().unwrap().live().is_shared(0) && !c.record().unwrap().live().is_shared(1)
+        );
         c.record_mut().unwrap().select_full(0);
         assert_eq!(c.focus_screen(), 0);
     }
@@ -1316,5 +1423,64 @@ mod tests {
         c.record_mut().unwrap().select_full(0);
         c.record_mut().unwrap().phase = RecPhase::Saving;
         assert_eq!(c.escape(), EscapeOutcome::Ignored);
+    }
+
+    fn scrolling() -> AppController {
+        let mut c = in_mode(Mode::Scroll);
+        assert_eq!(c.scroll().unwrap().phase, ScrollPhase::Starting);
+        c.scroll_cast_ready(&[Some(PxSize::new(100, 80)), None], true);
+        assert_eq!(c.scroll().unwrap().phase, ScrollPhase::Select);
+        c
+    }
+
+    #[test]
+    fn scrolling_capture_esc_order() {
+        let mut c = scrolling();
+        let s = c.scroll_mut().unwrap();
+        s.press(0, PxPoint::new(10, 10));
+        s.motion(0, PxPoint::new(90, 70));
+        s.release(0, PxPoint::new(90, 70));
+        assert_eq!(c.scroll().unwrap().phase, ScrollPhase::Capturing);
+        assert_eq!(c.live().unwrap().1, Some((0, PxRect::new(10, 10, 80, 60))));
+        assert_eq!(c.focus_screen(), 0);
+        assert_eq!(
+            c.escape(),
+            EscapeOutcome::ReselectRegion,
+            "Esc while capturing"
+        );
+        assert_eq!(c.scroll().unwrap().phase, ScrollPhase::Select);
+        assert_eq!(c.escape(), EscapeOutcome::Refreeze, "Esc while choosing");
+        assert_eq!(c.state(), OverlayState::Idle);
+        assert!(c.desktop().is_none(), "frozen again from scratch");
+    }
+
+    #[test]
+    fn scrolling_capture_carries_the_capture_tool_region() {
+        let mut c = in_mode(Mode::Screenshot);
+        assert!(!c.scroll_from_tool(), "no region yet");
+        drag(&mut c, (20, 10), (80, 60));
+        assert!(c.scroll_from_tool());
+        assert_eq!(c.state(), OverlayState::Scroll);
+        // The cast has twice the resolution of the frozen screen.
+        c.scroll_cast_ready(&[Some(PxSize::new(200, 160)), None], false);
+        let s = c.scroll().unwrap();
+        assert_eq!(s.phase, ScrollPhase::Capturing);
+        assert_eq!(s.region, Some((0, PxRect::new(40, 20, 120, 100))));
+        assert!(!s.can_auto);
+        assert_eq!(c.live_scale(0), 2.0);
+    }
+
+    #[test]
+    fn refused_scrolling_capture_returns_to_the_menu() {
+        let mut c = in_mode(Mode::Scroll);
+        assert_eq!(
+            c.escape(),
+            EscapeOutcome::Cancelled,
+            "Esc while the portal asks"
+        );
+        let mut c = in_mode(Mode::Scroll);
+        c.scroll_failed();
+        assert_eq!(c.state(), OverlayState::Menu);
+        assert!(c.desktop().is_some(), "still frozen");
     }
 }

@@ -10,8 +10,10 @@
 //! | `win32::Win32Backend` (Windows) | GDI `BitBlt` of the virtual desktop | `EnumWindows` + DWM |
 //! | [`test_pattern::TestBackend`] (offscreen, CI, `RECAP_BACKEND=test`) | synthetic desktop | its fake windows |
 //!
-//! Recording reads live frames through [`CaptureBackend::screencast`]: the ScreenCast portal
-//! and PipeWire, X11 grabs, or a moving test pattern. The wlroots backend (wlr-screencopy, compositor
+//! Recording and scrolling capture read live frames through [`CaptureBackend::screencast`]:
+//! the ScreenCast portal and PipeWire, X11 grabs, Desktop Duplication, or the test desktop.
+//! Scrolling capture also turns the wheel ([`screencast::AutoScroll`]): the RemoteDesktop
+//! portal, XTest, `SendInput`, or the test desktop's page. The wlroots backend (wlr-screencopy, compositor
 //! IPC for windows) comes later. Window lists for snapping come from [`windows`], per desktop.
 
 #[cfg(target_os = "linux")]
@@ -103,11 +105,13 @@ pub trait CaptureBackend: Send + Sync {
         false
     }
 
-    /// Start reading the live screens for recording (04). May ask the user first (portal
-    /// dialog). Blocking: call it off the GUI thread. Dropping the result ends the cast.
+    /// Start reading the live screens for recording (04) or scrolling capture (09). May ask
+    /// the user first (portal dialog). Blocking: call it off the GUI thread. Dropping the
+    /// result ends the cast.
     fn screencast(
         &self,
         _screens: &[ScreenLayout],
+        _options: screencast::CastOptions,
     ) -> Result<Box<dyn screencast::Screencast>, CaptureError> {
         Err(CaptureError::Unsupported)
     }

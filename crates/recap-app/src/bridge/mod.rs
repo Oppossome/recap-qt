@@ -13,6 +13,7 @@ pub mod loupe;
 pub mod native;
 pub mod overlay;
 pub mod quick_access;
+pub mod scroll_preview;
 pub mod settings;
 pub mod trimmer;
 pub mod windows;

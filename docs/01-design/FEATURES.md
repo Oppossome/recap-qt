@@ -3,7 +3,7 @@
 This document lists every feature of Recap, screen by screen. It started from the HTML/JS mockups in this folder and is kept in step with the app: where the app and a mockup differ, this file describes the app.
 Use the mockups as the visual and behavioural reference, and this file as the checklist.
 
-Screens 01–08 are built. **09 Scrolling capture is planned:** it has a mockup and a spec, and nothing in the app yet.
+All nine screens are built.
 
 Recap is written for Linux first (Wayland, through xdg-desktop-portal and PipeWire). It also runs on X11 and on Windows. Where they behave differently this file says so; Windows is covered in full in [docs/03-windows](../03-windows/index.html).
 
@@ -17,7 +17,7 @@ Recap is written for Linux first (Wayland, through xdg-desktop-portal and PipeWi
 | 06 | [`06-video-trimmer.html`](06-video-trimmer.html) | Video trimmer & exporter |
 | 07 | [`07-settings.html`](07-settings.html) | Settings window |
 | 08 | [`08-history.html`](08-history.html) | History of past captures |
-| 09 | [`09-scrolling-capture.html`](09-scrolling-capture.html) | Scrolling capture of long pages *(planned)* |
+| 09 | [`09-scrolling-capture.html`](09-scrolling-capture.html) | Scrolling capture of long pages |
 | — | — | [Background service, tray & command line](#background-service-tray--command-line) |
 
 Shared code: `annotate.js` (annotation engine used by 02 and 03), `ui.js` (icons, toasts, helpers), `desktop.js` (fake desktop the overlays are drawn over), `shared.css`.
@@ -28,7 +28,7 @@ Shared code: `annotate.js` (annotation engine used by 02 and 03), `ui.js` (icons
 
 **Screenshot:** Capture menu → Capture & annotate → Quick access → Image editor
 
-**Long page** *(planned)***:** Capture & annotate → Scrolling capture → Quick access → Image editor
+**Long page:** Capture & annotate → Scrolling capture → Quick access → Image editor
 
 **Recording:** Capture menu → Recording → Quick access → Video trimmer
 
@@ -112,7 +112,7 @@ Full-screen overlay on the frozen screen.
 | Action | Shortcut | Behaviour |
 |--------|----------|-----------|
 | Open in editor | `Ctrl+E` | Flattens the image and opens it in 03 Image editor |
-| Scrolling capture *(planned)* | `Ctrl+L` | Unfreezes the screens and opens 09 Scrolling capture with the same region |
+| Scrolling capture | `Ctrl+L` | Unfreezes the screens and opens 09 Scrolling capture with the same region |
 | Pin to screen | `Ctrl+P` | Pins the image as a floating window at the same place, above other windows; drag to move, × to close ("Pinned — drag to move, × to close" shows on the first hover) |
 | **Done** (primary) | `Enter` | Does what Settings › Capture › *Enter key does* says (Copy, Save or Copy & save; Copy by default), then goes to Quick access |
 | Cancel | `Esc` | Back to region selection |
@@ -326,7 +326,7 @@ An app window: top bar, section list on the left, settings in the middle.
 | Section | Settings (default) |
 |---|---|
 | **General** | Launch at login (on) · Show in system tray (on; needs a panel with tray support, which stock GNOME lacks) · Toast notifications (on) |
-| **Shortcuts** | Global shortcuts: Open capture menu (`Print`), Screenshot (`Shift+Print`), Record (`Super+Shift+R`), Scrolling capture (`Super+Shift+S`, planned with 09), Grab text (`Super+Shift+T`), Pick colour (`Super+Shift+C`), Open history (`Super+Shift+H`). **On Windows:** `Print`, `Shift+Print`, `Ctrl+Print`, `Ctrl+Shift+Print`, with Pick colour and Open history not set (Windows keeps the Win-key shortcuts, and Snipping Tool or PowerToys hold most others) |
+| **Shortcuts** | Global shortcuts: Open capture menu (`Print`), Screenshot (`Shift+Print`), Record (`Super+Shift+R`), Scrolling capture (`Super+Shift+S`), Grab text (`Super+Shift+T`), Pick colour (`Super+Shift+C`), Open history (`Super+Shift+H`). **On Windows:** `Print`, `Shift+Print`, `Ctrl+Print`, `Ctrl+Shift+Print`, with Scrolling capture, Pick colour and Open history not set (Windows keeps the Win-key shortcuts, and Snipping Tool or PowerToys hold most others) |
 | **Capture** | Window snapping (on) · Crosshair guides (on) · Enter key does Copy / Save / Copy & save (Copy) |
 | **Annotation** | Starting tool (Arrow) · Starting colour, 9-colour palette (red) · Starting stroke Thin/Medium/Thick (Medium) · Remember last used (off) |
 | **Recording** | System audio (on) · Microphone (off) · Microphone device (System default) · Frame rate 30/60 (30) · Countdown before recording (on) |
@@ -404,48 +404,48 @@ A **bottom sheet** of past captures over the live desktop. Same cards as Quick a
 
 ---
 
-## 09 · Scrolling capture *(planned)*
-
-Not in the app yet: this section and the mockup are the spec.
+## 09 · Scrolling capture
 
 Captures content longer than the screen (a web page, a chat, a document) as one tall image. Unlike a screenshot, the screen is **live**: the user scrolls the app and Recap stitches each new frame onto the image.
 
 ### Starting
 - From Capture & annotate (02): **Scrolling capture** button (`Ctrl+L`) in the toolbar. The selected region is carried over and the screens unfreeze ("Screens unfrozen — scroll the page to capture more").
-- Global shortcut **Scrolling capture** (`Super+Shift+S`, Settings › Shortcuts) and `recap scroll` go straight to area selection. The tray menu gets a **Scrolling capture** item after Screenshot.
+- Global shortcut **Scrolling capture** (`Super+Shift+S`, Settings › Shortcuts; no default on Windows, where Snipping Tool owns it) and `recap scroll` go straight to area selection. The tray menu has a **Scrolling capture** item after Screenshot.
 - Not a card in the Capture menu (01): the menu stays at four modes.
+- Like recording, it asks to share the screens (on Wayland, the portal's dialog). Where Auto-scroll is possible it also asks to control the pointer, in the same dialog.
 
 ### Area selection
 - Hint bar: Scrolling capture · Drag over the part that scrolls · Click a window to use its whole scroll area · `Esc` cancel.
-- Hovering a window highlights its **scroll area** (the content below its toolbars) with a dashed outline and the label `Scroll area · <window title>`. A click selects it.
-- A dragged region is **clipped to the scroll area** it overlaps. It must reach at least 40 px into the part that scrolls; otherwise: "Nothing scrolls there — pick an area inside a scrollable window". A region from 02 that doesn't scroll falls back to the whole scroll area, with a toast.
-- `Esc` goes back to the Capture menu.
+- Hovering a window highlights it with a dashed outline and the label `Scroll area · <window title> · W × H`. A click selects the whole window; a toolbar or other fixed part inside it is found once the page moves (see Fixed headers).
+- A dragged region is used as drawn. A click (or a drag under 40 px) on the bare desktop is refused: "Nothing scrolls there — pick an area inside a scrollable window". The same toast shows if the page has not moved five seconds after capturing began.
+- `Esc` goes back to the Capture menu (the screens freeze again).
 
 ### Capturing
-- The region gets a **marching outline** (purple; red while there is a gap); the rest of the screen is dimmed. The label above shows the output size, `W × H` in device pixels, growing as you scroll.
-- The overlay is **click-through**: the mouse wheel, scroll bar and scroll keys (`↑` `↓` `PgUp` `PgDn` `Space` `Home` `End`) reach the app as usual.
-- Frames are grabbed about 30 times a second. A frame that overlaps the image (by at least 24 px) extends it, **up or down**, so scrolling back up is harmless.
-- **Fixed headers:** a header that stays put while the page scrolls is detected and kept **once** at the top, not repeated in every frame. It is tinted inside the region, and the label says "header kept once".
-- **Auto-scroll** button scrolls down at a steady speed until the end of the page, then stops ("Reached the end of the page"). Scrolling by hand, or **Stop**, ends it.
-- **Start over** (restart icon) throws away what was stitched and starts again from the current position.
+- The region gets a **marching outline** just outside it (purple; red while there is a gap); the rest of the screen is dimmed. Nothing is drawn inside the region, so Recap never ends up in the image. The label above shows the output size, `W × H` in device pixels, growing as you scroll.
+- The overlay is **click-through**: the mouse wheel, scroll bar and scroll keys (`↑` `↓` `PgUp` `PgDn` `Space` `Home` `End`) reach the app as usual. The pointer is left out of the frames.
+- **Keys:** the app keeps the keyboard. `Enter`, `Esc`, `Ctrl+C`, `Ctrl+S` and `Ctrl+E` reach Recap after a click on the toolbar. Pressing the Scrolling capture shortcut again (or `recap scroll`) while capturing does **Done**.
+- Frames are grabbed about 30 times a second. A frame that overlaps the image (by at least 24 px) extends it, **up or down**, so scrolling back up is harmless. Content that changes in place (a blinking caret) and a moving scroll bar do not disturb it.
+- **Fixed headers:** a header that stays put while the page scrolls is detected and kept **once** at the top, not repeated in every frame; a fixed footer is kept once at the bottom. Small marks on both sides of the outline show where the header ends, and the label says "header kept once".
+- **Auto-scroll** button scrolls down one wheel notch at a time, each once the page has moved, until the end of the page ("Reached the end of the page"). Scrolling up by hand, or **Stop**, ends it. Where the desktop does not let Recap scroll (a portal without remote desktop, or permission refused) the button is disabled and its tooltip says so.
+- **Start over** (restart icon) throws away what was stitched and starts again from the current position ("Started over from this point").
 - **Limit:** 20,000 px tall; stitching stops there ("Reached the 20,000 px limit").
 
 ### Gaps
 - Scrolling faster than one region-height between two frames (a hard fling, `End`) leaves rows that were never seen. The new frames are kept aside, the outline turns red, and the status reads "**Gap** — scrolled too fast. Scroll back up slowly to fill it".
 - Once frames connect the two parts, they merge and the warning clears.
-- Finishing with a gap keeps only the part that includes the starting point ("The part after the gap was left out").
+- Finishing with a gap keeps only the part that includes the starting point; the toast adds "the part after the gap was left out".
 
 ### Live preview
 - A glass panel beside the region (on whichever side has room) shows the stitched image shrunk to fit, growing as you scroll.
 - A purple frame marks what the region shows right now. Gaps are drawn as red dashed bands, and parts after a gap are dimmed.
-- Header: share of the page captured ("62% of page"). Footer: output size and how many times taller than wide it is.
+- Footer: output size and how many times taller than wide it is. (The mockup's "% of page" header is left out: Recap cannot know how long the page is.)
 
 ### Toolbar
 Under the region (above it when there is no room):
 
 | Item | Shortcut | Behaviour |
 |------|----------|-----------|
-| Status | — | "Scroll the page to capture more" → "Capturing · N px — keep scrolling" → "Reached the end · N px"; red when there is a gap |
+| Status | — | "Scroll the page to capture more" → "Capturing · N px — keep scrolling" (or "Auto-scrolling… N px") → "Reached the end · N px"; red when there is a gap |
 | Auto-scroll / Stop | — | See above |
 | Start over | — | See above |
 | Open in editor | `Ctrl+E` | Opens the stitched image in 03 Image editor |
@@ -472,6 +472,7 @@ Not a screen of its own: what keeps Recap ready and lets other programs and the 
 | `recap`, `recap capture` | Freeze the screens and open the capture menu |
 | `recap screenshot` | Straight to region select |
 | `recap record` | Straight to recording area select |
+| `recap scroll` | Straight to scrolling capture area select; while capturing, Done |
 | `recap text` | Grab text from a region |
 | `recap colour` | Pick a colour |
 | `recap history` | Show History |
@@ -487,7 +488,7 @@ The global shortcuts run the same commands.
 ### System tray
 - An icon in the panel while the service runs (Settings › General › Show in system tray). Needs a panel with tray support; stock GNOME has none.
 - Left or right click opens the menu; a middle click opens History.
-- **Menu:** Capture…, Screenshot, Record, Grab text, Pick colour (each with its shortcut) · History · Settings… · Quit Recap.
+- **Menu:** Capture…, Screenshot, Scrolling capture, Record, Grab text, Pick colour (each with its shortcut) · History · Settings… · Quit Recap.
 - **While recording:** **Stop recording** replaces the capture items, History is greyed out, and the tooltip shows "Recording · m:ss" (or "Recording paused · m:ss").
 
 ---

@@ -3,19 +3,27 @@
 //!
 //! The portal asks the user which screens to share the first time; the answer is kept as a
 //! restore token so later recordings start without asking. Each shared screen is a PipeWire
-//! stream, read on a thread of its own; the cursor is drawn into the frames.
+//! stream, read on a thread of its own; the cursor is drawn into the frames, except for
+//! scrolling capture.
+//!
+//! Scrolling capture also asks for the pointer, for Auto-scroll: the cast then runs inside a
+//! RemoteDesktop session, so one dialog covers both. Where that portal is missing (the
+//! wlroots portals) the cast is a plain one and Auto-scroll is not offered.
 
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ashpd::desktop::remote_desktop::{Axis, DeviceType, RemoteDesktop};
 use ashpd::desktop::screencast::{CursorMode, Screencast as Portal, SourceType, Stream};
 use ashpd::desktop::{PersistMode, ResponseError, Session};
 use pipewire as pw;
 use pw::spa;
-use recap_core::PxSize;
+use recap_core::{PxPoint, PxSize};
 
-use crate::screencast::{Crop, CropSink, PixelFormat, Screencast, VideoFrame};
+use crate::screencast::{
+    AutoScroll, CastOptions, Crop, CropSink, PixelFormat, Screencast, VideoFrame,
+};
 use crate::{CaptureError, ScreenLayout};
 
 /// Where the portal's restore token is kept.
@@ -23,12 +31,45 @@ fn token_path() -> PathBuf {
     recap_core::naming::data_dir().join("screencast-token")
 }
 
+/// The same for casts that come with the pointer (scrolling capture).
+fn remote_token_path() -> PathBuf {
+    recap_core::naming::data_dir().join("remote-desktop-token")
+}
+
+fn keep_token(path: PathBuf, token: Option<&str>) {
+    if let Some(t) = token
+        && let Err(e) = recap_core::fsutil::write_atomic(&path, t.as_bytes())
+    {
+        eprintln!("recap: could not keep the screencast permission: {e}");
+    }
+}
+
+fn portal_error(e: ashpd::Error) -> CaptureError {
+    match e {
+        ashpd::Error::Response(ResponseError::Cancelled) => CaptureError::Denied,
+        e => CaptureError::Portal(e.to_string()),
+    }
+}
+
+/// The pointer cursor mode for `options`: hidden when asked and offered.
+async fn cursor_mode(proxy: &Portal, options: CastOptions) -> CursorMode {
+    if !options.hide_cursor {
+        return CursorMode::EMBEDDED;
+    }
+    match proxy.available_cursor_modes().await {
+        Ok(modes) if modes.contains(CursorMode::HIDDEN) => CursorMode::HIDDEN,
+        _ => CursorMode::EMBEDDED,
+    }
+}
+
 /// A running portal screencast.
 pub struct PortalCast {
     sink: Arc<CropSink>,
     stop: Option<pw::channel::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// A plain cast's session; a cast with the pointer keeps its session in `input`.
     session: Option<Session<Portal>>,
+    input: Option<Arc<RemoteInput>>,
     runtime: tokio::runtime::Handle,
 }
 
@@ -41,6 +82,61 @@ impl Screencast for PortalCast {
     }
     fn latest(&self) -> Option<Arc<VideoFrame>> {
         self.sink.latest()
+    }
+    fn auto_scroll(&self) -> Option<Arc<dyn AutoScroll>> {
+        self.input.clone().map(|i| i as Arc<dyn AutoScroll>)
+    }
+}
+
+/// The pointer of a RemoteDesktop session: Auto-scroll on Wayland.
+struct RemoteInput {
+    proxy: RemoteDesktop,
+    /// Closed when the last user lets go.
+    session: Option<Session<RemoteDesktop>>,
+    /// Per screen: the PipeWire node showing it and that stream's logical size.
+    streams: Vec<Option<(u32, (i32, i32))>>,
+    sink: Arc<CropSink>,
+    runtime: tokio::runtime::Handle,
+}
+
+impl AutoScroll for RemoteInput {
+    fn scroll(&self, screen: usize, at: PxPoint, steps: i32) -> Result<(), CaptureError> {
+        let (Some(Some((node, logical))), Some(Some(size)), Some(session)) = (
+            self.streams.get(screen).copied(),
+            self.sink.sizes().get(screen).copied(),
+            self.session.as_ref(),
+        ) else {
+            return Ok(());
+        };
+        // The portal places the pointer in the stream's logical pixels.
+        let x = at.x as f64 * logical.0 as f64 / size.width.max(1) as f64;
+        let y = at.y as f64 * logical.1 as f64 / size.height.max(1) as f64;
+        self.runtime
+            .block_on(async {
+                self.proxy
+                    .notify_pointer_motion_absolute(session, node, x, y, Default::default())
+                    .await?;
+                self.proxy
+                    .notify_pointer_axis_discrete(
+                        session,
+                        Axis::Vertical,
+                        steps,
+                        Default::default(),
+                    )
+                    .await
+            })
+            .map_err(portal_error)
+    }
+}
+
+impl Drop for RemoteInput {
+    fn drop(&mut self) {
+        if let Some(session) = self.session.take() {
+            // Possibly on a runtime thread, where blocking is not allowed.
+            self.runtime.spawn(async move {
+                let _ = session.close().await;
+            });
+        }
     }
 }
 
@@ -89,19 +185,17 @@ fn match_streams(streams: &[Stream], screens: &[ScreenLayout]) -> Vec<(usize, u3
     out
 }
 
-async fn start_portal() -> Result<(Session<Portal>, Vec<Stream>, OwnedFd), CaptureError> {
-    let map = |e: ashpd::Error| match e {
-        ashpd::Error::Response(ResponseError::Cancelled) => CaptureError::Denied,
-        e => CaptureError::Portal(e.to_string()),
-    };
-    let proxy = Portal::new().await.map_err(map)?;
+async fn start_portal(
+    options: CastOptions,
+) -> Result<(Session<Portal>, Vec<Stream>, OwnedFd), CaptureError> {
+    let proxy = Portal::new().await.map_err(portal_error)?;
     let session = proxy
         .create_session(Default::default())
         .await
-        .map_err(map)?;
+        .map_err(portal_error)?;
     let token = std::fs::read_to_string(token_path()).ok();
     let options = ashpd::desktop::screencast::SelectSourcesOptions::default()
-        .set_cursor_mode(CursorMode::EMBEDDED)
+        .set_cursor_mode(cursor_mode(&proxy, options).await)
         .set_sources(SourceType::MONITOR)
         .set_multiple(true)
         .set_persist_mode(PersistMode::ExplicitlyRevoked)
@@ -110,31 +204,94 @@ async fn start_portal() -> Result<(Session<Portal>, Vec<Stream>, OwnedFd), Captu
         .select_sources(&session, options)
         .await
         .and_then(|r| r.response())
-        .map_err(map)?;
+        .map_err(portal_error)?;
     let streams = proxy
         .start(&session, None, Default::default())
         .await
         .and_then(|r| r.response())
-        .map_err(map)?;
-    if let Some(t) = streams.restore_token() {
-        let path = token_path();
-        if let Err(e) = recap_core::fsutil::write_atomic(&path, t.as_bytes()) {
-            eprintln!("recap: could not keep the screencast permission: {e}");
-        }
-    }
+        .map_err(portal_error)?;
+    keep_token(token_path(), streams.restore_token());
     let fd = proxy
         .open_pipe_wire_remote(&session, Default::default())
         .await
-        .map_err(map)?;
+        .map_err(portal_error)?;
     Ok((session, streams.streams().to_vec(), fd))
+}
+
+/// A cast inside a RemoteDesktop session, with the pointer. `Ok(None)` where the desktop
+/// has no such portal or it cannot move the pointer: then a plain cast is used.
+async fn start_remote(
+    options: CastOptions,
+) -> Result<Option<(RemoteDesktop, Session<RemoteDesktop>, Vec<Stream>, OwnedFd)>, CaptureError> {
+    let Ok(remote) = RemoteDesktop::new().await else {
+        return Ok(None);
+    };
+    match remote.available_device_types().await {
+        Ok(types) if types.contains(DeviceType::POINTER) => {}
+        _ => return Ok(None),
+    }
+    let cast = Portal::new().await.map_err(portal_error)?;
+    let session = remote
+        .create_session(Default::default())
+        .await
+        .map_err(portal_error)?;
+    let mut devices = ashpd::desktop::remote_desktop::SelectDevicesOptions::default()
+        .set_devices(DeviceType::POINTER);
+    // Restoring a remote session needs version 2; older portals ask each time.
+    let token = std::fs::read_to_string(remote_token_path()).ok();
+    if remote.version() >= 2 {
+        devices = devices
+            .set_persist_mode(PersistMode::ExplicitlyRevoked)
+            .set_restore_token(token.as_deref().map(str::trim));
+    }
+    remote
+        .select_devices(&session, devices)
+        .await
+        .and_then(|r| r.response())
+        .map_err(portal_error)?;
+    let sources = ashpd::desktop::screencast::SelectSourcesOptions::default()
+        .set_cursor_mode(cursor_mode(&cast, options).await)
+        .set_sources(SourceType::MONITOR)
+        .set_multiple(true);
+    cast.select_sources(&session, sources)
+        .await
+        .and_then(|r| r.response())
+        .map_err(portal_error)?;
+    let selected = remote
+        .start(&session, None, Default::default())
+        .await
+        .and_then(|r| r.response())
+        .map_err(portal_error)?;
+    keep_token(remote_token_path(), selected.restore_token());
+    let streams = selected.streams().to_vec();
+    let fd = cast
+        .open_pipe_wire_remote(&session, Default::default())
+        .await
+        .map_err(portal_error)?;
+    if !selected.devices().contains(DeviceType::POINTER) {
+        eprintln!("recap: the desktop did not allow the pointer: no Auto-scroll");
+    }
+    Ok(Some((remote, session, streams, fd)))
 }
 
 /// Ask the portal for the screens (may show its dialog) and start reading them.
 pub fn start(
     runtime: &tokio::runtime::Handle,
     screens: &[ScreenLayout],
+    options: CastOptions,
 ) -> Result<Box<dyn Screencast>, CaptureError> {
-    let (session, streams, fd) = runtime.block_on(start_portal())?;
+    let remote = if options.scroll_input {
+        runtime.block_on(start_remote(options))?
+    } else {
+        None
+    };
+    let (session, remote, streams, fd) = match remote {
+        Some((proxy, session, streams, fd)) => (None, Some((proxy, session)), streams, fd),
+        None => {
+            let (session, streams, fd) = runtime.block_on(start_portal(options))?;
+            (Some(session), None, streams, fd)
+        }
+    };
     let targets = match_streams(&streams, screens);
     if targets.is_empty() {
         return Err(CaptureError::Denied);
@@ -142,11 +299,12 @@ pub fn start(
     let sink = CropSink::new(screens.len());
     let (tx, rx) = pw::channel::channel::<()>();
     let thread_sink = sink.clone();
+    let thread_targets = targets.clone();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
     let thread = std::thread::Builder::new()
         .name("recap-screencast".into())
         .spawn(move || {
-            if let Err(e) = run(fd, targets, thread_sink, rx, &ready_tx) {
+            if let Err(e) = run(fd, thread_targets, thread_sink, rx, &ready_tx) {
                 let _ = ready_tx.send(Err(e.to_string()));
             }
         })
@@ -156,11 +314,29 @@ pub fn start(
         Ok(Err(e)) => return Err(CaptureError::Portal(format!("PipeWire: {e}"))),
         Err(_) => return Err(CaptureError::Portal("PipeWire thread ended".into())),
     }
+    let input = remote.map(|(proxy, session)| {
+        let mut per_screen = vec![None; screens.len()];
+        for &(screen, node) in &targets {
+            let size = streams
+                .iter()
+                .find(|s| s.pipe_wire_node_id() == node)
+                .and_then(Stream::size);
+            per_screen[screen] = size.map(|s| (node, s));
+        }
+        Arc::new(RemoteInput {
+            proxy,
+            session: Some(session),
+            streams: per_screen,
+            sink: sink.clone(),
+            runtime: runtime.clone(),
+        })
+    });
     Ok(Box::new(PortalCast {
         sink,
         stop: Some(tx),
         thread: Some(thread),
-        session: Some(session),
+        session,
+        input,
         runtime: runtime.clone(),
     }))
 }
