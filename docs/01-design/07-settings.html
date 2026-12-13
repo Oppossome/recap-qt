@@ -110,6 +110,8 @@
           <div class="ctl"><span class="clash-msg" data-icon="warn"><span></span></span><button class="keyrec" data-key="keys.shot"></button></div></div>
         <div class="row"><div class="lbl"><b>Record</b><small>Goes straight to recording area select.</small></div>
           <div class="ctl"><span class="clash-msg" data-icon="warn"><span></span></span><button class="keyrec" data-key="keys.record"></button></div></div>
+        <div class="row"><div class="lbl"><b>Scrolling capture</b><small>Planned. Goes straight to picking the area to scroll.</small></div>
+          <div class="ctl"><span class="clash-msg" data-icon="warn"><span></span></span><button class="keyrec" data-key="keys.scroll"></button></div></div>
         <div class="row"><div class="lbl"><b>Grab text</b></div>
           <div class="ctl"><span class="clash-msg" data-icon="warn"><span></span></span><button class="keyrec" data-key="keys.ocr"></button></div></div>
         <div class="row"><div class="lbl"><b>Pick colour</b></div>
@@ -117,7 +119,7 @@
         <div class="row"><div class="lbl"><b>Open history</b></div>
           <div class="ctl"><span class="clash-msg" data-icon="warn"><span></span></span><button class="keyrec" data-key="keys.history"></button></div></div>
       </div>
-      <p class="note"><span data-icon="info"></span>Click a shortcut, then press the new keys. <kbd>Backspace</kbd> clears it, <kbd>Esc</kbd> cancels. On GNOME and KDE the system asks you to confirm the change in its own dialog.</p>
+      <p class="note"><span data-icon="info"></span>Click a shortcut, then press the new keys. <kbd>Backspace</kbd> clears it, <kbd>Esc</kbd> cancels. Where the desktop manages shortcuts (KDE, GNOME, Hyprland), this page shows its keys and opens its shortcut settings instead.</p>
     </section>
 
     <section class="sec" id="capture" data-title="Capture" data-sec-icon="screenshot" style="--tint:#a99dff;--tint-bg:rgba(124,108,255,.18)">
@@ -126,7 +128,7 @@
           <div class="ctl"><label class="switch"><input type="checkbox" data-k="capture.snap"><i></i></label></div></div>
         <div class="row"><div class="lbl"><b>Crosshair guides</b></div>
           <div class="ctl"><label class="switch"><input type="checkbox" data-k="capture.guides"><i></i></label></div></div>
-        <div class="row"><div class="lbl"><b>Enter key does</b><small>The primary action in Capture &amp; annotate.</small></div>
+        <div class="row"><div class="lbl"><b>Enter key does</b><small>What Enter and Done do in Capture &amp; annotate and the Image editor.</small></div>
           <div class="ctl"><div class="seg" data-k="capture.enter"><button data-v="copy">Copy</button><button data-v="save">Save</button><button data-v="both">Copy &amp; save</button></div></div></div>
       </div>
     </section>
@@ -238,7 +240,7 @@
 <script>
 const DEFAULTS = {
   'general.autostart': true, 'general.tray': true, 'general.toasts': true,
-  'keys.menu': 'Print', 'keys.shot': 'Shift+Print', 'keys.record': 'Super+Shift+R', 'keys.ocr': 'Super+Shift+T', 'keys.color': 'Super+Shift+C', 'keys.history': 'Super+Shift+H',
+  'keys.menu': 'Print', 'keys.shot': 'Shift+Print', 'keys.record': 'Super+Shift+R', 'keys.scroll': 'Super+Shift+S', 'keys.ocr': 'Super+Shift+T', 'keys.color': 'Super+Shift+C', 'keys.history': 'Super+Shift+H',
   'capture.snap': true, 'capture.guides': true, 'capture.enter': 'copy',
   'annot.tool': 'arrow', 'annot.color': '#ff4d5e', 'annot.size': '4', 'annot.remember': false,
   'rec.sys': true, 'rec.mic': false, 'rec.micDevice': 'default', 'rec.fps': '30', 'rec.countdown': true,
@@ -250,7 +252,7 @@ const DEFAULTS = {
   'ocr.langs': ['eng'], 'color.format': 'hex',
   'history.limit': '50', 'history.keepCopied': true,
 };
-const KEY_LABELS = { 'keys.menu': 'Open capture menu', 'keys.shot': 'Screenshot', 'keys.record': 'Record', 'keys.ocr': 'Grab text', 'keys.color': 'Pick colour', 'keys.history': 'Open history' };
+const KEY_LABELS = { 'keys.menu': 'Open capture menu', 'keys.shot': 'Screenshot', 'keys.record': 'Record', 'keys.scroll': 'Scrolling capture', 'keys.ocr': 'Grab text', 'keys.color': 'Pick colour', 'keys.history': 'Open history' };
 const COLORS = ['#ff4d5e', '#ff9f1a', '#ffd23f', '#3ddc97', '#3fa7ff', '#a66bff', '#ff6fae', '#ffffff', '#111318'];
 const LANGS = [['eng', 'English'], ['deu', 'German'], ['fra', 'French'], ['spa', 'Spanish'], ['ita', 'Italian'], ['por', 'Portuguese'], ['jpn', 'Japanese'], ['chi_sim', 'Chinese (Simpl.)']];
 

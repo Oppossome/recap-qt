@@ -31,10 +31,10 @@
   <div id="tools"></div>
   <div class="sep"></div>
   <div class="actions">
+    <button class="ibtn" data-a="scroll" data-tip="Scrolling capture   Ctrl+L"></button>
     <button class="ibtn" data-a="editor" data-tip="Open in editor   Ctrl+E"></button>
     <button class="ibtn" data-a="pin" data-tip="Pin to screen   Ctrl+P"></button>
-    <button class="ibtn" data-a="save" data-tip="Save   Ctrl+S"></button>
-    <button class="btn primary" data-a="copy" data-tip="Copy   Enter / Ctrl+C"></button>
+    <button class="btn primary" data-a="done" data-tip="Done   Enter"></button>
     <button class="ibtn close" data-a="close" data-tip="Cancel   Esc"></button>
   </div>
 </div>
@@ -55,7 +55,7 @@ let sel = null, start = null, hoverWin = null, op = null, mouse = null;
 // Static markup that needs icons
 $('#hint').innerHTML = `<span>${UI.icon('screenshot')}<b>Screenshot</b></span><span>Drag to select</span><span>Click a window to snap</span><span><kbd>Space</kbd> full screen</span><span><kbd>Esc</kbd> cancel</span>`;
 const A = (a, ic, label = '') => { const b = $(`[data-a=${a}]`); b.innerHTML = UI.icon(ic) + label; };
-A('editor', 'edit'); A('pin', 'pin'); A('save', 'save'); A('copy', 'copy', 'Copy'); A('close', 'x');
+A('scroll', 'scroll'); A('editor', 'edit'); A('pin', 'pin'); A('done', 'check', 'Done'); A('close', 'x');
 
 function setup() {
   W = innerWidth; H = innerHeight;
@@ -248,7 +248,7 @@ function handoff(c) {
   UI.stash('recap:last', { kind: 'shot', src: thumbOf(c), w: c.width, h: c.height, name: `Screenshot ${UI.stamp()}.png` });
   setTimeout(() => { location.href = '05-quick-access.html?new=shot'; }, 1100);
 }
-async function copy() {
+async function copy({ quiet = false } = {}) {
   const c = flatten();
   let ok = false;
   try {
@@ -257,7 +257,15 @@ async function copy() {
     ok = true;
   } catch { /* clipboard blocked on file:// — still a mockup */ }
   UI.toast(ok ? `Copied ${c.width} × ${c.height} to clipboard` : `Copied ${c.width} × ${c.height} (clipboard blocked by browser)`);
-  handoff(c);
+  if (!quiet) handoff(c);
+}
+// Done / Enter: what Settings › Capture › Enter key does (Copy by default), then Quick access.
+// Ctrl+C and Ctrl+S do just one of them.
+async function done() {
+  const act = UI.enterAction();
+  if (act.copy && act.save) { await copy({ quiet: true }); save(); }
+  else if (act.save) save();
+  else copy();
 }
 function save() {
   const c = flatten();
@@ -273,6 +281,11 @@ function openEditor() {
   const ok = UI.stash('recap:edit', { src: c.toDataURL('image/png'), name: `Screenshot ${UI.stamp()}.png` })
     || UI.stash('recap:edit', { src: thumbOf(c, 1600), name: `Screenshot ${UI.stamp()}.png` });
   if (ok) location.href = '03-image-editor.html?from=capture';
+}
+// Scrolling capture needs the live screen: hand the region over (CSS px) and unfreeze.
+function scrolling() {
+  const r = [sel.x, sel.y, sel.w, sel.h].map((v) => Math.round(v / dpr)).join(',');
+  location.href = `09-scrolling-capture.html?r=${r}`;
 }
 function pin() {
   const c = flatten();
@@ -295,10 +308,11 @@ function pin() {
 
 $('#bar').addEventListener('click', (e) => {
   const a = e.target.closest('[data-a]')?.dataset.a;
-  if (a === 'copy') copy();
+  if (a === 'done') done();
   else if (a === 'save') save();
   else if (a === 'editor') openEditor();
   else if (a === 'pin') pin();
+  else if (a === 'scroll') scrolling();
   else if (a === 'close') resetSelect();
 });
 
@@ -313,10 +327,12 @@ window.addEventListener('keydown', (e) => {
   }
   if (phase === 'select' && e.key === ' ') { e.preventDefault(); sel = { x: 0, y: 0, w: cv.width, h: cv.height }; enterEdit(); return; }
   if (phase !== 'edit') return;
-  if (e.key === 'Enter' || (mod && k === 'c')) { e.preventDefault(); copy(); }
+  if (e.key === 'Enter') { e.preventDefault(); done(); }
+  else if (mod && k === 'c') { e.preventDefault(); copy(); }
   else if (mod && k === 's') { e.preventDefault(); save(); }
   else if (mod && k === 'e') { e.preventDefault(); openEditor(); }
   else if (mod && k === 'p') { e.preventDefault(); pin(); }
+  else if (mod && k === 'l') { e.preventDefault(); scrolling(); }
 });
 
 addEventListener('resize', setup);

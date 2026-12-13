@@ -1,7 +1,11 @@
-# Recap — Feature Specification (from UI mockups)
+# Recap — Feature Specification
 
-This document lists every feature shown in the HTML/JS mockups in this folder.
+This document lists every feature of Recap, screen by screen. It started from the HTML/JS mockups in this folder and is kept in step with the app: where the app and a mockup differ, this file describes the app.
 Use the mockups as the visual and behavioural reference, and this file as the checklist.
+
+Screens 01–08 are built. **09 Scrolling capture is planned:** it has a mockup and a spec, and nothing in the app yet.
+
+Recap is written for Linux first (Wayland, through xdg-desktop-portal and PipeWire). It also runs on X11 and on Windows. Where they behave differently this file says so; Windows is covered in full in [docs/03-windows](../03-windows/index.html).
 
 | # | Mockup | Screen |
 |---|--------|--------|
@@ -13,6 +17,8 @@ Use the mockups as the visual and behavioural reference, and this file as the ch
 | 06 | [`06-video-trimmer.html`](06-video-trimmer.html) | Video trimmer & exporter |
 | 07 | [`07-settings.html`](07-settings.html) | Settings window |
 | 08 | [`08-history.html`](08-history.html) | History of past captures |
+| 09 | [`09-scrolling-capture.html`](09-scrolling-capture.html) | Scrolling capture of long pages *(planned)* |
+| — | — | [Background service, tray & command line](#background-service-tray--command-line) |
 
 Shared code: `annotate.js` (annotation engine used by 02 and 03), `ui.js` (icons, toasts, helpers), `desktop.js` (fake desktop the overlays are drawn over), `shared.css`.
 
@@ -21,6 +27,8 @@ Shared code: `annotate.js` (annotation engine used by 02 and 03), `ui.js` (icons
 ## User flows
 
 **Screenshot:** Capture menu → Capture & annotate → Quick access → Image editor
+
+**Long page** *(planned)***:** Capture & annotate → Scrolling capture → Quick access → Image editor
 
 **Recording:** Capture menu → Recording → Quick access → Video trimmer
 
@@ -36,7 +44,7 @@ Shown when capture is triggered. All monitors are **frozen** (a still image of e
 
 ### Cancelling
 - No frozen-screen badge: the dimmed screens show that capture is active. The footer shows `Esc` cancel.
-- `Esc` cancels, unfreezes the screens and shows "Cancelled — screens unfrozen".
+- `Esc` cancels and unfreezes the screens. No toast: nothing is left on screen to show one.
 
 ### Capture modes
 Each card shows an icon, the mode name, a one-line description and its key.
@@ -65,13 +73,14 @@ Each card shows an icon, the mode name, a one-line description and its key.
   - Editable textarea with the text.
   - **Copy**, **Copy as one line** (newlines become spaces), **New area**.
   - Empty state: "No text found — Try a larger area, or one with readable text."
-- `Esc` returns to the menu.
+- `Esc` returns to the menu, also when Grab text was opened straight from its shortcut (the same goes for Pick colour).
 
 ### Pick colour
 - Hidden cursor; a small **crosshair** (open centre) marks the pixel being picked, also during fine aim. A **loupe**: 15×15 px area magnified to 154 px, with a pixel grid, the centre pixel outlined, and a swatch plus value label. The loupe flips to stay on screen.
 - **`Shift` = fine aim:** the cursor moves at ¼ speed.
 - **Click** copies the colour and adds it to a **recent picks** strip (up to 8, newest first). Clicking a swatch copies it again.
 - **Format switch:** HEX / RGB / HSL (changes both copied values and labels).
+- Hint bar: Pick colour · Click to copy · `Shift` fine aim · `Esc` done.
 - **Done** / `Esc` returns to the menu.
 
 ---
@@ -81,9 +90,9 @@ Each card shows an icon, the mode name, a one-line description and its key.
 Full-screen overlay on the frozen screen.
 
 ### Region selection
-- Hint bar: Drag to select · Click a window to snap · `Space` full screen · `Esc` cancel.
+- Hint bar: Drag to select · Click a window to snap · `Space` full screen · `Esc` cancel. "Click a window to snap" only shows when snapping is available.
 - **Crosshair guides** follow the cursor.
-- **Window snapping:** hovering highlights the window under the cursor with a dashed outline and a label showing `Window title · W × H`. Clicking (without dragging) selects it.
+- **Window snapping** (Settings › Capture, on by default; needs a desktop that lists its windows: KWin, Hyprland, Sway, EWMH window managers on X11, and Windows; not stock GNOME on Wayland): hovering highlights the window under the cursor with a dashed outline and a label showing `Window title · W × H`. Clicking (without dragging) selects it.
 - **Drag** to select a free region; a live `W × H` label is shown.
 - A click with no window under it, or a drag under 6 px, selects the **full screen**. `Space` also selects the full screen.
 - Everything outside the selection is dimmed.
@@ -103,13 +112,15 @@ Full-screen overlay on the frozen screen.
 | Action | Shortcut | Behaviour |
 |--------|----------|-----------|
 | Open in editor | `Ctrl+E` | Flattens the image and opens it in 03 Image editor |
-| Pin to screen | `Ctrl+P` | Pins the image as a floating window at the same place; drag to move, × to close |
+| Scrolling capture *(planned)* | `Ctrl+L` | Unfreezes the screens and opens 09 Scrolling capture with the same region |
+| Pin to screen | `Ctrl+P` | Pins the image as a floating window at the same place, above other windows; drag to move, × to close ("Pinned — drag to move, × to close" shows on the first hover) |
 | **Done** (primary) | `Enter` | Does what Settings › Capture › *Enter key does* says (Copy, Save or Copy & save; Copy by default), then goes to Quick access |
 | Cancel | `Esc` | Back to region selection |
 
 - Without a button: `Ctrl+C` copies PNG to clipboard ("Copied W × H") and `Ctrl+S` saves PNG to `~/Pictures/Recap/Screenshot <timestamp>.png`; both then go to Quick access.
 
-- `Esc` order: deselect the selected annotation → back to region select → back to Capture menu.
+- `Esc` order: cancel the text being typed, or deselect the selected annotation → back to region select → back to the Capture menu (also when Screenshot was opened straight from its shortcut).
+- `Delete` / `Backspace` removes the selected annotation. Undo `Ctrl+Z`, redo `Ctrl+Shift+Z` / `Ctrl+Y`.
 - Output: the region cropped from the frozen screen with annotations drawn on top, without selection handles.
 
 ---
@@ -120,8 +131,8 @@ A normal app window: top bar, tool rail on the left, canvas in the middle, Beaut
 
 ### Top bar
 - Brand ("Recap Editor"), file name and size.
-- **Open…** (file picker, images only), **Done** (primary, `Enter`): the composed image is copied and/or saved as Settings › Capture › *Enter key does* says, goes to Quick access, and the window closes.
-- Closing with unfinished changes asks: **Discard**, **Cancel**, **Done**.
+- **Settings** gear (`Ctrl+,`, opens Settings › Annotation), **Open…** (`Ctrl+O`; file picker, images only), **Done** (primary, `Enter`): the composed image is copied and/or saved as Settings › Capture › *Enter key does* says, goes to Quick access, and the window closes.
+- Closing (`Ctrl+W` or the window's ×) with changes that are not copied or saved asks "Close without finishing?" — "<name> has changes that are not copied or saved." — **Discard**, **Cancel**, **Done**. `Esc` dismisses the question.
 
 ### Loading images
 - Opens with the screenshot from the capture tool or Quick access.
@@ -165,10 +176,10 @@ Can be switched on and off; when off the controls are greyed out and the output 
 
 ## 04 · Recording
 
-Full-screen overlay on the **live** screen (not frozen).
+Full-screen overlay on the **live** screen (not frozen). On X11 without a compositing manager (bare i3 or Openbox) the area is chosen on the frozen screen instead, and while recording only the border and the control bar are drawn.
 
 ### Area selection
-- Hint bar: Drag an area or click a window · `Space` full screen · **System** / **Mic** audio toggles (values come from the Capture menu) · `Esc` cancel.
+- Hint bar: Drag an area or click a window ("Drag an area" where snapping is unavailable) · `Space` full screen · **System** / **Mic** audio toggles (values come from the Capture menu) · `Esc` cancel.
 - Crosshair guides, window snapping with title label, and dimmed outside, as in 02 but in red.
 - Regions smaller than 40×30 fall back to the hovered window or the full screen.
 - **Width and height are rounded to even numbers** (needed by the encoder).
@@ -196,7 +207,9 @@ Full-screen overlay on the **live** screen (not frozen).
 
 ## 05 · Quick access
 
-A floating stack of recent captures in the **bottom-left corner** of the screen, over the desktop.
+A floating stack of recent captures in the **bottom-left corner** (Settings › Quick access › Corner) of the screen the user is at, over the desktop. It hides while a capture overlay is up, so each capture shows it on the current screen.
+
+- **Show after capture** is off by default on GNOME's Wayland session: it has no layer shell, so the stack would open in the middle of the screen. Captures are still copied or saved, without a card. Where layer shell is missing, the stack shows on the screen the last capture was taken on.
 
 ### Stack
 - Cards slide in from the left and slide out when dismissed.
@@ -239,7 +252,7 @@ An app window: top bar, preview + transport + timeline on the left, settings pan
 
 ### Top bar
 - Brand ("Recap Trim"), file name, `W × H · 30 fps · duration`.
-- **Cancel** (back to Quick access), **Done** (primary, `Enter`, `Ctrl+S`): exports with the panel's settings to `~/Videos/Recap/`; when it finishes, the window closes and the file goes to Quick access.
+- **Settings** gear (`Ctrl+,`), **Cancel** (closes the window; `Ctrl+W`), **Done** (primary, `Enter`, `Ctrl+S`, `Ctrl+E`): exports with the panel's settings to `~/Videos/Recap/`; when it finishes, the window closes and the file goes to Quick access.
 
 ### Preview
 - Video preview at the correct aspect ratio; click to play/pause.
@@ -280,7 +293,7 @@ An app window: top bar, preview + transport + timeline on the left, settings pan
 ### Export as
 - **Format:** MP4 / GIF / WebM.
 - MP4/WebM: **Quality** Original / High / Small.
-- GIF: **Frame rate** 10 / 15 / 24, **Width** 480 / 640 / 960.
+- GIF: **Frame rate** 10 / 15 / 24, **Width** 480 / 640 / Full. Both start from Settings › Quick access › GIF defaults.
 - **Audio:** System audio and Microphone toggles; unchecked tracks are left out. Disabled for GIF ("GIFs have no audio").
 - Live **estimated size** (based on length, format, quality and audio tracks).
 
@@ -296,7 +309,7 @@ An app window: top bar, preview + transport + timeline on the left, settings pan
 An app window: top bar, section list on the left, settings in the middle.
 
 ### Opening
-- `recap settings`, the "Recap Settings" launcher entry, `Ctrl+,` or the gear button in the Capture menu (footer), Image editor and Trimmer (top bar), or **Change** in the History footer.
+- `recap settings [SECTION]`, the "Recap Settings" launcher entry, **Settings…** in the tray menu, `Ctrl+,` or the gear button in the Capture menu (footer), Image editor and Trimmer (top bar), or **Change** in the History footer.
 - Each entry point opens the matching section: Capture menu → Capture, Editor → Annotation, Trimmer → Files, History → History.
 - From the Capture menu, opening Settings cancels the capture and unfreezes the screens first (the overlay would cover the window).
 - Changes reach screens that are already open (e.g. toggling Microphone in Settings updates the open Capture menu).
@@ -312,8 +325,8 @@ An app window: top bar, section list on the left, settings in the middle.
 ### Sections
 | Section | Settings (default) |
 |---|---|
-| **General** | Launch at login (on) · Show in system tray (on) · Toast notifications (on) |
-| **Shortcuts** | Global shortcuts: Open capture menu (`Print`), Screenshot (`Shift+Print`), Record (`Super+Shift+R`), Grab text (`Super+Shift+T`), Pick colour (`Super+Shift+C`), Open history (`Super+Shift+H`) |
+| **General** | Launch at login (on) · Show in system tray (on; needs a panel with tray support, which stock GNOME lacks) · Toast notifications (on) |
+| **Shortcuts** | Global shortcuts: Open capture menu (`Print`), Screenshot (`Shift+Print`), Record (`Super+Shift+R`), Scrolling capture (`Super+Shift+S`, planned with 09), Grab text (`Super+Shift+T`), Pick colour (`Super+Shift+C`), Open history (`Super+Shift+H`). **On Windows:** `Print`, `Shift+Print`, `Ctrl+Print`, `Ctrl+Shift+Print`, with Pick colour and Open history not set (Windows keeps the Win-key shortcuts, and Snipping Tool or PowerToys hold most others) |
 | **Capture** | Window snapping (on) · Crosshair guides (on) · Enter key does Copy / Save / Copy & save (Copy) |
 | **Annotation** | Starting tool (Arrow) · Starting colour, 9-colour palette (red) · Starting stroke Thin/Medium/Thick (Medium) · Remember last used (off) |
 | **Recording** | System audio (on) · Microphone (off) · Microphone device (System default) · Frame rate 30/60 (30) · Countdown before recording (on) |
@@ -328,7 +341,10 @@ An app window: top bar, section list on the left, settings in the middle.
 - A modifier is required, except for `Print`, `F1`–`F12`, `Pause`, `Scroll Lock`, `Insert`.
 - `Backspace` / `Delete` clears it ("Not set"); `Esc` or clicking elsewhere cancels.
 - A shortcut already used by another action is rejected with "Used by <action>".
-- On GNOME and KDE the system confirms the change in its own dialog.
+- **Where the desktop binds the shortcuts** (the GlobalShortcuts portal: KDE, GNOME, Hyprland) its keys are the real ones. The page shows them, says "Your desktop manages these shortcuts", and clicking one opens the desktop's own shortcut settings (on KDE: System Settings › Keyboard › Shortcuts › Recap) instead of recording. The section then has no Reset.
+- **Elsewhere** Recap binds them itself: on Sway and Hyprland through the compositor, on X11 with key grabs. A key another app already grabbed shows **Taken by another app**.
+- **The Flatpak on Sway** can't bind keys from its sandbox: the page shows the `bindsym` lines for the chosen keys, with a copy button, to add to the Sway config.
+- **On Windows** the note adds that most Win-key shortcuts belong to Windows, and links to the Windows setting that stops Print Screen from opening Snipping Tool.
 
 ### File-name patterns
 - Placeholders `{date}` (`2026-12-02`), `{time}` (`14-32-07`), `{n}` (counter). The extension is added automatically.
@@ -339,6 +355,12 @@ An app window: top bar, section list on the left, settings in the middle.
 - **Colour format** is the same value as the switch in Pick colour.
 - Changed defaults apply to the **next** capture or window. Open Editor and Trimmer windows keep their current tool, colour and stroke.
 - Language list needs at least one language selected.
+
+### Managed settings
+- Settings fixed by the system configuration (`recap/managed.toml` in `` or `~/.config`, written by the NixOS and Home Manager modules from `programs.recap.settings`) are **locked**: the row is greyed out and says "Set by your system configuration". Reset leaves them alone.
+
+### Desktop-dependent defaults
+- Some defaults depend on where Recap runs: Quick access › Show after capture is off on GNOME Wayland, and Windows has its own shortcuts (above). They are true defaults: Reset returns to them.
 
 ---
 
@@ -352,7 +374,8 @@ A **bottom sheet** of past captures over the live desktop. Same cards as Quick a
 - Closing slides it back down and lifts the dim. A small "Open history" pill stays at the bottom centre in the mockup.
 
 ### Opening and closing
-- Global shortcut (`Super+Shift+H`, set in Settings), `H` or the clock button in the Capture menu footer (leaves the capture first), `recap history`, or **Open** in Settings › History.
+- Global shortcut (`Super+Shift+H`, set in Settings), `H` or the clock button in the Capture menu footer (leaves the capture first), `recap history`, **History** in the tray menu or a middle click on the tray icon, or **Open** in Settings › History.
+- It opens on the screen the user is at. It doesn't open over a recording (the tray greys it out).
 - `Esc`, ×, or a click on the dimmed desktop closes it. Only one History sheet exists.
 
 ### Layout
@@ -378,6 +401,94 @@ A **bottom sheet** of past captures over the live desktop. Same cards as Quick a
 - Removing an entry or pruning never deletes saved files. Captures that were only copied are stored in `~/.local/share/recap/history/` and are deleted with their entry.
 - **Keep captures that were only copied** (default on). Off: only saved files are added.
 - **Clear history** removes all entries, pinned ones included.
+
+---
+
+## 09 · Scrolling capture *(planned)*
+
+Not in the app yet: this section and the mockup are the spec.
+
+Captures content longer than the screen (a web page, a chat, a document) as one tall image. Unlike a screenshot, the screen is **live**: the user scrolls the app and Recap stitches each new frame onto the image.
+
+### Starting
+- From Capture & annotate (02): **Scrolling capture** button (`Ctrl+L`) in the toolbar. The selected region is carried over and the screens unfreeze ("Screens unfrozen — scroll the page to capture more").
+- Global shortcut **Scrolling capture** (`Super+Shift+S`, Settings › Shortcuts) and `recap scroll` go straight to area selection. The tray menu gets a **Scrolling capture** item after Screenshot.
+- Not a card in the Capture menu (01): the menu stays at four modes.
+
+### Area selection
+- Hint bar: Scrolling capture · Drag over the part that scrolls · Click a window to use its whole scroll area · `Esc` cancel.
+- Hovering a window highlights its **scroll area** (the content below its toolbars) with a dashed outline and the label `Scroll area · <window title>`. A click selects it.
+- A dragged region is **clipped to the scroll area** it overlaps. It must reach at least 40 px into the part that scrolls; otherwise: "Nothing scrolls there — pick an area inside a scrollable window". A region from 02 that doesn't scroll falls back to the whole scroll area, with a toast.
+- `Esc` goes back to the Capture menu.
+
+### Capturing
+- The region gets a **marching outline** (purple; red while there is a gap); the rest of the screen is dimmed. The label above shows the output size, `W × H` in device pixels, growing as you scroll.
+- The overlay is **click-through**: the mouse wheel, scroll bar and scroll keys (`↑` `↓` `PgUp` `PgDn` `Space` `Home` `End`) reach the app as usual.
+- Frames are grabbed about 30 times a second. A frame that overlaps the image (by at least 24 px) extends it, **up or down**, so scrolling back up is harmless.
+- **Fixed headers:** a header that stays put while the page scrolls is detected and kept **once** at the top, not repeated in every frame. It is tinted inside the region, and the label says "header kept once".
+- **Auto-scroll** button scrolls down at a steady speed until the end of the page, then stops ("Reached the end of the page"). Scrolling by hand, or **Stop**, ends it.
+- **Start over** (restart icon) throws away what was stitched and starts again from the current position.
+- **Limit:** 20,000 px tall; stitching stops there ("Reached the 20,000 px limit").
+
+### Gaps
+- Scrolling faster than one region-height between two frames (a hard fling, `End`) leaves rows that were never seen. The new frames are kept aside, the outline turns red, and the status reads "**Gap** — scrolled too fast. Scroll back up slowly to fill it".
+- Once frames connect the two parts, they merge and the warning clears.
+- Finishing with a gap keeps only the part that includes the starting point ("The part after the gap was left out").
+
+### Live preview
+- A glass panel beside the region (on whichever side has room) shows the stitched image shrunk to fit, growing as you scroll.
+- A purple frame marks what the region shows right now. Gaps are drawn as red dashed bands, and parts after a gap are dimmed.
+- Header: share of the page captured ("62% of page"). Footer: output size and how many times taller than wide it is.
+
+### Toolbar
+Under the region (above it when there is no room):
+
+| Item | Shortcut | Behaviour |
+|------|----------|-----------|
+| Status | — | "Scroll the page to capture more" → "Capturing · N px — keep scrolling" → "Reached the end · N px"; red when there is a gap |
+| Auto-scroll / Stop | — | See above |
+| Start over | — | See above |
+| Open in editor | `Ctrl+E` | Opens the stitched image in 03 Image editor |
+| **Done** (primary) | `Enter` | Does what Settings › Capture › *Enter key does* says, as in 02 |
+| Cancel | `Esc` | Back to area selection |
+
+- Without a button, as in 02: `Ctrl+C` copies the PNG and `Ctrl+S` saves it to `~/Pictures/Recap/Screenshot <timestamp>.png`.
+- Done, Copy and Save then go to Quick access (05), like a normal screenshot. The output is a regular screenshot: History, the editor and Quick access treat it the same way.
+- No annotation tools while capturing (the screen is live); annotate in the editor afterwards.
+
+---
+
+## Background service, tray & command line
+
+Not a screen of its own: what keeps Recap ready and lets other programs and the desktop reach it.
+
+### Background service
+- One process runs in the background (`recap daemon`), so a shortcut opens the frozen screens at once. Any `recap` command starts it on demand and hands it the command.
+- **Launch at login** (Settings › General) starts it with the session.
+
+### Command line
+| Command | Does |
+|---------|------|
+| `recap`, `recap capture` | Freeze the screens and open the capture menu |
+| `recap screenshot` | Straight to region select |
+| `recap record` | Straight to recording area select |
+| `recap text` | Grab text from a region |
+| `recap colour` | Pick a colour |
+| `recap history` | Show History |
+| `recap edit FILE` | Open an image in the Image editor |
+| `recap trim FILE` | Open a video in the Trimmer |
+| `recap settings [SECTION]` | Open Settings, e.g. `recap settings recording` |
+| `recap stop` | Stop the recording in progress |
+| `recap daemon` / `recap quit` | Run / stop the background service |
+| `recap help` / `recap version` | Help and version |
+
+The global shortcuts run the same commands.
+
+### System tray
+- An icon in the panel while the service runs (Settings › General › Show in system tray). Needs a panel with tray support; stock GNOME has none.
+- Left or right click opens the menu; a middle click opens History.
+- **Menu:** Capture…, Screenshot, Record, Grab text, Pick colour (each with its shortcut) · History · Settings… · Quit Recap.
+- **While recording:** **Stop recording** replaces the capture items, History is greyed out, and the tooltip shows "Recording · m:ss" (or "Recording paused · m:ss").
 
 ---
 
@@ -428,12 +539,13 @@ With Select, the selected shape shows handles that reshape it. Handles are drawn
 
 ## Shared behaviour & conventions
 
-- **Toasts** confirm every action (copy, save, pin, mute, cancel…) with an icon; they hide after about 2.4 s.
+- **Toasts** confirm every action (copy, save, pin, mute…) with an icon; they hide after about 2.4 s. Settings › General › Toast notifications turns them off.
 - **Tooltips** show the action name and shortcut.
-- **Default save locations:** `~/Pictures/Recap/` (images), `~/Videos/Recap/` (video/GIF).
+- **Default save locations:** `~/Pictures/Recap/` (images), `~/Videos/Recap/` (video/GIF). On Windows, `Recap` in the user's Pictures and Videos folders.
 - **File names:** `Screenshot <YYYY-MM-DD HH-MM-SS>.png`, `Recording <timestamp>.mp4`, `<name>-edited.<ext>`, `<name> (trimmed).<ext>`, GIF uses the recording name with `.gif`.
 - **HiDPI:** overlays work in device pixels; sizes shown are in device pixels.
-- **Multi-monitor:** all monitors freeze together; the Capture menu appears on the monitor with the cursor.
+- **Multi-monitor:** all monitors freeze together; the Capture menu appears on the monitor with the cursor. Quick access and History open on the screen the user is at.
+- **Platforms:** Wayland captures through xdg-desktop-portal and PipeWire. On X11 Recap reads the X server directly (no permission dialogs) and snaps through EWMH. Windows: see [docs/03-windows](../03-windows/index.html). The Flatpak on GNOME needs screenshot permission once.
 - **Clipboard:** images are copied as PNG; recordings and GIFs are copied as files.
 - **Look:** dark theme, frosted-glass panels, colour per mode (Screenshot purple, Record red, OCR blue, Colour amber, Quick access and History green, Trimmer blue, Settings neutral grey).
 - **Capture cards:** Quick access (05) and History (08) use one card design: glass card, one-line info, the same hover overlay (Copy / Save in the middle, icon toolbar top-right, "Drag to an app" hint), the same GIF popover and progress overlay.
@@ -442,7 +554,10 @@ With Select, the selected shape shows handles that reshape it. Handles are drawn
 
 - `desktop.js` draws a fake desktop so snapping, OCR and colour picking have something to work with; OCR returns the known text positions instead of doing real recognition.
 - Encoding, GIF conversion, export and saving to disk are simulated (timers and progress bars).
+- The Capture menu (01) shows "Cancelled — screens unfrozen" on `Esc`; the page has no other way to show that the capture ended. The app shows nothing.
+- The mockups show the Linux/Wayland look only: no tray, no command line, no managed settings, no platform-specific shortcut notes.
 - "Replay demo" (in the empty state of Quick access) and the demo items it adds.
 - Data is passed between pages with browser storage and URL parameters; the real app will pass it internally.
+- Scrolling capture (09) raises the fake browser and gives it a long page that really scrolls; stitching copies rows from that page instead of matching real frames.
 - Settings (07) are kept in `localStorage` instead of `settings.toml`; the folder picker, "Open" settings file and the system shortcut dialog are simulated.
 - History (08) starts with fixed demo entries (including one missing file); "Restore demo" and the "Open history" pill exist only in the mockup. Edit opens the editor with a demo image.

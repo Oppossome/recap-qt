@@ -90,7 +90,7 @@
   <span class="spacer"></span>
   <button class="ibtn" id="settingsBtn" data-icon="gear" data-tip="Settings   Ctrl+,"></button>
   <button class="btn" id="cancelBtn">Cancel</button>
-  <button class="btn primary" id="exportTop" data-icon="save">Export</button>
+  <button class="btn primary" id="exportTop" data-icon="check" data-tip="Export and close   Enter">Done</button>
 </header>
 <main>
   <div class="work">
@@ -147,7 +147,7 @@
       </div>
       <div id="gifOpts" hidden style="margin-top:12px">
         <div class="row"><label>Frame rate</label><div class="seg" id="gfps"><button data-v="10">10</button><button class="on" data-v="15">15</button><button data-v="24">24</button></div></div>
-        <div class="row"><label>Width</label><div class="seg" id="gwidth"><button data-v="480">480</button><button class="on" data-v="640">640</button><button data-v="960">960</button></div></div>
+        <div class="row"><label>Width</label><div class="seg" id="gwidth"><button data-v="480">480</button><button class="on" data-v="640">640</button><button data-v="full">Full</button></div></div>
       </div>
     </div>
     <div class="section">
@@ -160,7 +160,6 @@
     </div>
     <div class="section">
       <div class="est"><span class="muted">Estimated size</span><b id="estB"></b></div>
-      <button class="btn primary wide" id="exportBtn" data-icon="save">Export MP4</button>
     </div>
   </aside>
 </main>
@@ -199,7 +198,9 @@ $('.pv-play span').innerHTML = UI.icon('play');
 const MIN = 0.3;
 let start = Math.min(1.2, D * 0.1), end = Math.max(start + MIN, D - Math.min(1.6, D * 0.1)), cur = start;
 let playing = false, loop = true, speed = 1, lastNow = 0;
-const exp = { fmt: 'mp4', quality: 1, fps: 15, width: 640 };
+// GIF starts from Settings › Quick access › GIF defaults, like the Convert to GIF popover.
+const GIF_W = String(UI.setting('gif.width', '640'));
+const exp = { fmt: 'mp4', quality: 1, fps: +UI.setting('gif.fps', '15'), width: GIF_W === 'full' ? VW : +GIF_W };
 
 /* ---------------- Layout & drawing ---------------- */
 const pv = $('#pv'), lanes = $('#lanes');
@@ -384,11 +385,12 @@ seg('#fmt', (v) => {
   $('#vidOpts').hidden = v === 'gif';
   $('#audioChecks').classList.toggle('disabled', v === 'gif');
   $('#audioNote').textContent = v === 'gif' ? 'GIFs have no audio.' : 'Unchecked tracks are removed from the export.';
-  $('#exportBtn').lastChild.textContent = `Export ${v.toUpperCase()}`;
 });
 seg('#quality', (v) => { exp.quality = +v; });
 seg('#gfps', (v) => { exp.fps = +v; });
-seg('#gwidth', (v) => { exp.width = +v; });
+seg('#gwidth', (v) => { exp.width = v === 'full' ? VW : +v; });
+// Start the GIF buttons on the Settings defaults.
+[['#gfps', String(UI.setting('gif.fps', '15'))], ['#gwidth', GIF_W]].forEach(([id, v]) => $(id).querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === v)));
 ['#aSys', '#aMic'].forEach((id) => $(id).addEventListener('change', syncUI));
 
 function estimateMB() {
@@ -424,22 +426,20 @@ function exportNow() {
     bg.querySelector('.fr').textContent = `Frame ${Math.round(p * frames)} / ${frames}`;
     bg.querySelector('.pc').textContent = Math.round(p * 100) + '%';
     if (p < 1) { raf = requestAnimationFrame(step); return; }
-    const mb = estimateMB();
-    bg.querySelector('.modal').innerHTML = `
-      <h3>${UI.icon('check', 'done-i')}Export finished</h3>
-      <p>${out}<br>${mb < 1 ? Math.round(mb * 1024) + ' KB' : mb.toFixed(1) + ' MB'} · saved to ~/Videos/Recap</p>
-      <div class="acts"><button class="btn" data-a="folder">${UI.icon('folder')}Show in folder</button><button class="btn" data-a="copy">${UI.icon('copy')}Copy file</button><button class="btn primary" data-a="done">Done</button></div>`;
+    // Done: the window closes and the file goes to Quick access (FEATURES › 06 › Export dialog).
+    const mb = estimateMB(), len = end - start;
+    const kind = exp.fmt === 'gif' ? 'gif' : 'rec';
+    const w = kind === 'gif' ? exp.width : VW, h = Math.round((w * VH) / VW);
+    UI.stash('recap:last', { kind, name: out, duration: len, region: R, w, h, fps: exp.fps, sizeKb: Math.round(mb * 1024) });
+    UI.toast(`Saved ${out} to ~/Videos/Recap`, { icon: 'save' });
+    setTimeout(() => { location.href = `05-quick-access.html?new=${kind}`; }, 900);
   };
   raf = requestAnimationFrame(step);
   bg.addEventListener('click', (e) => {
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (a === 'cancel') { cancelAnimationFrame(raf); bg.remove(); UI.toast('Export cancelled', { icon: 'x' }); }
-    if (a === 'done') { bg.remove(); location.href = '05-quick-access.html'; }
-    if (a === 'folder') UI.toast('Opened ~/Videos/Recap', { icon: 'folder' });
-    if (a === 'copy') UI.toast('File copied to clipboard');
   });
 }
-$('#exportBtn').addEventListener('click', exportNow);
 $('#exportTop').addEventListener('click', exportNow);
 $('#cancelBtn').addEventListener('click', () => { location.href = '05-quick-access.html'; });
 $('#settingsBtn').addEventListener('click', () => UI.openSettings('files'));
@@ -447,6 +447,7 @@ $('#settingsBtn').addEventListener('click', () => UI.openSettings('files'));
 /* ---------------- Keys ---------------- */
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return;
+  if (document.querySelector('.modal-bg')) return; // exporting
   const k = e.key;
   const stepT = (dt) => { playing = false; cur = Math.max(0, Math.min(D, cur + dt)); syncUI(); };
   if (k === ' ') { e.preventDefault(); setPlaying(!playing); }
@@ -457,6 +458,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'ArrowRight') { e.preventDefault(); stepT(e.shiftKey ? 1 : 1 / FPS); }
   else if (k === 'Home') { cur = start; syncUI(); }
   else if (k === 'End') { cur = end; playing = false; syncUI(); }
+  else if (k === 'Enter' || ((e.ctrlKey || e.metaKey) && /^[se]$/i.test(k))) { e.preventDefault(); exportNow(); }
 });
 
 function relayout() { layoutPreview(); drawTracks(); lastDrawnT = -1; syncUI(); }
