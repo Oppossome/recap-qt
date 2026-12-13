@@ -1,12 +1,11 @@
 //! The annotation controls QML calls, shared by every object that annotates an image: the
 //! capture tool's `Overlay` and the `EditorSession`. Each one says where its [`Annotator`]
 //! lives and how it shows a change ([`AnnotationHost`]); what the controls do is written
-//! once, here. Not a cxx-qt bridge: the objects' invokables forward to these functions.
+//! once, here. Not a cxx-qt bridge: each object expands [`controls`] into its own invokables.
 
 use std::pin::Pin;
 
-use cxx_qt_lib::QString;
-use recap_annotate::{Annotator, Rgba, STROKE_SIZES, Style, Tool};
+use recap_annotate::{Annotator, Rgba, Style, Tool};
 use recap_core::settings::{AnnotationDefaults, Stroke};
 
 use crate::context;
@@ -22,64 +21,71 @@ pub trait AnnotationHost {
     fn edit_quietly(self: Pin<&mut Self>, f: impl FnOnce(&mut Annotator));
 }
 
-pub fn set_tool<H: AnnotationHost>(host: Pin<&mut H>, tool: &QString) {
-    if let Some(t) = Tool::from_id(&tool.to_string()) {
-        host.edit(|a| a.set_tool(t));
-    }
-}
-
-/// A key typed with no modifier: true if it picked a tool.
-pub fn tool_key<H: AnnotationHost>(host: Pin<&mut H>, key: &QString) -> bool {
-    let key = key.to_string();
-    let mut chars = key.chars();
-    let (Some(k), None) = (chars.next(), chars.next()) else {
-        return false;
-    };
-    host.edit(|a| a.key(k)).unwrap_or(false)
-}
-
-pub fn set_colour<H: AnnotationHost>(host: Pin<&mut H>, colour: &QString) {
-    if let Some(c) = Rgba::parse_hex(&colour.to_string()) {
-        host.edit(|a| a.set_colour(c));
-    }
-}
-
-pub fn set_stroke_size<H: AnnotationHost>(host: Pin<&mut H>, size: i32) {
-    let size = size as f64;
-    if STROKE_SIZES.contains(&size) {
-        host.edit(|a| a.set_size(size));
-    }
-}
-
-pub fn undo<H: AnnotationHost>(host: Pin<&mut H>) {
-    host.edit(|a| a.undo());
-}
-
-pub fn redo<H: AnnotationHost>(host: Pin<&mut H>) {
-    host.edit(|a| a.redo());
-}
-
-/// True if a shape was removed.
-pub fn delete_selected<H: AnnotationHost>(host: Pin<&mut H>) -> bool {
-    host.edit(|a| a.delete_selected()).unwrap_or(false)
-}
-
-pub fn set_draft_text<H: AnnotationHost>(host: Pin<&mut H>, text: &QString) {
-    let text = text.to_string();
-    host.edit_quietly(|a| {
-        if a.text_draft().is_some_and(|t| t.text != text) {
-            a.set_text(&text);
+/// The annotation invokables (`set_tool`, `undo`…), written once for every host: expand it
+/// inside the host's `impl`. Their bridges declare them with the same names.
+macro_rules! controls {
+    () => {
+        fn set_tool(self: Pin<&mut Self>, tool: QString) {
+            if let Some(t) = recap_annotate::Tool::from_id(&tool.to_string()) {
+                AnnotationHost::edit(self, |a| a.set_tool(t));
+            }
         }
-    });
-}
 
-pub fn commit_text<H: AnnotationHost>(host: Pin<&mut H>) {
-    host.edit(|a| a.commit_text());
-}
+        /// A key typed with no modifier: true if it picked a tool.
+        fn tool_key(self: Pin<&mut Self>, key: QString) -> bool {
+            let key = key.to_string();
+            let mut chars = key.chars();
+            let (Some(k), None) = (chars.next(), chars.next()) else {
+                return false;
+            };
+            AnnotationHost::edit(self, |a| a.key(k)).unwrap_or(false)
+        }
 
-pub fn cancel_text<H: AnnotationHost>(host: Pin<&mut H>) {
-    host.edit(|a| a.cancel_text());
+        fn set_colour(self: Pin<&mut Self>, colour: QString) {
+            if let Some(c) = recap_annotate::Rgba::parse_hex(&colour.to_string()) {
+                AnnotationHost::edit(self, |a| a.set_colour(c));
+            }
+        }
+
+        fn set_stroke_size(self: Pin<&mut Self>, size: i32) {
+            let size = size as f64;
+            if recap_annotate::STROKE_SIZES.contains(&size) {
+                AnnotationHost::edit(self, |a| a.set_size(size));
+            }
+        }
+
+        fn undo(self: Pin<&mut Self>) {
+            AnnotationHost::edit(self, |a| a.undo());
+        }
+
+        fn redo(self: Pin<&mut Self>) {
+            AnnotationHost::edit(self, |a| a.redo());
+        }
+
+        /// True if a shape was removed.
+        fn delete_selected(self: Pin<&mut Self>) -> bool {
+            AnnotationHost::edit(self, |a| a.delete_selected()).unwrap_or(false)
+        }
+
+        fn set_draft_text(self: Pin<&mut Self>, text: QString) {
+            let text = text.to_string();
+            AnnotationHost::edit_quietly(self, |a| {
+                if a.text_draft().is_some_and(|t| t.text != text) {
+                    a.set_text(&text);
+                }
+            });
+        }
+
+        fn commit_text(self: Pin<&mut Self>) {
+            AnnotationHost::edit(self, |a| a.commit_text());
+        }
+
+        fn cancel_text(self: Pin<&mut Self>) {
+            AnnotationHost::edit(self, |a| a.cancel_text());
+        }
+    };
 }
+pub(crate) use controls;
 
 /// The starting style from Settings › Annotation.
 pub fn style_from_settings(d: &AnnotationDefaults) -> Style {

@@ -4,6 +4,8 @@
 //! QML works in logical pixels of each screen; the controller in device pixels. This is the
 //! only place that converts (architecture §07).
 
+use crate::bridge::Say;
+use crate::bridge::set;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -11,22 +13,21 @@ use std::time::{Duration, Instant};
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QList, QPointF, QRectF, QString, QStringList};
 use recap_annotate::{Annotator, Style};
-use recap_capture::screencast::{Crop, Screencast};
+use recap_capture::screencast::{CastOptions, Screencast};
 use recap_capture::{CaptureError, WindowInfo};
 use recap_core::colour::format_colour;
 use recap_core::selection::Phase;
 use recap_core::settings::ColourFormat;
-use recap_core::{Capture, Frame, FrozenDesktop, PxPoint, PxRect, naming};
-use recap_media::{RecordConfig, Recorded, Recorder};
+use recap_core::{Frame, FrozenDesktop, PxPoint, PxRect, PxSize};
+use recap_media::Recorder;
 
 use crate::bridge::annotation_host::{self, AnnotationHost};
-use crate::bridge::native::JobGuard;
-use crate::bridge::{native, qs, qt_cursor};
+use crate::bridge::{native, qt_cursor};
 use crate::captures::{self, Toast};
 use crate::command::Mode;
 use crate::context;
 use crate::controller::{self, EscapeOutcome, OverlayState};
-use crate::recording::RecordSession;
+use crate::scroll_worker::Finish;
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -136,8 +137,31 @@ pub mod qobject {
         #[qproperty(bool, rec_countdown, READ, NOTIFY)]
         /// Translucent parts of the overlay show the live screen. False on X11 without a
         /// compositing manager: then the area is chosen on the frozen screen and the recording
-        /// overlay is cut down to what it draws (set_shape).
+        /// overlay is cut down to what it draws (Windows.setShape).
         #[qproperty(bool, see_through, READ, NOTIFY)]
+        // --- Scrolling capture
+        /// `starting`, `select`, `capturing` or `finishing`; empty outside scrolling capture.
+        #[qproperty(QString, scroll_phase, READ, NOTIFY)]
+        /// Size of the image so far, device px.
+        #[qproperty(i32, scroll_width, READ, NOTIFY)]
+        #[qproperty(i32, scroll_height, READ, NOTIFY)]
+        /// Fixed header rows at the top of the region (kept once), logical px.
+        #[qproperty(f64, scroll_header, READ, NOTIFY)]
+        /// The page has moved since the capture began.
+        #[qproperty(bool, scroll_moved, READ, NOTIFY)]
+        /// There is a gap (parts not joined to the one being kept).
+        #[qproperty(bool, scroll_gap, READ, NOTIFY)]
+        #[qproperty(bool, scroll_auto, READ, NOTIFY)]
+        /// Auto-scroll can turn the wheel here.
+        #[qproperty(bool, scroll_can_auto, READ, NOTIFY)]
+        /// Auto-scroll reached the end of the page.
+        #[qproperty(bool, scroll_ended, READ, NOTIFY)]
+        /// The image reached the size limit.
+        #[qproperty(bool, scroll_limited, READ, NOTIFY)]
+        /// Bumped with each new preview (`ScrollPreview.revision`); its size in px.
+        #[qproperty(i32, scroll_preview_rev, READ, NOTIFY)]
+        #[qproperty(i32, scroll_preview_width, READ, NOTIFY)]
+        #[qproperty(i32, scroll_preview_height, READ, NOTIFY)]
         type Overlay = super::OverlayRust;
 
         /// Freeze the screens and open the Capture menu, or go straight to `mode`
@@ -157,9 +181,6 @@ pub mod qobject {
         /// panels). Call before it is first shown. False where layer shell is unavailable.
         #[qinvokable]
         fn prepare_window(self: &Overlay, object_name: &QString) -> bool;
-        /// Give that window the keyboard, or take it away.
-        #[qinvokable]
-        fn set_keyboard(self: &Overlay, object_name: &QString, keyboard: bool);
         /// `Ctrl+E`: flatten the region with its annotations and open it in a new Editor.
         #[qinvokable]
         fn open_editor(self: Pin<&mut Overlay>);
@@ -235,7 +256,8 @@ pub mod qobject {
         #[qinvokable]
         fn refresh_picks(self: Pin<&mut Overlay>);
 
-        /// Recording: whether `screen` is shared (only shared screens can be recorded).
+        /// Recording, scrolling capture: whether `screen` is shared (only shared screens
+        /// can be used).
         #[qinvokable]
         fn is_shared(self: &Overlay, screen: i32) -> bool;
         /// The countdown ended (or was skipped): start recording.
@@ -259,16 +281,16 @@ pub mod qobject {
         /// Refresh the timer, size and meters (QML calls this a few times a second).
         #[qinvokable]
         fn record_tick(self: Pin<&mut Overlay>);
-        /// Only this rectangle of the window takes the pointer (empty: all of it).
+
+        /// Capture tool, `Ctrl+L`: scroll the chosen region (FEATURES › 09 › Starting).
         #[qinvokable]
-        fn set_input_region(self: &Overlay, object_name: &QString, x: f64, y: f64, w: f64, h: f64);
-        /// X11 without a compositing manager: draw only `rects` of the window (JSON
-        /// `[[x, y, w, h], …]`, logical px); `[]`: all of it.
+        fn scroll_from_tool(self: Pin<&mut Overlay>);
+        /// Auto-scroll, or Stop.
         #[qinvokable]
-        fn set_shape(self: &Overlay, object_name: &QString, rects: &QString);
-        /// Keyboard for the window: 0 none, 1 exclusive, 2 after a click.
+        fn scroll_toggle_auto(self: Pin<&mut Overlay>);
+        /// Start over from what the region shows now.
         #[qinvokable]
-        fn set_keyboard_mode(self: &Overlay, object_name: &QString, mode: i32);
+        fn scroll_restart(self: Pin<&mut Overlay>);
 
         /// Show a toast with `icon`; `tone` is `ok`, `info` or `error`.
         #[qsignal]
@@ -338,6 +360,23 @@ pub struct OverlayRust {
     rec_starting: bool,
     /// Recent picks, newest first (at most 8).
     recent: Vec<[u8; 3]>,
+    scroll_phase: QString,
+    scroll_width: i32,
+    scroll_height: i32,
+    scroll_header: f64,
+    scroll_moved: bool,
+    scroll_gap: bool,
+    scroll_auto: bool,
+    scroll_can_auto: bool,
+    scroll_ended: bool,
+    scroll_limited: bool,
+    scroll_preview_rev: i32,
+    scroll_preview_width: i32,
+    scroll_preview_height: i32,
+    /// Scrolling capture: the stitching thread.
+    stitching: Option<crate::scroll_worker::ScrollWorker>,
+    /// Bumped per stitching thread, so updates from one that was stopped are dropped.
+    stitch_gen: u32,
 }
 
 impl Default for OverlayRust {
@@ -398,9 +437,29 @@ impl Default for OverlayRust {
             cast: None,
             recorder: None,
             rec_starting: false,
+            scroll_phase: QString::default(),
+            scroll_width: 0,
+            scroll_height: 0,
+            scroll_header: 0.0,
+            scroll_moved: false,
+            scroll_gap: false,
+            scroll_auto: false,
+            scroll_can_auto: false,
+            scroll_ended: false,
+            scroll_limited: false,
+            scroll_preview_rev: 0,
+            scroll_preview_width: 0,
+            scroll_preview_height: 0,
+            stitching: None,
+            stitch_gen: 0,
         }
     }
 }
+
+#[path = "overlay_record.rs"]
+mod record;
+#[path = "overlay_scroll.rs"]
+mod scroll;
 
 /// `Qt::CursorShape` values.
 fn to_logical(r: PxRect, scale: f64) -> QRectF {
@@ -422,7 +481,7 @@ const WINDOW_LIST_DEADLINE: Duration = Duration::from_millis(250);
 
 type Listing = std::thread::JoinHandle<(
     &'static str,
-    Result<Vec<recap_capture::windows::ListedWindow>, CaptureError>,
+    Result<Vec<recap_capture::window_list::ListedWindow>, CaptureError>,
 )>;
 
 impl qobject::Overlay {
@@ -438,7 +497,7 @@ impl qobject::Overlay {
         };
         match listing.join() {
             Ok((name, Ok(list))) => {
-                let windows = recap_capture::windows::to_device(&list, screens, desktop);
+                let windows = recap_capture::window_list::to_device(&list, screens, desktop);
                 if std::env::var_os("RECAP_DEBUG").is_some() {
                     eprintln!("recap: {name} listed {} windows", windows.len());
                 }
@@ -458,10 +517,7 @@ impl qobject::Overlay {
         }
         // Whether to choose the recording area over the live screen or the frozen one.
         let see_through = native::see_through();
-        if self.see_through != see_through {
-            self.as_mut().rust_mut().see_through = see_through;
-            self.as_mut().see_through_changed();
-        }
+        set!(self, see_through, see_through, see_through_changed);
         self.as_mut().sync();
 
         let ctx = context::get().clone();
@@ -540,27 +596,25 @@ impl qobject::Overlay {
             self.as_mut().sync();
             if mode == Mode::Record {
                 self.as_mut().start_cast();
+            } else if mode == Mode::Scroll {
+                self.as_mut().start_scroll_cast();
             }
         }
     }
 
     fn prepare_window(&self, object_name: &QString) -> bool {
-        // The screen with the menu takes the keyboard when it shows (set_keyboard).
+        // The screen with the menu takes the keyboard when it shows (Windows.setKeyboard).
         native::setup_layer_fullscreen(object_name, false, false)
     }
 
-    fn set_keyboard(&self, object_name: &QString, keyboard: bool) {
-        native::set_layer_keyboard(object_name, keyboard);
-    }
-
     fn open_editor(mut self: Pin<&mut Self>) {
+        if controller::with(|c| c.state() == OverlayState::Scroll) {
+            return self.finish_scroll(Finish::Editor);
+        }
         let Some(frame) = self.as_mut().flattened() else {
             return;
         };
-        crate::bridge::windows::open_editor(crate::bridge::windows::EditorInput {
-            frame: Arc::new(frame),
-            name: captures::file_name(&captures::next_screenshot_path()),
-        });
+        edit(frame);
         self.close();
     }
 
@@ -572,25 +626,29 @@ impl qobject::Overlay {
         }
         let frame = crate::qt_painter::render_over(&region, at, &ops);
         if frame.is_none() {
-            self.as_mut().toast(
-                QString::from("Could not draw the annotations"),
-                QString::from("warn"),
-                QString::from("error"),
-            );
+            self.as_mut()
+                .say(Toast::error("Could not draw the annotations"));
         }
         frame
     }
 
-    // ----- Recording (04) ---------------------------------------------------------------
+    // ----- The live screens: recording and scrolling capture ----------------------------
 
     fn error(mut self: Pin<&mut Self>, text: &str) {
         eprintln!("recap: {text}");
-        self.as_mut().toast(qs(text), qs("warn"), qs("error"));
+        self.as_mut().say(Toast::error(text));
     }
 
-    /// Record was chosen: ask for the live screens (the portal may show its dialog; the
-    /// overlay stays hidden meanwhile).
-    fn start_cast(self: Pin<&mut Self>) {
+    /// Ask for the live screens and wait for them to report their size (the first frames).
+    /// Back on the GUI thread, if `wanted()` still holds: the cast is kept and `ready` gets
+    /// the screens' sizes, or `failed` leaves the session and says what to show.
+    fn open_cast(
+        self: Pin<&mut Self>,
+        options: CastOptions,
+        wanted: fn() -> bool,
+        ready: fn(Pin<&mut Self>, &[Option<PxSize>]),
+        failed: fn(CaptureError) -> String,
+    ) {
         let ctx = context::get().clone();
         let screens = native::screens();
         let count = screens.len();
@@ -598,39 +656,25 @@ impl qobject::Overlay {
         ctx.runtime.spawn_blocking({
             let ctx = ctx.clone();
             move || {
-                let result = ctx.capture.screencast(&screens).inspect(|cast| {
-                    // Wait for the streams to report their size (the first frames).
-                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-                    while cast.sizes().iter().all(Option::is_none)
-                        && std::time::Instant::now() < deadline
-                    {
-                        std::thread::sleep(std::time::Duration::from_millis(20));
+                let result = ctx.capture.screencast(&screens, options).inspect(|cast| {
+                    let deadline = Instant::now() + Duration::from_secs(3);
+                    while cast.sizes().iter().all(Option::is_none) && Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(20));
                     }
                 });
                 let _ = thread.queue(move |mut o| {
-                    let still_wanted = controller::with(|c| {
-                        c.record()
-                            .is_some_and(|r| r.phase == crate::recording::RecPhase::Starting)
-                    });
+                    if !wanted() {
+                        return;
+                    }
                     match result {
-                        Ok(_) if !still_wanted => {}
                         Ok(cast) => {
                             let mut sizes = cast.sizes();
                             sizes.resize(count, None);
                             o.as_mut().rust_mut().cast = Some(Arc::from(cast));
-                            controller::with(|c| c.record_cast_ready(&sizes));
-                            o.as_mut().sync();
+                            ready(o, &sizes);
                         }
                         Err(e) => {
-                            // Back to the menu (the screens are still frozen there).
-                            controller::with(|c| c.record_failed());
-                            let text = match e {
-                                CaptureError::Denied => "Recording was not allowed".to_owned(),
-                                CaptureError::Unsupported => {
-                                    "This desktop cannot record the screen".to_owned()
-                                }
-                                e => format!("Could not record: {e}"),
-                            };
+                            let text = failed(e);
                             o.as_mut().sync();
                             o.as_mut().error(&text);
                         }
@@ -647,303 +691,12 @@ impl qobject::Overlay {
         }
         self.as_mut().rust_mut().cast = None;
         self.as_mut().rust_mut().rec_starting = false;
+        self.as_mut().rust_mut().stitching = None;
     }
 
     fn is_shared(&self, screen: i32) -> bool {
         screen_index(screen)
-            .is_some_and(|s| controller::with(|c| c.record().is_some_and(|r| r.is_shared(s))))
-    }
-
-    /// An area was chosen: the countdown runs in QML, or recording starts now.
-    fn area_chosen(self: Pin<&mut Self>) {
-        if !context::get().settings.get().recording.countdown {
-            self.record_begin();
-        }
-    }
-
-    fn record_begin(mut self: Pin<&mut Self>) {
-        let region = controller::with(|c| {
-            c.record()
-                .filter(|r| r.phase == crate::recording::RecPhase::Countdown)
-                .and_then(|r| r.region)
-        });
-        let (Some((screen, rect)), Some(cast)) = (region, self.cast.clone()) else {
-            return;
-        };
-        if self.rec_starting {
-            return;
-        }
-        self.as_mut().rust_mut().rec_starting = true;
-        cast.set_crop(Some(Crop { screen, rect }));
-
-        let settings = context::get().settings.get();
-        let path = naming::next_path(
-            &settings.files.recordings_path(),
-            &settings.files.recording_pattern,
-            naming::now_local(),
-            "mp4",
-        );
-        let config = RecordConfig {
-            path,
-            size: rect.size(),
-            fps: settings.recording.fps,
-            system_audio: settings.recording.system_audio,
-            mic: settings.recording.microphone,
-            mic_device: settings.recording.microphone_device.clone(),
-            ffmpeg: recap_media::probe::ffmpeg(),
-        };
-        let source: recap_media::recorder::FrameSource = {
-            let cast = cast.clone();
-            Arc::new(move || cast.latest())
-        };
-        let thread = self.qt_thread();
-        context::get().runtime.spawn_blocking(move || {
-            let result = Recorder::start(config, source);
-            let _ = thread.queue(move |mut o| {
-                o.as_mut().rust_mut().rec_starting = false;
-                let still_wanted = controller::with(|c| {
-                    c.record()
-                        .is_some_and(|r| r.phase == crate::recording::RecPhase::Countdown)
-                });
-                match result {
-                    Ok(r) if still_wanted => {
-                        let (sys, mic) = (r.config().system_audio, r.config().mic);
-                        if let Some(problem) = r.audio_problem() {
-                            o.as_mut().toast(qs(problem), qs("warn"), qs("error"));
-                        }
-                        o.as_mut().rust_mut().recorder = Some(r);
-                        o.as_mut().rust_mut().rec_system = sys;
-                        o.as_mut().rec_system_changed();
-                        o.as_mut().rust_mut().rec_mic = mic;
-                        o.as_mut().rec_mic_changed();
-                        controller::with(|c| {
-                            if let Some(r) = c.record_mut() {
-                                r.phase = crate::recording::RecPhase::Live;
-                            }
-                        });
-                    }
-                    Ok(r) => r.discard(),
-                    Err(e) => {
-                        controller::with(|c| c.record_mut().map(RecordSession::reselect));
-                        o.as_mut().error(&format!("Could not start recording: {e}"));
-                    }
-                }
-                o.as_mut().record_tick();
-                o.as_mut().sync();
-            });
-        });
-    }
-
-    fn record_toggle_pause(mut self: Pin<&mut Self>) {
-        use crate::recording::RecPhase;
-        let Some(r) = &self.recorder else { return };
-        let paused = if r.is_paused() {
-            r.resume();
-            false
-        } else {
-            r.pause();
-            true
-        };
-        controller::with(|c| {
-            if let Some(r) = c.record_mut() {
-                r.phase = if paused {
-                    RecPhase::Paused
-                } else {
-                    RecPhase::Live
-                };
-            }
-        });
-        if paused {
-            self.as_mut().toast(
-                qs("Paused — press Space to resume"),
-                qs("pause"),
-                qs("info"),
-            );
-        }
-        self.as_mut().record_tick();
-        self.as_mut().sync();
-    }
-
-    fn record_toggle_mic(mut self: Pin<&mut Self>) {
-        let Some(r) = &self.recorder else { return };
-        if !r.config().mic {
-            return;
-        }
-        let muted = !r.mic_muted();
-        r.set_mic_muted(muted);
-        let (text, icon) = if muted {
-            ("Microphone muted", "micOff")
-        } else {
-            ("Microphone live", "mic")
-        };
-        self.as_mut().toast(qs(text), qs(icon), qs("ok"));
-        self.as_mut().record_tick();
-    }
-
-    fn record_restart(mut self: Pin<&mut Self>) {
-        let Some(mut r) = self.as_mut().rust_mut().recorder.take() else {
-            return;
-        };
-        match r.restart() {
-            Ok(()) => {
-                self.as_mut().rust_mut().recorder = Some(r);
-                controller::with(|c| {
-                    if let Some(r) = c.record_mut() {
-                        r.phase = crate::recording::RecPhase::Live;
-                    }
-                });
-                self.as_mut()
-                    .toast(qs("Restarted"), qs("restart"), qs("ok"));
-            }
-            Err(e) => {
-                controller::with(|c| c.record_mut().map(RecordSession::reselect));
-                self.as_mut().error(&format!("Could not restart: {e}"));
-            }
-        }
-        self.as_mut().record_tick();
-        self.as_mut().sync();
-    }
-
-    /// The recording is gone; choose an area again.
-    fn throw_away_recording(mut self: Pin<&mut Self>) {
-        if let Some(r) = self.as_mut().rust_mut().recorder.take() {
-            r.discard();
-        }
-        if let Some(cast) = &self.cast {
-            cast.set_crop(None);
-        }
-        self.as_mut()
-            .toast(qs("Recording discarded"), qs("trash"), qs("ok"));
-    }
-
-    fn record_discard(mut self: Pin<&mut Self>) {
-        let recording = controller::with(|c| c.record().is_some_and(|r| r.phase.is_recording()));
-        if recording {
-            controller::with(|c| c.record_mut().map(RecordSession::reselect));
-            self.as_mut().throw_away_recording();
-            self.as_mut().sync();
-        }
-    }
-
-    fn record_stop(mut self: Pin<&mut Self>) {
-        let Some(r) = self.as_mut().rust_mut().recorder.take() else {
-            return;
-        };
-        let screen = controller::with(|c| {
-            let r = c.record_mut()?;
-            r.phase = crate::recording::RecPhase::Saving;
-            Some(r.region.map_or(0, |(s, _)| s))
-        })
-        .unwrap_or(0);
-        self.as_mut().sync();
-        let thread = self.qt_thread();
-        let guard = JobGuard::start();
-        context::get().runtime.spawn_blocking(move || {
-            let result = r.stop();
-            let _ = thread.queue(move |mut o| {
-                drop(guard);
-                match result {
-                    Ok(done) => o.as_mut().recording_saved(done, screen),
-                    Err(e) => {
-                        controller::with(|c| c.record_mut().map(RecordSession::reselect));
-                        o.as_mut().sync();
-                        o.as_mut()
-                            .error(&format!("Could not save the recording: {e}"));
-                    }
-                }
-            });
-        });
-    }
-
-    /// The MP4 is written: hand it to Quick access and History, close the overlay.
-    fn recording_saved(mut self: Pin<&mut Self>, done: Recorded, screen: usize) {
-        let message = format!(
-            "Saved {} recording",
-            recap_core::capture::format_mm_ss(done.duration)
-        );
-        println!("{message} to {}", naming::contract_tilde(&done.path));
-        controller::with(|c| c.close());
-        captures::media_finished(
-            Capture::Video {
-                path: done.path,
-                size: done.size,
-                duration: done.duration,
-                audio: done.audio,
-            },
-            done.bytes,
-            done.thumb,
-            Toast::ok(message, "video"),
-            screen,
-        );
-        self.as_mut().end_cast();
-        self.close();
-    }
-
-    /// Tell the tray whether a recording is running (architecture §02 › System tray icon).
-    fn publish_tray(&self) {
-        let phase = controller::with(|c| c.record().map(|r| r.phase));
-        let recording = phase
-            .filter(|p| p.is_recording())
-            .zip(self.recorder.as_ref())
-            .map(|(p, r)| crate::tray::Recording {
-                seconds: r.elapsed().as_secs(),
-                paused: p == crate::recording::RecPhase::Paused,
-            });
-        crate::tray::set_recording(recording);
-    }
-
-    fn record_tick(mut self: Pin<&mut Self>) {
-        self.publish_tray();
-        let (time, meta, levels, muted) = match &self.recorder {
-            Some(r) => {
-                let c = r.config();
-                (
-                    recap_core::capture::format_mm_ss(r.elapsed()),
-                    format!(
-                        "{}×{} · {} fps · {:.1} MB",
-                        c.size.width,
-                        c.size.height,
-                        c.fps,
-                        r.bytes() as f64 / (1024.0 * 1024.0)
-                    ),
-                    r.levels(),
-                    r.mic_muted(),
-                )
-            }
-            None => ("00:00".to_owned(), String::new(), (0.0, 0.0), false),
-        };
-        macro_rules! set {
-            ($field:ident, $value:expr, $notify:ident) => {{
-                let value = $value;
-                if self.$field != value {
-                    self.as_mut().rust_mut().$field = value;
-                    self.as_mut().$notify();
-                }
-            }};
-        }
-        set!(rec_time, qs(&time), rec_time_changed);
-        set!(rec_meta, qs(&meta), rec_meta_changed);
-        set!(rec_level_system, levels.0 as f64, rec_level_system_changed);
-        set!(rec_level_mic, levels.1 as f64, rec_level_mic_changed);
-        set!(rec_mic_muted, muted, rec_mic_muted_changed);
-    }
-
-    fn set_input_region(&self, object_name: &QString, x: f64, y: f64, w: f64, h: f64) {
-        native::set_input_region(
-            object_name,
-            x.floor() as i32,
-            y.floor() as i32,
-            w.ceil() as i32,
-            h.ceil() as i32,
-        );
-    }
-
-    fn set_shape(&self, object_name: &QString, rects: &QString) {
-        native::set_window_shape(object_name, rects);
-    }
-
-    fn set_keyboard_mode(&self, object_name: &QString, mode: i32) {
-        native::set_layer_keyboard_mode(object_name, mode);
+            .is_some_and(|s| controller::with(|c| c.live().is_some_and(|(l, _)| l.is_shared(s))))
     }
 
     fn leave(self: Pin<&mut Self>) {
@@ -953,39 +706,25 @@ impl qobject::Overlay {
     /// Close the overlay and unfreeze the screens.
     fn close(mut self: Pin<&mut Self>) {
         controller::with(|c| c.close());
+        self.as_mut().end_cast();
         self.as_mut().sync();
         self.exit_when_idle(0);
     }
 
-    fn say(self: Pin<&mut Self>, t: Toast) {
-        self.toast(
-            QString::from(&t.text),
-            QString::from(t.icon),
-            QString::from(t.tone),
-        );
-    }
-
     fn escape(mut self: Pin<&mut Self>) {
-        let recording = controller::with(|c| c.state() == OverlayState::Record);
-        let outcome = controller::with(|c| c.escape());
-        if recording {
-            match outcome {
-                EscapeOutcome::Discard => self.as_mut().throw_away_recording(),
-                EscapeOutcome::ReselectRegion => {
-                    if let Some(cast) = &self.cast {
-                        cast.set_crop(None);
-                    }
-                }
-                EscapeOutcome::Cancelled => self.as_mut().end_cast(),
-                _ => {}
+        match controller::with(|c| c.escape()) {
+            EscapeOutcome::Discard => self.as_mut().throw_away_recording(),
+            // Recording or scrolling capture: the area is chosen again on the whole screens.
+            EscapeOutcome::ReselectRegion => self.as_mut().stop_stitching(),
+            EscapeOutcome::Cancelled => {
+                // "Cancelled — screens unfrozen": nothing is left on screen to show it.
+                println!("Cancelled — screens unfrozen");
+                return self.close();
             }
+            EscapeOutcome::Refreeze => return self.refreeze(),
+            _ => {}
         }
-        self.as_mut().sync();
-        if outcome == EscapeOutcome::Cancelled {
-            // "Cancelled — screens unfrozen": nothing is left on screen to show it.
-            println!("Cancelled — screens unfrozen");
-            self.exit_when_idle(0);
-        }
+        self.sync();
     }
 
     fn pointer_entered(mut self: Pin<&mut Self>, screen: i32) {
@@ -1007,6 +746,9 @@ impl qobject::Overlay {
             if let Some(r) = c.record_mut() {
                 r.motion(screen, p);
             }
+            if let Some(s) = c.scroll_mut() {
+                s.motion(screen, p);
+            }
         });
         self.as_mut().rust_mut().pointer = QPointF::new(x, y);
         self.as_mut().pointer_changed();
@@ -1024,6 +766,9 @@ impl qobject::Overlay {
             if let Some(r) = c.record_mut() {
                 r.press(screen, p);
             }
+            if let Some(s) = c.scroll_mut() {
+                s.press(screen, p);
+            }
         });
         self.as_mut().sync();
     }
@@ -1032,14 +777,18 @@ impl qobject::Overlay {
         let Some(screen) = screen_index(screen) else {
             return;
         };
-        let (read, chosen) = controller::with(|c| {
+        let (read, chosen, scroll) = controller::with(|c| {
             let p = Self::device_point(c, screen, x, y);
             c.pointer_released(screen, p);
             let chosen = c.record_mut().is_some_and(|r| r.release(screen, p));
-            (c.ocr_release(screen, p), chosen)
+            let scroll = c.scroll_mut().map(|s| s.release(screen, p));
+            (c.ocr_release(screen, p), chosen, scroll)
         });
         if chosen {
             self.as_mut().area_chosen();
+        }
+        if let Some(released) = scroll {
+            self.as_mut().scroll_released(released);
         }
         if let Some((job, frame, region)) = read {
             self.as_mut().read_text(job, frame, region);
@@ -1059,11 +808,8 @@ impl qobject::Overlay {
                     Ok(r) => r,
                     Err(e) => {
                         eprintln!("recap: could not read text: {e}");
-                        o.as_mut().toast(
-                            QString::from(&format!("Could not read text: {e}")),
-                            QString::from("warn"),
-                            QString::from("error"),
-                        );
+                        o.as_mut()
+                            .say(Toast::error(format!("Could not read text: {e}")));
                         recap_ocr::OcrResult::default()
                     }
                 };
@@ -1197,45 +943,7 @@ impl qobject::Overlay {
 
     // ----- annotations: the shared controls (see `annotation_host`) ---------------------
 
-    fn set_tool(self: Pin<&mut Self>, tool: QString) {
-        annotation_host::set_tool(self, &tool);
-    }
-
-    fn tool_key(self: Pin<&mut Self>, key: QString) -> bool {
-        annotation_host::tool_key(self, &key)
-    }
-
-    fn set_colour(self: Pin<&mut Self>, colour: QString) {
-        annotation_host::set_colour(self, &colour);
-    }
-
-    fn set_stroke_size(self: Pin<&mut Self>, size: i32) {
-        annotation_host::set_stroke_size(self, size);
-    }
-
-    fn undo(self: Pin<&mut Self>) {
-        annotation_host::undo(self);
-    }
-
-    fn redo(self: Pin<&mut Self>) {
-        annotation_host::redo(self);
-    }
-
-    fn delete_selected(self: Pin<&mut Self>) -> bool {
-        annotation_host::delete_selected(self)
-    }
-
-    fn set_draft_text(self: Pin<&mut Self>, text: QString) {
-        annotation_host::set_draft_text(self, &text);
-    }
-
-    fn commit_text(self: Pin<&mut Self>) {
-        annotation_host::commit_text(self);
-    }
-
-    fn cancel_text(self: Pin<&mut Self>) {
-        annotation_host::cancel_text(self);
-    }
+    annotation_host::controls!();
 
     fn confirm(self: Pin<&mut Self>) {
         let (copy, save) = context::get()
@@ -1255,28 +963,20 @@ impl qobject::Overlay {
         self.finish(false, true);
     }
 
-    /// Copy and/or save the selection, close the overlay and hand the capture to Quick
-    /// access (FEATURES › 02 › Actions).
+    /// Copy and/or save the selection (or the scrolling capture's image), close the overlay
+    /// and hand the capture to Quick access (FEATURES › 02 › Actions).
     fn finish(mut self: Pin<&mut Self>, copy: bool, save: bool) {
+        if controller::with(|c| c.state() == OverlayState::Scroll) {
+            return self.finish_scroll(Finish::Export { copy, save });
+        }
         let Some(frame) = self.as_mut().flattened() else {
             return;
         };
-        let planned = captures::next_screenshot_path();
-        // Save first: if it fails the overlay stays up and the error is shown on it.
-        let saved = match save.then(|| captures::write(&planned, frame.to_png())) {
-            Some(Err(t)) => return self.say(t),
-            Some(Ok(bytes)) => Some(bytes),
-            None => None,
-        };
-        // The clipboard needs a recent input event of a focused window: set it while the
-        // overlay is still up.
-        if copy && let Err(t) = captures::copy_image(&frame) {
-            return self.say(t);
-        }
-        let toast = captures::done(copy, saved.is_some(), &frame.size().label(), &planned);
         let screen = controller::with(|c| c.active_screen().unwrap_or(c.menu_screen()));
-        captures::screenshot_finished(Arc::new(frame), planned, saved, Some(toast), screen);
-        self.close();
+        match export(frame, copy, save, screen, None) {
+            Ok(()) => self.close(),
+            Err(t) => self.say(t),
+        }
     }
 
     /// The overlay closed. The daemon stays; a dev run (`--grab`) ends once the overlay is
@@ -1313,11 +1013,7 @@ impl qobject::Overlay {
     }
 
     fn device_point(c: &controller::AppController, screen: usize, x: f64, y: f64) -> PxPoint {
-        let s = if c.state() == OverlayState::Record {
-            c.record_scale(screen)
-        } else {
-            c.scale(screen)
-        };
+        let s = c.live_scale(screen);
         PxPoint::new((x * s).round() as i32, (y * s).round() as i32)
     }
 
@@ -1359,27 +1055,25 @@ impl qobject::Overlay {
                     t.colour.to_hex(),
                 ))
             });
-            // While recording, the area and hover come from the recording session.
-            let record = c.record();
-            let sel = |i: usize| match record {
-                Some(r) => r.select(i),
+            // On the live screens (recording, scrolling capture), the area and hover come
+            // from that session.
+            let live = c.live();
+            let sel = |i: usize| match live {
+                Some((l, _)) => l.select(i),
                 None => c.select(i),
             };
-            let scale = |i: usize| match record {
-                Some(_) => c.record_scale(i),
-                None => c.scale(i),
-            };
-            let active = match record {
-                Some(r) => r.active_screen(),
+            let scale = |i: usize| c.live_scale(i);
+            let active = match live {
+                Some(_) => c.live_active_screen(),
                 None => c.active_screen(),
             };
             let pointer = c.pointer_screen();
             let (phase, selection, size_label, dragging) = active
                 .and_then(|i| Some((i, sel(i)?)))
                 .and_then(|(i, s)| {
-                    // A chosen recording area is the region, not the drag.
-                    let r = match record {
-                        Some(rec) => rec.region.map(|(_, r)| r).or(s.selection())?,
+                    // A chosen area on the live screens is the region, not the drag.
+                    let r = match live {
+                        Some((_, region)) => region.map(|(_, r)| r).or(s.selection())?,
                         None => s.selection()?,
                     };
                     let phase = if s.phase() == Phase::Edit {
@@ -1437,67 +1131,84 @@ impl qobject::Overlay {
             }
         });
 
-        macro_rules! set {
-            ($field:ident, $value:expr, $notify:ident) => {{
-                let value = $value;
-                if self.$field != value {
-                    self.as_mut().rust_mut().$field = value;
-                    self.as_mut().$notify();
-                }
-            }};
-        }
-
-        set!(state, QString::from(v.state), state_changed);
-        set!(generation, v.generation, generation_changed);
-        set!(menu_screen, v.menu_screen, menu_screen_changed);
-        set!(focus_screen, v.focus_screen, focus_screen_changed);
-        set!(pointer_screen, v.pointer_screen, pointer_screen_changed);
-        set!(active_screen, v.active_screen, active_screen_changed);
-        set!(phase, QString::from(v.phase), phase_changed);
-        set!(selection, v.selection, selection_changed);
-        set!(size_label, QString::from(&v.size_label), size_label_changed);
-        set!(hover_rect, v.hover_rect, hover_rect_changed);
+        set!(self, state, QString::from(v.state), state_changed);
+        set!(self, generation, v.generation, generation_changed);
+        set!(self, menu_screen, v.menu_screen, menu_screen_changed);
+        set!(self, focus_screen, v.focus_screen, focus_screen_changed);
         set!(
+            self,
+            pointer_screen,
+            v.pointer_screen,
+            pointer_screen_changed
+        );
+        set!(self, active_screen, v.active_screen, active_screen_changed);
+        set!(self, phase, QString::from(v.phase), phase_changed);
+        set!(self, selection, v.selection, selection_changed);
+        set!(
+            self,
+            size_label,
+            QString::from(&v.size_label),
+            size_label_changed
+        );
+        set!(self, hover_rect, v.hover_rect, hover_rect_changed);
+        set!(
+            self,
             hover_label,
             QString::from(&v.hover_label),
             hover_label_changed
         );
-        set!(dragging, v.dragging, dragging_changed);
-        set!(cursor, v.cursor, cursor_changed);
-        set!(can_snap, v.can_snap, can_snap_changed);
+        set!(self, dragging, v.dragging, dragging_changed);
+        set!(self, cursor, v.cursor, cursor_changed);
+        set!(self, can_snap, v.can_snap, can_snap_changed);
 
-        set!(annotation_rev, v.annotation_rev, annotation_rev_changed);
-        set!(tool, QString::from(v.style.tool.id()), tool_changed);
         set!(
+            self,
+            annotation_rev,
+            v.annotation_rev,
+            annotation_rev_changed
+        );
+        set!(self, tool, QString::from(v.style.tool.id()), tool_changed);
+        set!(
+            self,
             colour,
             QString::from(&v.style.colour.to_hex()),
             colour_changed
         );
-        set!(stroke_size, v.style.size as i32, stroke_size_changed);
-        set!(can_undo, v.can_undo, can_undo_changed);
-        set!(can_redo, v.can_redo, can_redo_changed);
-        set!(shape_selected, v.shape_selected, shape_selected_changed);
+        set!(self, stroke_size, v.style.size as i32, stroke_size_changed);
+        set!(self, can_undo, v.can_undo, can_undo_changed);
+        set!(self, can_redo, v.can_redo, can_redo_changed);
+        set!(
+            self,
+            shape_selected,
+            v.shape_selected,
+            shape_selected_changed
+        );
         if let Some((pos, px, colour)) = &v.text {
-            set!(text_pos, pos.clone(), text_pos_changed);
-            set!(text_font_px, *px, text_font_px_changed);
-            set!(text_colour, QString::from(colour), text_colour_changed);
+            set!(self, text_pos, pos.clone(), text_pos_changed);
+            set!(self, text_font_px, *px, text_font_px_changed);
+            set!(
+                self,
+                text_colour,
+                QString::from(colour),
+                text_colour_changed
+            );
         }
         // Last, so the editor is placed before it shows.
-        set!(text_editing, v.text.is_some(), text_editing_changed);
+        set!(self, text_editing, v.text.is_some(), text_editing_changed);
         if self.state.to_string() == "screenshot" {
             annotation_host::remember_style(v.style);
         }
 
-        // Recording.
-        let rec_phase = controller::with(|c| c.record().map_or("", |r| r.phase.id()));
-        set!(rec_phase, QString::from(rec_phase), rec_phase_changed);
-        let countdown = context::get().settings.get().recording.countdown;
-        set!(rec_countdown, countdown, rec_countdown_changed);
-
         let guides = context::get().settings.get().capture.crosshair_guides;
-        set!(crosshair_guides, guides, crosshair_guides_changed);
+        set!(self, crosshair_guides, guides, crosshair_guides_changed);
 
-        // Grab text.
+        self.as_mut().sync_scroll();
+        self.as_mut().sync_record();
+        self.sync_ocr();
+    }
+
+    /// Grab text: the region being read and what was found (part of [`Self::sync`]).
+    fn sync_ocr(mut self: Pin<&mut Self>) {
         struct Ocr {
             screen: i32,
             rect: QRectF,
@@ -1535,18 +1246,20 @@ impl qobject::Overlay {
                 }),
             }
         });
-        set!(ocr_screen, o.screen, ocr_screen_changed);
-        set!(ocr_rect, o.rect, ocr_rect_changed);
+        set!(self, ocr_screen, o.screen, ocr_screen_changed);
+        set!(self, ocr_rect, o.rect, ocr_rect_changed);
         set!(
+            self,
             ocr_size_label,
             QString::from(&o.size_label),
             ocr_size_label_changed
         );
-        set!(ocr_state, QString::from(o.state), ocr_state_changed);
-        set!(ocr_text, QString::from(&o.text), ocr_text_changed);
-        set!(ocr_words, o.words, ocr_words_changed);
-        set!(ocr_line_count, o.lines, ocr_line_count_changed);
+        set!(self, ocr_state, QString::from(o.state), ocr_state_changed);
+        set!(self, ocr_text, QString::from(&o.text), ocr_text_changed);
+        set!(self, ocr_words, o.words, ocr_words_changed);
+        set!(self, ocr_line_count, o.lines, ocr_line_count_changed);
         set!(
+            self,
             ocr_language,
             QString::from(&o.language),
             ocr_language_changed
@@ -1555,7 +1268,7 @@ impl qobject::Overlay {
         for b in &o.boxes {
             boxes.append(b.clone());
         }
-        set!(ocr_boxes, boxes, ocr_boxes_changed);
+        set!(self, ocr_boxes, boxes, ocr_boxes_changed);
     }
 }
 
@@ -1569,4 +1282,39 @@ impl AnnotationHost for qobject::Overlay {
     fn edit_quietly(self: Pin<&mut Self>, f: impl FnOnce(&mut Annotator)) {
         controller::with(|c| c.annotate(f));
     }
+}
+
+/// Copy and/or save `frame` and hand it to Quick access, its toast on `screen` (with `note`
+/// added). `Err`: what went wrong, with nothing handed on.
+fn export(
+    frame: Frame,
+    copy: bool,
+    save: bool,
+    screen: usize,
+    note: Option<&str>,
+) -> Result<(), Toast> {
+    let planned = captures::next_screenshot_path();
+    // Save first: if it fails the overlay stays up and the error is shown on it.
+    let saved = save
+        .then(|| captures::write(&planned, frame.to_png()))
+        .transpose()?;
+    // The clipboard needs a recent input event of a focused window: set it while the
+    // overlay is still up.
+    if copy {
+        captures::copy_image(&frame)?;
+    }
+    let mut toast = captures::done(copy, saved.is_some(), &frame.size().label(), &planned);
+    if let Some(note) = note {
+        toast.text = format!("{} · {}", toast.text, note.to_lowercase());
+    }
+    captures::screenshot_finished(Arc::new(frame), planned, saved, Some(toast), screen);
+    Ok(())
+}
+
+/// Open `frame` in the editor, named like the next screenshot.
+fn edit(frame: Frame) {
+    crate::bridge::windows::open_editor(crate::bridge::windows::EditorInput {
+        frame: Arc::new(frame),
+        name: captures::file_name(&captures::next_screenshot_path()),
+    });
 }

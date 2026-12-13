@@ -88,57 +88,29 @@ ApplicationWindow {
         id: page
         anchors.fill: parent
         focus: true
-        Rectangle {
+        TopBar {
             id: topbar
-            width: parent.width
-            z: 3
-            height: 52
-            color: Theme.panelSolid
-            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.line }
-    
-            Row {
-                anchors.left: parent.left
-                anchors.leftMargin: 14
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 10
-    
-                // Brand: conic-gradient ring logo, "Recap Editor".
-                Logo { anchors.verticalCenter: parent.verticalCenter }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "Recap <font color='" + Theme.muted + "'>Editor</font>"
-                    textFormat: Text.RichText
-                    color: Theme.text
-                    font.pixelSize: 14
-                    font.weight: Font.Bold
-                }
-                Rectangle { width: 1; height: 22; color: Theme.line2; anchors.verticalCenter: parent.verticalCenter }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: session.name
-                    color: Theme.text
-                    font.weight: Font.DemiBold
-                    elide: Text.ElideMiddle
-                    width: Math.min(implicitWidth, 360)
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: session.imageSize
-                    color: Theme.muted
-                }
-            }
-    
-            Row {
-                anchors.right: parent.right
-                anchors.rightMargin: 14
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
-                IconButton { iconName: "gear"; tip: "Settings   Ctrl+,"; onClicked: session.openSettings() }
-                Btn { iconName: "folder"; text: "Open…"; onClicked: openDialog.open() }
+            name: "Editor"
+            trailing: [
+                IconButton { iconName: "gear"; tip: "Settings   Ctrl+,"; onClicked: session.openSettings() },
+                Btn { iconName: "folder"; text: "Open…"; onClicked: openDialog.open() },
                 Btn { iconName: "check"; text: "Done"; primary: true; enabled: session.hasImage; onClicked: win.done() }
+            ]
+            Rectangle { width: 1; height: 22; color: Theme.line2; anchors.verticalCenter: parent.verticalCenter }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: session.name
+                color: Theme.text
+                font.weight: Font.DemiBold
+                elide: Text.ElideMiddle
+                width: Math.min(implicitWidth, 360)
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: session.imageSize
+                color: Theme.muted
             }
         }
-
 
         Keys.onPressed: (e) => {
             const ctrl = e.modifiers & Qt.ControlModifier

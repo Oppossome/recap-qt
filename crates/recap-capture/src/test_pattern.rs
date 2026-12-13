@@ -3,23 +3,30 @@
 //!
 //! Each screen gets a gradient wallpaper with a few fake windows, which
 //! [`freeze`](CaptureBackend::freeze) reports, so snapping can be tried without compositor
-//! support.
+//! support. The "Browser" window shows a long page under a fixed title bar; the live cast
+//! scrolls it when [`AutoScroll`] turns the wheel over it (scrolling capture, FEATURES › 09).
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
-use recap_core::{Frame, FrozenDesktop, FrozenScreen, Output, PxRect, PxSize};
+use recap_core::{Frame, FrozenDesktop, FrozenScreen, Output, PxPoint, PxRect, PxSize};
 
+use crate::screencast::{AutoScroll, CastOptions, Crop, CropSink, PixelFormat, Screencast};
 use crate::{CaptureBackend, CaptureError, Frozen, ScreenLayout, WindowInfo, split_desktop};
 
 #[derive(Default)]
 pub struct TestBackend {
     image: Option<PathBuf>,
+    /// How far the Browser's page is scrolled (device px), on every screen.
+    scroll: Arc<AtomicI64>,
 }
 
 impl TestBackend {
     pub fn from_env() -> Self {
         Self {
             image: std::env::var_os("RECAP_TEST_IMAGE").map(PathBuf::from),
+            ..Self::default()
         }
     }
 }
@@ -33,6 +40,9 @@ const WINDOWS: &[FakeWindow] = &[
     (0.08, 0.10, 0.50, 0.62, "Browser", [236, 238, 243]),
     (0.30, 0.55, 0.40, 0.33, "Files", [52, 56, 70]),
 ];
+
+/// The window whose content scrolls.
+const BROWSER: usize = 1;
 
 impl CaptureBackend for TestBackend {
     fn name(&self) -> &'static str {
@@ -51,6 +61,7 @@ impl CaptureBackend for TestBackend {
             });
         }
 
+        let scroll = self.scroll.load(Ordering::Relaxed);
         let mut windows = Vec::new();
         let screens = screens
             .iter()
@@ -62,7 +73,7 @@ impl CaptureBackend for TestBackend {
                 let origin = s
                     .scale
                     .point_to_device(s.logical.x as f64, s.logical.y as f64);
-                let (frame, wins) = desktop(size);
+                let (frame, wins) = desktop(size, scroll);
                 windows.extend(wins.into_iter().map(|(rect, title)| WindowInfo {
                     title,
                     rect: rect.translated(origin.x, origin.y),
@@ -87,32 +98,53 @@ impl CaptureBackend for TestBackend {
         true
     }
 
-    /// The test desktop, live: a square moves across it at 30 fps.
+    /// The test desktop, live: a square moves across it at 30 fps, and the Browser's page
+    /// scrolls when asked to. There is no pointer to leave out.
     fn screencast(
         &self,
         screens: &[ScreenLayout],
-    ) -> Result<Box<dyn crate::screencast::Screencast>, CaptureError> {
+        _options: CastOptions,
+    ) -> Result<Box<dyn Screencast>, CaptureError> {
         let desktop = self.freeze(screens)?.desktop;
-        Ok(Box::new(TestCast::start(desktop)))
+        let pages = match self.image {
+            Some(_) => vec![None; desktop.screens.len()],
+            None => desktop
+                .screens
+                .iter()
+                .map(|s| Some(Arc::new(Page::new(s.frame.size()))))
+                .collect(),
+        };
+        Ok(Box::new(TestCast::start(
+            desktop,
+            pages,
+            self.scroll.clone(),
+        )))
     }
 }
 
 /// A synthetic screencast for CI and development.
 struct TestCast {
-    sink: std::sync::Arc<crate::screencast::CropSink>,
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    sink: Arc<CropSink>,
+    stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
+    scroller: Arc<TestScroll>,
 }
 
 impl TestCast {
-    fn start(desktop: FrozenDesktop) -> Self {
-        use crate::screencast::{CropSink, PixelFormat};
-        use std::sync::atomic::{AtomicBool, Ordering};
+    fn start(
+        desktop: FrozenDesktop,
+        pages: Vec<Option<Arc<Page>>>,
+        scroll: Arc<AtomicI64>,
+    ) -> Self {
         let sink = CropSink::new(desktop.screens.len());
         for (i, s) in desktop.screens.iter().enumerate() {
             sink.set_size(i, s.frame.size());
         }
-        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let scroller = Arc::new(TestScroll {
+            pages: pages.clone(),
+            scroll: scroll.clone(),
+        });
         let thread = std::thread::Builder::new()
             .name("recap-testcast".into())
             .spawn({
@@ -125,12 +157,22 @@ impl TestCast {
                         {
                             let f = &screen.frame;
                             let mut data = f.data().to_vec();
-                            // A 60 px square sweeping across, so frames differ.
+                            let page = pages.get(crop.screen).cloned().flatten();
+                            if let Some(p) = &page {
+                                p.draw(&mut data, f.width(), scroll.load(Ordering::Relaxed));
+                            }
+                            // A 60 px square sweeping across, so frames differ. It passes
+                            // under the Browser, whose page must only change by scrolling.
                             let side = 60u32.min(f.width()).min(f.height());
                             let x0 = (n * 8) % (f.width() - side + 1);
                             let y0 = (f.height() - side) / 2;
+                            let browser = page.map(|p| p.window);
                             for y in y0..y0 + side {
                                 for x in x0..x0 + side {
+                                    let p = PxPoint::new(x as i32, y as i32);
+                                    if browser.is_some_and(|b| b.contains(p)) {
+                                        continue;
+                                    }
                                     let i = y as usize * f.stride() + x as usize * 4;
                                     data[i..i + 4].copy_from_slice(&[255, 77, 94, 255]);
                                 }
@@ -147,33 +189,228 @@ impl TestCast {
             sink,
             stop,
             thread: Some(thread),
+            scroller,
         }
     }
 }
 
-impl crate::screencast::Screencast for TestCast {
+impl Screencast for TestCast {
     fn sizes(&self) -> Vec<Option<PxSize>> {
         self.sink.sizes()
     }
-    fn set_crop(&self, crop: Option<crate::screencast::Crop>) {
+    fn set_crop(&self, crop: Option<Crop>) {
         self.sink.set_crop(crop);
     }
-    fn latest(&self) -> Option<std::sync::Arc<crate::screencast::VideoFrame>> {
+    fn latest(&self) -> Option<Arc<crate::screencast::VideoFrame>> {
         self.sink.latest()
+    }
+    fn auto_scroll(&self) -> Option<Arc<dyn AutoScroll>> {
+        Some(self.scroller.clone())
     }
 }
 
 impl Drop for TestCast {
     fn drop(&mut self) {
-        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.stop.store(true, Ordering::Relaxed);
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
     }
 }
 
-/// Draw one screen. Returns the frame and its windows (local device pixels, topmost first).
-fn desktop(size: PxSize) -> (Frame, Vec<(PxRect, String)>) {
+/// The wheel over the test desktop: it scrolls the Browser's page when it is over it.
+struct TestScroll {
+    pages: Vec<Option<Arc<Page>>>,
+    scroll: Arc<AtomicI64>,
+}
+
+impl AutoScroll for TestScroll {
+    fn scroll(&self, screen: usize, at: PxPoint, steps: i32) -> Result<(), CaptureError> {
+        let Some(page) = self.pages.get(screen).cloned().flatten() else {
+            return Ok(());
+        };
+        if !page.window.contains(at) || page.covered.contains(at) {
+            return Ok(());
+        }
+        let step = steps as i64 * page.notch();
+        let mut now = self.scroll.load(Ordering::Relaxed);
+        loop {
+            let next = (now + step).clamp(0, page.max_scroll());
+            match self
+                .scroll
+                .compare_exchange(now, next, Ordering::Relaxed, Ordering::Relaxed)
+            {
+                Ok(_) => break,
+                Err(seen) => now = seen,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A fake window's rectangle on a screen of `size`.
+fn window_rect(size: PxSize, k: usize) -> PxRect {
+    let (fx, fy, fw, fh, ..) = WINDOWS[k];
+    let (w, h) = (size.width.max(1) as f64, size.height.max(1) as f64);
+    PxRect::new(
+        (fx * w) as i32,
+        (fy * h) as i32,
+        (fw * w) as u32,
+        (fh * h) as u32,
+    )
+}
+
+/// The part of the Browser below its title bar, where the page shows.
+fn browser_content(size: PxSize) -> PxRect {
+    let r = window_rect(size, BROWSER);
+    let bar = (r.height / 12).max(1);
+    PxRect::new(r.x, r.y + bar as i32, r.width, r.height - bar)
+}
+
+/// The Browser's long page: blocks of text lines, coloured banners and code, five window
+/// heights long. Rows differ from each other, as on a real page, so frames can be matched.
+struct Page {
+    /// The whole window (the wheel works anywhere over it).
+    window: PxRect,
+    /// Where the page shows: below the title bar.
+    content: PxRect,
+    /// The Terminal, which sits on top of part of it.
+    covered: PxRect,
+    unit: u32,
+    height: u32,
+    /// `content.width × height` RGBA.
+    pixels: Vec<u8>,
+}
+
+impl Page {
+    /// The Browser's page on a screen of `size`.
+    fn new(size: PxSize) -> Self {
+        let content = browser_content(size);
+        let unit = page_unit(content);
+        let height = content.height * 5;
+        let row = content.width as usize * 4;
+        let mut pixels = vec![0u8; row * height as usize];
+        for (y, line) in pixels.chunks_exact_mut(row).enumerate() {
+            page_row(y as u32, content.width, unit, line);
+        }
+        Self {
+            window: window_rect(size, BROWSER),
+            content,
+            covered: window_rect(size, 0),
+            unit,
+            height,
+            pixels,
+        }
+    }
+
+    fn max_scroll(&self) -> i64 {
+        (self.height - self.content.height) as i64
+    }
+
+    /// One notch of the wheel: about three lines of text.
+    fn notch(&self) -> i64 {
+        (self.unit * 9) as i64
+    }
+
+    /// Paint the page, scrolled by `scroll`, into a screen `width` pixels wide, except where
+    /// the Terminal covers it.
+    fn draw(&self, data: &mut [u8], width: u32, scroll: i64) {
+        let scroll = scroll.clamp(0, self.max_scroll()) as usize;
+        let c = self.content;
+        let row = c.width as usize * 4;
+        for y in 0..c.height as usize {
+            let sy = c.y + y as i32;
+            let src = &self.pixels[(scroll + y) * row..(scroll + y + 1) * row];
+            let dst = (sy as usize * width as usize + c.x as usize) * 4;
+            let Some(dst) = data.get_mut(dst..dst + row) else {
+                continue;
+            };
+            let hidden = (self.covered.y..self.covered.bottom()).contains(&sy);
+            for x in 0..c.width as usize {
+                if hidden && (self.covered.x..self.covered.right()).contains(&(c.x + x as i32)) {
+                    continue;
+                }
+                dst[x * 4..x * 4 + 4].copy_from_slice(&src[x * 4..x * 4 + 4]);
+            }
+        }
+    }
+}
+
+fn page_unit(content: PxRect) -> u32 {
+    (content.height / 40).max(3)
+}
+
+/// Row `y` of the Browser's page, `width` pixels of RGBA into `out`.
+fn page_row(y: u32, width: u32, unit: u32, out: &mut [u8]) {
+    let hash = |a: u32, b: u32| {
+        let mut v = (a as u64) << 32 | b as u64;
+        v = v.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (v ^ (v >> 29)) as u32
+    };
+    let paper = [250, 250, 252];
+    for px in out.as_chunks_mut::<4>().0 {
+        px.copy_from_slice(&[paper[0], paper[1], paper[2], 255]);
+    }
+    let margin = 2 * unit;
+    let inner = width.saturating_sub(2 * margin);
+    let mut fill = |x0: u32, x1: u32, rgb: [u8; 3]| {
+        for x in x0.min(width)..x1.min(width) {
+            let i = x as usize * 4;
+            out[i..i + 3].copy_from_slice(&rgb);
+        }
+    };
+    let block = 14 * unit;
+    let (b, yy) = (y / block, y % block);
+    match hash(b, 7) % 5 {
+        // A coloured banner whose colour shifts row by row.
+        0 if (unit..block - unit).contains(&yy) => {
+            let t = (yy * 255 / block) as u8;
+            let h = hash(b, 1);
+            for x in margin..margin + inner {
+                let s = (x * 255 / width.max(1)) as u8;
+                let rgb = [
+                    (h as u8 / 2).wrapping_add(t / 2).wrapping_add(s / 4),
+                    90u8.wrapping_add(t / 3),
+                    ((h >> 8) as u8 / 2).wrapping_add(s / 2),
+                ];
+                fill(x, x + 1, rgb);
+            }
+        }
+        // A dark code block with coloured lines.
+        1 if (unit..block - unit).contains(&yy) => {
+            fill(margin, margin + inner, [22, 25, 34]);
+            let line = (yy - unit) / (2 * unit);
+            if (yy - unit) % (2 * unit) >= unit / 2 && (yy - unit) % (2 * unit) < unit + unit / 2 {
+                let len = inner / 4 + hash(b * 31 + line, 3) % (inner / 2).max(1);
+                let shade = 120 + ((yy * 13) % 60) as u8;
+                fill(margin + unit, margin + unit + len, [shade, 214, 167]);
+            }
+        }
+        // Paragraphs: lines of "words" whose ink varies a little row by row.
+        _ => {
+            let pitch = 3 * unit;
+            let (line, ly) = (y / pitch, y % pitch);
+            if !(unit..2 * unit).contains(&ly) || hash(line, 11) % 9 == 0 {
+                return;
+            }
+            let shade = 60 + ((y * 37) % 40) as u8;
+            let ink = [shade, shade + 4, shade + 16];
+            let end = margin + inner * (6 + hash(line, 5) % 5) / 10;
+            let mut x = margin;
+            let mut word = 0;
+            while x < end {
+                let len = 3 * unit + hash(line * 97 + word, 9) % (6 * unit);
+                fill(x, (x + len).min(end), ink);
+                x += len + unit;
+                word += 1;
+            }
+        }
+    }
+}
+
+/// Draw one screen with the Browser's page scrolled by `scroll`. Returns the frame and its
+/// windows (local device pixels, topmost first).
+fn desktop(size: PxSize, scroll: i64) -> (Frame, Vec<(PxRect, String)>) {
     let (w, h) = (size.width.max(1), size.height.max(1));
     let mut px = vec![0u8; (w * h * 4) as usize];
 
@@ -189,7 +426,7 @@ fn desktop(size: PxSize) -> (Frame, Vec<(PxRect, String)>) {
         }
     }
 
-    let mut fill = |r: PxRect, rgb: [u8; 3]| {
+    let fill = |px: &mut [u8], r: PxRect, rgb: [u8; 3]| {
         let Some(r) = r.intersect(&PxRect::new(0, 0, w, h)) else {
             return;
         };
@@ -211,17 +448,42 @@ fn desktop(size: PxSize) -> (Frame, Vec<(PxRect, String)>) {
     };
 
     let panel = (h / 24).max(1);
-    fill(PxRect::new(0, (h - panel) as i32, w, panel), [18, 19, 24]);
+    fill(
+        &mut px,
+        PxRect::new(0, (h - panel) as i32, w, panel),
+        [18, 19, 24],
+    );
 
     // Paint bottom-most window first.
-    for &(fx, fy, fw, fh, _, rgb) in WINDOWS.iter().rev() {
+    for (k, &(fx, fy, fw, fh, _, rgb)) in WINDOWS.iter().enumerate().rev() {
         let r = rect(fx, fy, fw, fh);
-        fill(r, rgb);
+        fill(&mut px, r, rgb);
         let bar = (r.height / 12).max(1);
         fill(
+            &mut px,
             PxRect::new(r.x, r.y, r.width, bar),
             [rgb[0] / 2 + 20, rgb[1] / 2 + 20, rgb[2] / 2 + 30],
         );
+        if k == BROWSER {
+            // The page. The Terminal, above it, is painted after.
+            let content = browser_content(size);
+            let unit = page_unit(content);
+            let scroll = scroll.clamp(0, (content.height * 4) as i64) as u32;
+            let mut line = vec![0u8; content.width as usize * 4];
+            for y in 0..content.height {
+                page_row(scroll + y, content.width, unit, &mut line);
+                let sy = content.y + y as i32;
+                for x in 0..content.width {
+                    let sx = content.x + x as i32;
+                    if sx < 0 || sy < 0 || sx >= w as i32 || sy >= h as i32 {
+                        continue;
+                    }
+                    let i = ((sy as u32 * w + sx as u32) * 4) as usize;
+                    px[i..i + 3].copy_from_slice(&line[x as usize * 4..x as usize * 4 + 3]);
+                }
+            }
+            continue;
+        }
         // Some "text" lines.
         let line = (bar / 3).max(1);
         for k in 0..6u32 {
@@ -232,7 +494,7 @@ fn desktop(size: PxSize) -> (Frame, Vec<(PxRect, String)>) {
             } else {
                 [170, 176, 190]
             };
-            fill(PxRect::new(r.x + bar as i32, ly, lw, line), ink);
+            fill(&mut px, PxRect::new(r.x + bar as i32, ly, lw, line), ink);
         }
     }
 
@@ -250,6 +512,14 @@ fn desktop(size: PxSize) -> (Frame, Vec<(PxRect, String)>) {
 mod tests {
     use super::*;
     use recap_core::Scale;
+
+    fn layout(w: u32, h: u32) -> ScreenLayout {
+        ScreenLayout {
+            name: "A".into(),
+            logical: PxRect::new(0, 0, w, h),
+            scale: Scale(1.0),
+        }
+    }
 
     #[test]
     fn frames_match_device_size_and_windows_are_global() {
@@ -286,5 +556,64 @@ mod tests {
                 win.title
             );
         }
+    }
+
+    /// The live page matches what a freeze shows, and the wheel over it scrolls it.
+    #[test]
+    fn the_browser_page_scrolls_under_the_wheel() {
+        let b = TestBackend::default();
+        let screens = [layout(400, 300)];
+        let cast = b.screencast(&screens, CastOptions::SCROLL).unwrap();
+        let content = browser_content(PxSize::new(400, 300));
+        let crop = Crop {
+            screen: 0,
+            rect: content,
+        };
+        cast.set_crop(Some(crop));
+        let wait = |cast: &dyn Screencast| {
+            for _ in 0..100 {
+                if let Some(f) = cast.latest() {
+                    return f;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("no frame");
+        };
+        let before = wait(&*cast);
+        let frozen = b.freeze(&screens).unwrap().desktop.screens[0]
+            .frame
+            .crop(content)
+            .unwrap();
+        assert_eq!(before.to_rgba(), frozen.data(), "live and frozen agree");
+
+        let auto = cast.auto_scroll().expect("the test desktop scrolls");
+        // Outside the Browser: nothing moves.
+        auto.scroll(0, PxPoint::new(395, 295), 1).unwrap();
+        assert_eq!(b.scroll.load(Ordering::Relaxed), 0);
+        let inside = PxPoint::new(content.x + 10, content.y + 10);
+        auto.scroll(0, inside, 2).unwrap();
+        let moved = b.scroll.load(Ordering::Relaxed);
+        assert!(moved > 0);
+        cast.set_crop(Some(crop));
+        let after = wait(&*cast);
+        // The page moved up by `moved` rows (compared left of the Terminal, which covers
+        // its right edge lower down).
+        let row = content.width as usize * 4;
+        let open = (window_rect(PxSize::new(400, 300), 0).x - content.x) as usize * 4;
+        for y in 0..4 {
+            let at = |data: &[u8], y: usize| data[y * row..y * row + open].to_vec();
+            assert_eq!(
+                at(&after.data, y),
+                at(&before.data, y + moved as usize),
+                "row {y}"
+            );
+        }
+        // Never past the end.
+        auto.scroll(0, inside, 10_000).unwrap();
+        let end = b.scroll.load(Ordering::Relaxed);
+        auto.scroll(0, inside, 1).unwrap();
+        assert_eq!(b.scroll.load(Ordering::Relaxed), end);
+        auto.scroll(0, inside, -100_000).unwrap();
+        assert_eq!(b.scroll.load(Ordering::Relaxed), 0);
     }
 }

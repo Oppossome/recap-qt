@@ -48,8 +48,7 @@
   <button class="ibtn" id="settingsBtn" data-icon="gear" data-tip="Settings   Ctrl+,"></button>
   <button class="btn" id="openBtn" data-icon="folder">Open…</button>
   <input type="file" id="file" accept="image/*" hidden>
-  <button class="btn" id="copyBtn" data-icon="copy">Copy</button>
-  <button class="btn primary" id="saveBtn" data-icon="save">Save</button>
+  <button class="btn primary" id="doneBtn" data-icon="check" data-tip="Done   Enter">Done</button>
 </header>
 <main>
   <aside class="rail tips-right"><div id="tools"></div></aside>
@@ -89,7 +88,6 @@
       <div class="row"><label>Format</label><div class="seg" id="fmt"><button class="on" data-v="png">PNG</button><button data-v="jpg">JPG</button></div></div>
       <div class="row"><label>Scale</label><div class="seg" id="scale"><button class="on" data-v="1">1×</button><button data-v="2">2×</button></div></div>
       <div class="out" id="outSize"></div>
-      <button class="btn primary wide" id="saveBtn2" data-icon="save">Save image</button>
     </div>
   </aside>
 </main>
@@ -181,7 +179,7 @@ function seg(id, key, after) {
     after && after();
   });
 }
-seg('#aspect', 'ratio', layout); seg('#fmt', 'fmt', () => { $('#saveBtn2').lastChild.textContent = `Save ${st.fmt.toUpperCase()}`; }); seg('#scale', 'scale', layout);
+seg('#aspect', 'ratio', layout); seg('#fmt', 'fmt'); seg('#scale', 'scale', layout);
 addEventListener('resize', layout);
 
 /* ---------------- Crop ---------------- */
@@ -212,6 +210,7 @@ $('#cropCancel').addEventListener('click', () => { ann.pendingCrop = null; ann.e
 window.addEventListener('keydown', (e) => {
   if (/INPUT|TEXTAREA/.test(e.target.tagName)) return;
   if (e.key === 'Enter' && ann.pendingCrop) { e.preventDefault(); applyCrop(); }
+  else if (e.key === 'Enter' && !e.target.closest?.('button')) { e.preventDefault(); done(); }
   if (e.key === 'Escape') { ann.pendingCrop = null; ann.selected = null; ann.emit(); render(); }
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
@@ -268,9 +267,20 @@ async function copy() {
     UI.toast(`Copied ${c.width} × ${c.height} to clipboard`);
   } catch { UI.toast('Copied (clipboard blocked by browser)'); }
 }
-$('#saveBtn').addEventListener('click', save);
-$('#saveBtn2').addEventListener('click', save);
-$('#copyBtn').addEventListener('click', copy);
+// Done: what Settings › Capture › Enter key does (Copy by default), then Quick access; the
+// window closes. Ctrl+C / Ctrl+S copy or save and keep the window open.
+async function done() {
+  const act = UI.enterAction();
+  if (act.copy) await copy();
+  if (act.save) save();
+  const c = compose(), k = Math.min(1, 900 / Math.max(c.width, c.height));
+  const t = document.createElement('canvas');
+  t.width = Math.round(c.width * k); t.height = Math.round(c.height * k);
+  t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
+  UI.stash('recap:last', { kind: 'shot', src: t.toDataURL('image/jpeg', 0.85), w: c.width, h: c.height, name: `${baseName()}-edited.${st.fmt}` });
+  setTimeout(() => { location.href = '05-quick-access.html?new=shot'; }, 1100);
+}
+$('#doneBtn').addEventListener('click', done);
 
 /* ---------------- Loading images ---------------- */
 function setBase(c, name) {

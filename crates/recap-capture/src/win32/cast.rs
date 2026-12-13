@@ -4,18 +4,24 @@
 //! Frames come from Desktop Duplication ([`dxgi`]). Where Windows refuses it from the start,
 //! the cast reads each frame with GDI instead, slower but always there. When a session is
 //! lost later (lock screen, UAC prompt, resolution change), the last frame repeats while it
-//! is opened again. Either way Windows draws the pointer in ([`Canvas::draw_cursor`]).
+//! is opened again. Either way Windows draws the pointer in ([`Canvas::draw_cursor`]), except
+//! for scrolling capture, which also turns the wheel ([`Win32Scroll`]).
 //! `RECAP_WIN32_GDI=1` skips Desktop Duplication, to try the fallback.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use recap_core::sync::MutexExt;
-use recap_core::{PxRect, PxSize};
+use recap_core::{PxPoint, PxRect, PxSize};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{SetCursorPos, WHEEL_DELTA};
 
 use super::dxgi::Duplication;
 use super::gdi::{self, Canvas, Cursors, Pointer};
-use crate::screencast::{Crop, CropSink, PixelFormat, Screencast, VideoFrame};
+use crate::CaptureError;
+use crate::screencast::{AutoScroll, Crop, CropSink, PixelFormat, Screencast, VideoFrame};
 
 /// How soon a lost session is tried again.
 const RETRY: Duration = Duration::from_millis(250);
@@ -24,7 +30,48 @@ pub struct Win32Cast {
     sink: Arc<CropSink>,
     /// Each screen in device pixels of the desktop.
     screens: Vec<PxRect>,
+    /// Draw the pointer in (recording), or leave it out (scrolling capture).
+    cursor: bool,
+    scroller: Arc<Win32Scroll>,
     state: Mutex<State>,
+}
+
+/// The wheel on Windows: the pointer is moved over the page and `SendInput` turns the wheel.
+pub struct Win32Scroll {
+    screens: Vec<PxRect>,
+}
+
+impl AutoScroll for Win32Scroll {
+    fn scroll(&self, screen: usize, at: PxPoint, steps: i32) -> Result<(), CaptureError> {
+        let Some(s) = self.screens.get(screen) else {
+            return Ok(());
+        };
+        // SAFETY: plain values; the pointer moves in desktop device pixels (Recap is
+        // per-monitor DPI aware).
+        if unsafe { SetCursorPos(s.x + at.x, s.y + at.y) } == 0 {
+            return Err(CaptureError::Io(std::io::Error::last_os_error()));
+        }
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: 0,
+                    dy: 0,
+                    // Positive turns the wheel away from the user: the page goes up.
+                    mouseData: (-steps).wrapping_mul(WHEEL_DELTA as i32) as u32,
+                    dwFlags: MOUSEEVENTF_WHEEL,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        // SAFETY: one valid INPUT, with its size.
+        let sent = unsafe { SendInput(1, &input, std::mem::size_of::<INPUT>() as i32) };
+        if sent != 1 {
+            return Err(CaptureError::Io(std::io::Error::last_os_error()));
+        }
+        Ok(())
+    }
 }
 
 /// Where frames come from.
@@ -179,11 +226,15 @@ impl State {
 }
 
 impl Win32Cast {
-    /// `gdi_only`: skip Desktop Duplication.
-    pub fn new(sink: Arc<CropSink>, screens: Vec<PxRect>, gdi_only: bool) -> Self {
+    /// `gdi_only`: skip Desktop Duplication. `cursor`: draw the pointer in.
+    pub fn new(sink: Arc<CropSink>, screens: Vec<PxRect>, gdi_only: bool, cursor: bool) -> Self {
         Self {
             sink,
+            scroller: Arc::new(Win32Scroll {
+                screens: screens.clone(),
+            }),
             screens,
+            cursor,
             state: Mutex::new(State {
                 source: if gdi_only {
                     Source::Gdi
@@ -240,7 +291,7 @@ impl Screencast for Win32Cast {
                 }
             }
         }
-        let pointer = gdi::pointer();
+        let pointer = if self.cursor { gdi::pointer() } else { None };
         let have_frame = self.sink.latest().is_some();
         if state.read(monitor, local, global, pointer, have_frame)
             && let Some(canvas) = &mut state.canvas
@@ -257,5 +308,9 @@ impl Screencast for Win32Cast {
             );
         }
         self.sink.latest()
+    }
+
+    fn auto_scroll(&self) -> Option<Arc<dyn AutoScroll>> {
+        Some(self.scroller.clone())
     }
 }

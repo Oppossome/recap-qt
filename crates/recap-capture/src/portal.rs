@@ -61,8 +61,9 @@ impl CaptureBackend for PortalBackend {
     fn screencast(
         &self,
         screens: &[ScreenLayout],
+        options: crate::screencast::CastOptions,
     ) -> Result<Box<dyn crate::screencast::Screencast>, CaptureError> {
-        crate::portal_cast::start(&self.runtime, screens)
+        crate::portal_cast::start(&self.runtime, screens, options)
     }
 }
 

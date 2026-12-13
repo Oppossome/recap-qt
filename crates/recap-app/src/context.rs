@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use recap_capture::CaptureBackend;
-use recap_capture::windows::WindowSource;
+use recap_capture::window_list::WindowSource;
 use recap_core::SettingsStore;
 use recap_core::history::{HistoryLoad, HistoryStore};
 use recap_core::settings::{LoadOutcome, Managed};
@@ -41,7 +41,7 @@ impl AppContext {
         let windows = if capture.lists_windows() {
             None
         } else {
-            recap_capture::windows::probe(runtime.handle().clone())
+            recap_capture::window_list::probe(runtime.handle().clone())
         };
         if std::env::var_os("RECAP_DEBUG").is_some() {
             let name = match &windows {
@@ -135,7 +135,7 @@ pub fn get() -> &'static Arc<AppContext> {
 /// so Recap cannot place Quick access; "Ubuntu on Xorg" and offscreen runs keep it. Windows
 /// holds most of the Linux shortcuts itself.
 fn desktop_defaults() -> recap_core::settings::DesktopDefaults {
-    let gnome_wayland = recap_capture::windows::desktop_is("GNOME")
+    let gnome_wayland = recap_capture::session::desktop_is("GNOME")
         && recap_capture::qt_platform() == recap_capture::QtPlatform::Wayland;
     recap_core::settings::DesktopDefaults {
         quick_access: !gnome_wayland,

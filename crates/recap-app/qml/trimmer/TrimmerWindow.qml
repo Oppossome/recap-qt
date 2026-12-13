@@ -132,54 +132,12 @@ ApplicationWindow {
         }
 
         // Top bar: brand, file, Cancel / Done.
-        Rectangle {
+        TopBar {
             id: topbar
-            width: parent.width
-            height: 52
-            z: 3
-            color: Theme.panelSolid
-            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.line }
-
-            Row {
-                anchors.left: parent.left
-                anchors.leftMargin: 14
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 10
-                Logo { anchors.verticalCenter: parent.verticalCenter }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "Recap <font color='" + Theme.muted + "'>Trim</font>"
-                    textFormat: Text.RichText
-                    color: Theme.text
-                    font.pixelSize: 14
-                    font.weight: Font.Bold
-                }
-                Rectangle { width: 1; height: 22; color: Theme.line2; anchors.verticalCenter: parent.verticalCenter }
-                // Name and details give way to the buttons on narrow windows.
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: session.name
-                    color: Theme.text
-                    font.weight: Font.DemiBold
-                    elide: Text.ElideMiddle
-                    width: Math.max(60, Math.min(implicitWidth, 420, topbar.width - topActions.width - 200))
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: topbar.width - topActions.width > 760
-                    text: session.meta
-                    color: Theme.muted
-                }
-            }
-
-            Row {
-                id: topActions
-                anchors.right: parent.right
-                anchors.rightMargin: 14
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
-                IconButton { iconName: "gear"; tip: "Settings   Ctrl+,"; onClicked: session.openSettings() }
-                Btn { text: "Cancel"; onClicked: win.close() }
+            name: "Trim"
+            trailing: [
+                IconButton { iconName: "gear"; tip: "Settings   Ctrl+,"; onClicked: session.openSettings() },
+                Btn { text: "Cancel"; onClicked: win.close() },
                 // Done: export with the panel's settings into the recordings folder; the
                 // window closes when it is finished and the file goes to Quick access.
                 Btn {
@@ -187,6 +145,22 @@ ApplicationWindow {
                     enabled: session.loaded && session.exportState !== "running"
                     onClicked: session.startExport()
                 }
+            ]
+            Rectangle { width: 1; height: 22; color: Theme.line2; anchors.verticalCenter: parent.verticalCenter }
+            // Name and details give way to the buttons on narrow windows.
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: session.name
+                color: Theme.text
+                font.weight: Font.DemiBold
+                elide: Text.ElideMiddle
+                width: Math.max(60, Math.min(implicitWidth, 420, topbar.width - topbar.trailingWidth - 200))
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: topbar.width - topbar.trailingWidth > 760
+                text: session.meta
+                color: Theme.muted
             }
         }
 

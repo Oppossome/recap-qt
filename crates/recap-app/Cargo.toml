@@ -23,6 +23,7 @@ recap-annotate.workspace = true
 recap-beautify.workspace = true
 recap-ocr.workspace = true
 recap-media.workspace = true
+recap-stitch.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "process", "time"] }
 jiff.workspace = true
 serde.workspace = true
@@ -36,7 +37,7 @@ zbus.workspace = true
 ashpd.workspace = true
 libc.workspace = true
 x11rb.workspace = true
-futures-util = "0.3"
+futures-util.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [

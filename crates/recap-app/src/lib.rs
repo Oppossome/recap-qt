@@ -18,24 +18,24 @@ mod file_manager;
 mod history_jobs;
 #[cfg(target_os = "linux")]
 mod install;
+mod live_select;
 mod media_jobs;
 mod pins;
 mod qt_painter;
+mod quick_access;
 mod recording;
 #[cfg(windows)]
 #[path = "registry_win32.rs"]
 mod registry;
+mod scroll_worker;
+mod scrolling;
 mod shape;
 mod shortcuts;
 mod tray;
 mod trim;
-#[cfg(windows)]
-mod win_keys;
 #[cfg_attr(target_os = "linux", path = "window_shape_x11.rs")]
 #[cfg_attr(windows, path = "window_shape_win32.rs")]
 mod window_shape;
-#[cfg(target_os = "linux")]
-mod x11_keys;
 
 use bridge::native;
 

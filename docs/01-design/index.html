@@ -30,6 +30,7 @@
   .card h2 { font-size: 16px; margin: 0; }
   .card p { margin: 0; color: var(--muted); line-height: 1.5; }
   .card ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 12px; line-height: 1.7; }
+  .card h2 .tag { font: 600 10px var(--sans); letter-spacing: .05em; text-transform: uppercase; color: var(--amber); background: rgba(255,176,46,.14); padding: 2px 6px; border-radius: 5px; vertical-align: 2px; margin-left: 4px; }
   .note { margin-top: 34px; color: var(--dim); font-size: 12px; line-height: 1.6; }
 </style>
 </head>
@@ -42,6 +43,12 @@
     <div class="flow"><b>Screenshot flow</b>
       <a href="01-capture-menu.html">Capture menu</a><span class="arr">→</span>
       <a href="02-capture-tool.html">Capture &amp; annotate</a><span class="arr">→</span>
+      <a href="05-quick-access.html">Quick access</a><span class="arr">→</span>
+      <a href="03-image-editor.html">Image editor</a>
+    </div>
+    <div class="flow"><b>Long page flow</b>
+      <a href="02-capture-tool.html">Capture &amp; annotate</a><span class="arr">→</span>
+      <a href="09-scrolling-capture.html">Scrolling capture</a><span class="arr">→</span>
       <a href="05-quick-access.html">Quick access</a><span class="arr">→</span>
       <a href="03-image-editor.html">Image editor</a>
     </div>
@@ -62,7 +69,7 @@
     <a class="card" href="02-capture-tool.html" style="--tint:#a99dff;--tint-bg:rgba(124,108,255,.18)">
       <div class="top"><div class="ic" data-icon="screenshot"></div><h2>Capture &amp; annotate</h2><span class="n">02</span></div>
       <p>Region select with window snapping, then annotate on the frozen screen.</p>
-      <ul><li>Pen, line, arrow, box, ellipse, highlighter, text, steps, pixelate</li><li>Resize/move the region with handles</li><li>Copy, save, pin to screen, open in editor</li></ul>
+      <ul><li>Pen, line, arrow, box, ellipse, highlighter, text, steps, pixelate</li><li>Resize/move the region with handles</li><li>Done copies and/or saves (Settings › Capture), then Quick access</li><li>Pin to screen, open in editor, scrolling capture</li></ul>
     </a>
     <a class="card" href="03-image-editor.html" style="--tint:#ffc65c;--tint-bg:rgba(255,176,46,.16)">
       <div class="top"><div class="ic" data-icon="sparkles"></div><h2>Image editor</h2><span class="n">03</span></div>
@@ -94,9 +101,14 @@
       <p>Bottom sheet of past captures, grouped by day. Slides away while you drag a file out. Remembers a configurable number of captures.</p>
       <ul><li>Copy, save, edit or trim any past capture</li><li>Drag a card out to drop the file into another app</li><li>Pin to always keep; filter by type</li><li>Open with <kbd>H</kbd> in the Capture menu or <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd></li></ul>
     </a>
+    <a class="card" href="09-scrolling-capture.html" style="--tint:#a99dff;--tint-bg:rgba(124,108,255,.18)">
+      <div class="top"><div class="ic" data-icon="scroll"></div><h2>Scrolling capture</h2><span class="n">09</span></div>
+      <p>Captures a page longer than the screen: scroll it and Recap stitches the frames into one tall image.</p>
+      <ul><li>Snap to a window's scroll area or drag a region</li><li>Scroll by hand or Auto-scroll to the end</li><li>Live preview strip; gaps from scrolling too fast are flagged</li><li>Fixed page headers are kept once, not repeated</li></ul>
+    </a>
   </div>
 
-  <p class="note">The desktop behind the overlays is drawn on a canvas (desktop.js), so window snapping, OCR and the colour picker work against real pixels and text positions. Clipboard writes may be blocked when opened via <code>file://</code>; the pages fall back to a toast. Encoding and saving recordings is simulated.</p>
+  <p class="note">All nine screens are built. Where the app has moved on from a mockup, <a href="FEATURES.md" style="color:var(--accent-2)">FEATURES.md</a> describes the app. The desktop behind the overlays is drawn on a canvas (desktop.js), so window snapping, OCR and the colour picker work against real pixels and text positions. Clipboard writes may be blocked when opened via <code>file://</code>; the pages fall back to a toast. Encoding and saving recordings is simulated.</p>
 </div>
 <script src="ui.js"></script>
 </body>

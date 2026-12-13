@@ -10,9 +10,11 @@
 //! | `win32::Win32Backend` (Windows) | GDI `BitBlt` of the virtual desktop | `EnumWindows` + DWM |
 //! | [`test_pattern::TestBackend`] (offscreen, CI, `RECAP_BACKEND=test`) | synthetic desktop | its fake windows |
 //!
-//! Recording reads live frames through [`CaptureBackend::screencast`]: the ScreenCast portal
-//! and PipeWire, X11 grabs, or a moving test pattern. The wlroots backend (wlr-screencopy, compositor
-//! IPC for windows) comes later. Window lists for snapping come from [`windows`], per desktop.
+//! Recording and scrolling capture read live frames through [`CaptureBackend::screencast`]:
+//! the ScreenCast portal and PipeWire, X11 grabs, Desktop Duplication, or the test desktop.
+//! Scrolling capture also turns the wheel ([`screencast::AutoScroll`]): the RemoteDesktop
+//! portal, XTest, `SendInput`, or the test desktop's page. The wlroots backend (wlr-screencopy, compositor
+//! IPC for windows) comes later. Window lists for snapping come from [`window_list`], per desktop.
 
 #[cfg(target_os = "linux")]
 pub mod kwin;
@@ -23,14 +25,17 @@ pub mod portal;
 #[cfg(target_os = "linux")]
 mod portal_cast;
 pub mod screencast;
+pub mod session;
 pub mod test_pattern;
 #[cfg(windows)]
 pub mod win32;
-pub mod windows;
+pub mod window_list;
 #[cfg(target_os = "linux")]
 pub mod x11;
 
 use std::sync::Arc;
+
+pub use session::{QtPlatform, qt_platform};
 
 #[cfg(target_os = "linux")]
 use linux::{DEFAULT_PLATFORMS, session_backend};
@@ -98,16 +103,18 @@ pub trait CaptureBackend: Send + Sync {
     fn freeze(&self, screens: &[ScreenLayout]) -> Result<Frozen, CaptureError>;
 
     /// Whether [`freeze`](Self::freeze) reports the windows itself (the test desktop), so
-    /// the desktop's [`windows::WindowSource`] is not needed.
+    /// the desktop's [`window_list::WindowSource`] is not needed.
     fn lists_windows(&self) -> bool {
         false
     }
 
-    /// Start reading the live screens for recording (04). May ask the user first (portal
-    /// dialog). Blocking: call it off the GUI thread. Dropping the result ends the cast.
+    /// Start reading the live screens for recording (04) or scrolling capture (09). May ask
+    /// the user first (portal dialog). Blocking: call it off the GUI thread. Dropping the
+    /// result ends the cast.
     fn screencast(
         &self,
         _screens: &[ScreenLayout],
+        _options: screencast::CastOptions,
     ) -> Result<Box<dyn screencast::Screencast>, CaptureError> {
         Err(CaptureError::Unsupported)
     }
@@ -128,54 +135,6 @@ pub fn probe(runtime: tokio::runtime::Handle) -> Arc<dyn CaptureBackend> {
         }
         forced => session_backend(forced, runtime),
     }
-}
-
-/// The platform Qt runs on in this process.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QtPlatform {
-    Wayland,
-    /// `xcb`: an X11 session (never Xwayland for capture: Qt only picks it when asked).
-    X11,
-    Windows,
-    /// Tests and the `--grab` check: no display is touched.
-    Offscreen,
-    Other,
-}
-
-/// Which platform Qt picks here, from the environment, the way Qt does: the first entry of
-/// `QT_QPA_PLATFORM` (a `;`-separated list) whose display exists. When unset: Wayland, then
-/// X11 on Linux; `windows` on Windows. The one place session detection reads the platform.
-pub fn qt_platform() -> QtPlatform {
-    let var = |k| std::env::var_os(k).is_some_and(|v| !v.is_empty());
-    resolve_platform(
-        &std::env::var("QT_QPA_PLATFORM").unwrap_or_default(),
-        var("WAYLAND_DISPLAY"),
-        var("DISPLAY"),
-        DEFAULT_PLATFORMS,
-    )
-}
-
-fn resolve_platform(list: &str, wayland: bool, x11: bool, defaults: &[&'static str]) -> QtPlatform {
-    let mut entries: Vec<&str> = list
-        .split(';')
-        .map(str::trim)
-        .filter(|e| !e.is_empty())
-        .collect();
-    if entries.is_empty() {
-        entries = defaults.to_vec();
-    }
-    for entry in entries {
-        match entry {
-            "wayland" | "wayland-egl" if wayland => return QtPlatform::Wayland,
-            "xcb" if x11 => return QtPlatform::X11,
-            // No display for it: Qt tries the next one.
-            "wayland" | "wayland-egl" | "xcb" => {}
-            "windows" => return QtPlatform::Windows,
-            "offscreen" => return QtPlatform::Offscreen,
-            _ => return QtPlatform::Other,
-        }
-    }
-    QtPlatform::Other
 }
 
 /// Cut one image of the whole desktop into one frame per screen.
@@ -320,26 +279,6 @@ mod tests {
         .unwrap();
         assert_eq!(d.screens[0].output.geometry, PxRect::new(100, 0, 100, 100));
         assert_eq!(d.screens[1].output.geometry, PxRect::new(0, 50, 100, 100));
-    }
-
-    #[test]
-    fn the_platform_is_picked_as_qt_does() {
-        use QtPlatform::*;
-        let resolve_platform =
-            |list, wayland, x11| resolve_platform(list, wayland, x11, &["wayland", "xcb"]);
-        assert_eq!(resolve_platform("", true, true), Wayland);
-        assert_eq!(resolve_platform("", false, true), X11);
-        assert_eq!(resolve_platform("xcb", true, true), X11);
-        // A list falls through to the first platform whose display exists.
-        assert_eq!(resolve_platform("wayland;xcb", false, true), X11);
-        assert_eq!(resolve_platform(" wayland-egl ; xcb", true, true), Wayland);
-        assert_eq!(resolve_platform("offscreen", true, true), Offscreen);
-        assert_eq!(resolve_platform("eglfs", true, true), Other);
-        assert_eq!(resolve_platform("", false, false), Other);
-        assert_eq!(
-            super::resolve_platform("", false, false, &["windows"]),
-            Windows
-        );
     }
 
     #[test]

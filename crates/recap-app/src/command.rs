@@ -7,17 +7,25 @@ use std::path::{Path, PathBuf};
 
 use recap_core::settings::{SettingsSection, ShortcutAction};
 
-/// A capture mode: a card in the Capture menu.
+/// A capture mode: a card in the Capture menu, or Scrolling capture, which has none (it
+/// starts from the capture tool, its shortcut, the tray or `recap scroll`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Screenshot,
     Record,
     Ocr,
     Colour,
+    Scroll,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 4] = [Mode::Screenshot, Mode::Record, Mode::Ocr, Mode::Colour];
+    pub const ALL: [Mode; 5] = [
+        Mode::Screenshot,
+        Mode::Record,
+        Mode::Ocr,
+        Mode::Colour,
+        Mode::Scroll,
+    ];
 
     /// The id QML, D-Bus and the overlay's states use.
     pub const fn id(self) -> &'static str {
@@ -26,6 +34,7 @@ impl Mode {
             Mode::Record => "record",
             Mode::Ocr => "ocr",
             Mode::Colour => "colour",
+            Mode::Scroll => "scroll",
         }
     }
 
@@ -40,6 +49,7 @@ impl Mode {
             Mode::Record => &["record"],
             Mode::Ocr => &["text"],
             Mode::Colour => &["colour", "color"],
+            Mode::Scroll => &["scroll"],
         }
     }
 
@@ -72,6 +82,7 @@ impl Command {
             ShortcutAction::CaptureMenu => Command::Capture(None),
             ShortcutAction::Screenshot => Command::Capture(Some(Mode::Screenshot)),
             ShortcutAction::Record => Command::Capture(Some(Mode::Record)),
+            ShortcutAction::ScrollingCapture => Command::Capture(Some(Mode::Scroll)),
             ShortcutAction::GrabText => Command::Capture(Some(Mode::Ocr)),
             ShortcutAction::PickColour => Command::Capture(Some(Mode::Colour)),
             ShortcutAction::History => Command::History,
@@ -145,6 +156,7 @@ Commands:
   (none), capture    freeze the screens and open the capture menu
   screenshot         go straight to region select
   record             go straight to recording area select
+  scroll             scrolling capture: pick an area, then scroll it
   text               grab text from a region
   colour             pick a colour
   history            show the history of past captures
@@ -223,6 +235,12 @@ mod tests {
                 "record",
                 "record",
             ),
+            (
+                Command::Capture(Some(Mode::Scroll)),
+                "capture",
+                "scroll",
+                "scroll",
+            ),
             (Command::Capture(Some(Mode::Ocr)), "capture", "ocr", "text"),
             (
                 Command::Capture(Some(Mode::Colour)),
@@ -268,6 +286,10 @@ mod tests {
                 Command::Capture(Some(Mode::Screenshot)),
             ),
             (ShortcutAction::Record, Command::Capture(Some(Mode::Record))),
+            (
+                ShortcutAction::ScrollingCapture,
+                Command::Capture(Some(Mode::Scroll)),
+            ),
             (ShortcutAction::GrabText, Command::Capture(Some(Mode::Ocr))),
             (
                 ShortcutAction::PickColour,

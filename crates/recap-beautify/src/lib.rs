@@ -6,7 +6,7 @@
 //! 1080p one. Drawing happens in the app (QPainter); the shadow is blurred here because
 //! QPainter cannot blur.
 
-use recap_core::{Frame, PxSize};
+use recap_core::{Frame, PxSize, RectF};
 
 /// Two-colour gradient presets (`GRADS` in the mockup), `#rrggbb`.
 pub const PRESETS: [[&str; 2]; 12] = [
@@ -115,15 +115,6 @@ impl Beautify {
     }
 }
 
-/// A rectangle in output pixels (fractions allowed).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Rect {
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-}
-
 /// The shadow under the image, in output pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shadow {
@@ -139,7 +130,7 @@ pub struct Shadow {
 pub struct Layout {
     pub canvas: PxSize,
     /// The image, centred.
-    pub image: Rect,
+    pub image: RectF,
     pub radius: f64,
     pub shadow: Option<Shadow>,
     /// Gradient line from start colour to end colour; `None` when Beautify is off.
@@ -156,7 +147,7 @@ pub fn layout(image: PxSize, b: &Beautify) -> Layout {
     if !b.enabled {
         return Layout {
             canvas: image,
-            image: Rect {
+            image: RectF {
                 x: 0.0,
                 y: 0.0,
                 w: iw,
@@ -180,7 +171,7 @@ pub fn layout(image: PxSize, b: &Beautify) -> Layout {
     }
     let (w, h) = (w.round(), h.round());
     let canvas = PxSize::new(w as u32, h as u32);
-    let image_rect = Rect {
+    let image_rect = RectF {
         x: (w - iw) / 2.0,
         y: (h - ih) / 2.0,
         w: iw,

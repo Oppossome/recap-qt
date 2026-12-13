@@ -3,6 +3,7 @@
 //! The QImage wraps the frame's pixels without copying; the frame is kept alive until Qt
 //! releases the image.
 
+use crate::bridge::set;
 use cxx_qt_lib::c_void;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -72,7 +73,11 @@ extern "C" fn release_frame(info: *mut c_void) {
 
 /// A QImage over the frame's pixels.
 fn wrap(frame: Frame) -> QImage {
-    let frame = Arc::new(frame);
+    wrap_shared(Arc::new(frame))
+}
+
+/// A QImage over the pixels of a shared frame, which it keeps alive.
+pub(crate) fn wrap_shared(frame: Arc<Frame>) -> QImage {
     let data = frame.data().as_ptr();
     let (w, h) = (frame.width() as i32, frame.height() as i32);
     let info = Box::into_raw(Box::new(frame)).cast::<c_void>();
@@ -106,17 +111,13 @@ impl cxx_qt::Constructor<()> for qobject::FrozenScreen {
 
 impl qobject::FrozenScreen {
     fn set_screen_index(mut self: Pin<&mut Self>, value: i32) {
-        if self.screen_index != value {
-            self.as_mut().rust_mut().screen_index = value;
-            self.as_mut().screen_index_changed();
+        if set!(self, screen_index, value, screen_index_changed) {
             self.reload();
         }
     }
 
     fn set_generation(mut self: Pin<&mut Self>, value: i32) {
-        if self.generation != value {
-            self.as_mut().rust_mut().generation = value;
-            self.as_mut().generation_changed();
+        if set!(self, generation, value, generation_changed) {
             self.reload();
         }
     }

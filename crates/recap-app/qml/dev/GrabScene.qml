@@ -5,9 +5,11 @@ import Recap
 // Dev only: `recap --grab OUT MODE [ARG]` scripts a scene in `app` (Main.qml), renders it to
 // OUT and quits; CI's "QML loads" step runs most modes. MODE is one of:
 // - menu (default), screenshot, annotate, quick, history, editor, pin, ocr ["x0 y0 x1 y1"],
-//   colour, record: the overlay. `screenshot` selects a region, `annotate` also draws one
+//   colour, record, scroll: the overlay. `screenshot` selects a region, `annotate` also draws one
 //   of each annotation, `quick` copies it and renders Quick access, `history` renders
-//   History, `editor` and `pin` open it in an Editor or a pinned window.
+//   History, `editor` and `pin` open it in an Editor or a pinned window. `scroll`
+//   auto-scrolls the test backend's Browser page, renders, then saves the image;
+//   `scroll-tool` does the same from a region chosen in the capture tool (Ctrl+L).
 // - trim FILE, trim2 FILE, gif FILE: Trimmers and To GIF (see mediaGrab).
 // - settings [SECTION], settings-search QUERY: the Settings window.
 QtObject {
@@ -68,6 +70,18 @@ QtObject {
         if (scene.grabMode === "record") {
             Overlay.chooseMode("record")
             scene.recordGrab.start()
+            return
+        }
+        if (scene.grabMode === "scroll") {
+            Overlay.chooseMode("scroll")
+            scene.scrollGrab.start()
+            return
+        }
+        if (scene.grabMode === "scroll-tool") {
+            Overlay.chooseMode("screenshot")
+            scene.grabDrag("arrow", 0.12, 0.2, 0.48, 0.68)
+            Overlay.scrollFromTool()
+            scene.scrollGrab.start()
             return
         }
         if (scene.grabMode === "colour") {
@@ -137,6 +151,43 @@ QtObject {
                 Overlay.recordTick()
                 scene.grabTo(w.page, Qt.application.arguments[scene.grabArg + 1], () => Overlay.recordStop())
             } else if (grabbed && Overlay.state === "idle") {
+                stop()
+                Qt.quit()
+            }
+        }
+    }
+
+    // `scroll`: choose the test backend's Browser page (left of the Terminal over it),
+    // auto-scroll it to the end, render, then save and wait for the overlay to close.
+    property Timer scrollGrab: Timer {
+        property int ticks: 0
+        property int capturedAt: 0
+        property bool grabbed: false
+        interval: 100
+        repeat: true
+        onTriggered: {
+            ticks++
+            const w = scene.app.overlays.objectAt(0)
+            const phase = Overlay.scrollPhase
+            if (phase === "select") {
+                Overlay.pointerPressed(0, w.width * 0.12, w.height * 0.2)
+                Overlay.pointerMoved(0, w.width * 0.3, w.height * 0.45, false)
+                Overlay.pointerMoved(0, w.width * 0.48, w.height * 0.68, false)
+                Overlay.pointerReleased(0, w.width * 0.48, w.height * 0.68)
+            } else if (phase === "capturing" && capturedAt === 0) {
+                capturedAt = ticks
+            } else if (phase === "capturing" && ticks === capturedAt + 5) {
+                Overlay.scrollToggleAuto()
+            } else if (phase === "capturing" && !grabbed && (Overlay.scrollEnded || ticks > capturedAt + 300)) {
+                grabbed = true
+                console.log("scroll: " + Overlay.scrollWidth + " x " + Overlay.scrollHeight
+                            + ", header " + Overlay.scrollHeader + ", gap " + Overlay.scrollGap)
+                scene.grabTo(w.page, Qt.application.arguments[scene.grabArg + 1], () => Overlay.save())
+            } else if (grabbed && Overlay.state === "idle") {
+                stop()
+                Qt.quit()
+            } else if (ticks > 600) {
+                console.log("scroll: gave up in phase " + phase)
                 stop()
                 Qt.quit()
             }

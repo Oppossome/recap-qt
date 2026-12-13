@@ -44,7 +44,7 @@ Window {
         if (visible) {
             up = false
             confirmingClear = false
-            History.setKeyboard(objectName, true)
+            Windows.setKeyboard(objectName, true)
             // Next frame, so the closed position is drawn first and the slide animates.
             Qt.callLater(() => win.up = true)
             page.forceActiveFocus()
@@ -71,7 +71,7 @@ Window {
         if (confirmingClear) out.push([confirmBox.x, confirmBox.y, confirmBox.width, confirmBox.height])
         return out
     }
-    onShapeRectsChanged: History.setShape(objectName, JSON.stringify(shapeRects))
+    onShapeRectsChanged: Windows.setShape(objectName, JSON.stringify(shapeRects))
 
     Timer { id: closeTimer; interval: win.slideOutMs + 20; onTriggered: History.hide() }
 
@@ -81,8 +81,8 @@ Window {
     function setDragOut(on) {
         refocus.stop()
         dragOut = on
-        History.setPassthrough(win.objectName, on)
-        if (on) History.setKeyboard(win.objectName, false)
+        Windows.setPassthrough(win.objectName, on)
+        if (on) Windows.setKeyboard(win.objectName, false)
         else refocus.start()
     }
     Timer {
@@ -90,7 +90,7 @@ Window {
         interval: win.slideInMs + 20
         onTriggered: {
             if (!win.visible || win.dragOut) return
-            History.setKeyboard(win.objectName, true)
+            Windows.setKeyboard(win.objectName, true)
             win.requestActivate()
             page.forceActiveFocus()
         }

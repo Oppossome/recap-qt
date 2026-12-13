@@ -354,6 +354,7 @@
       <tr><td>Capture menu</td><td><kbd>Print</kbd></td><td><a href="https://pureinfotech.com/enable-print-key-take-screenshot-snipping-tool-windows-11">Snipping Tool</a>, until turned off in Windows' settings</td><td><kbd>Print</kbd>, with a note in Settings</td></tr>
       <tr><td>Screenshot</td><td><kbd>Shift+Print</kbd></td><td>Free</td><td><kbd>Shift+Print</kbd></td></tr>
       <tr><td>Record</td><td><kbd>Super+Shift+R</kbd></td><td><a href="https://www.microsoft.com/en-us/windows/learning-center/your-guide-snipping-tool">Snipping Tool recording</a></td><td><kbd>Ctrl+Print</kbd></td></tr>
+      <tr><td>Scrolling capture</td><td><kbd>Super+Shift+S</kbd></td><td>Snipping Tool's screenshot</td><td>Not set</td></tr>
       <tr><td>Grab text</td><td><kbd>Super+Shift+T</kbd></td><td>Snipping Tool or PowerToys text extractor</td><td><kbd>Ctrl+Shift+Print</kbd></td></tr>
       <tr><td>Pick colour</td><td><kbd>Super+Shift+C</kbd></td><td>PowerToys Color Picker, if installed</td><td>Not set</td></tr>
       <tr><td>History</td><td><kbd>Super+Shift+H</kbd></td><td>Free, but Windows reserves Win-key shortcuts</td><td>Not set</td></tr>
@@ -442,7 +443,7 @@
     ├── src/autostart.rs, autostart_win32.rs          <span class="c"># autostart file or portal; the Run key</span>
     ├── src/file_manager.rs, file_manager_win32.rs    <span class="c"># Show in folder</span>
     ├── src/window_shape_x11.rs, window_shape_win32.rs   <span class="c"># input regions and shapes, out of native.rs</span>
-    ├── src/win_keys.rs        <span class="c"># RegisterHotKey on its own thread</span>
+    ├── src/shortcuts/win_keys.rs <span class="c"># RegisterHotKey on its own thread</span>
     ├── recap.manifest         <span class="c"># UTF-8 code page</span>
     └── build.rs               <span class="c"># manifest and /utf-8; later: icon and version</span>
 packaging/windows/

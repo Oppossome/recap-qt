@@ -159,7 +159,7 @@ Item {
                     width: langText.implicitWidth + 12
                     height: 18
                     radius: 5
-                    color: Qt.rgba(1, 1, 1, 0.08)
+                    color: Theme.hover
                     Text { id: langText; anchors.centerIn: parent; text: Overlay.ocrLanguage; color: Theme.muted; font.pixelSize: 11 }
                 }
                 Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.line }

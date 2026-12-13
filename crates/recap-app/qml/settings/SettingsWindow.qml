@@ -61,6 +61,10 @@ ApplicationWindow {
         if (error !== "") toast.say(error, "warn", "error")
         return error
     }
+    // The value at a dotted path (`files.jpg_quality`).
+    function get(path) {
+        return path.split(".").reduce((o, k) => o[k], v)
+    }
 
     // Changes from anywhere (here, the Capture menu…) flash "Saved".
     Connections {
@@ -132,16 +136,16 @@ ApplicationWindow {
     }
 
     readonly property var nav: [
-        { id: "general", title: "General", icon: "gear", tint: "#a99dff", bg: Qt.rgba(124 / 255, 108 / 255, 1, 0.18) },
-        { id: "shortcuts", title: "Shortcuts", icon: "keyboard", tint: "#a99dff", bg: Qt.rgba(124 / 255, 108 / 255, 1, 0.18) },
-        { id: "capture", title: "Capture", icon: "screenshot", tint: "#a99dff", bg: Qt.rgba(124 / 255, 108 / 255, 1, 0.18) },
+        { id: "general", title: "General", icon: "gear", tint: Theme.accent2, bg: Theme.accentSoft },
+        { id: "shortcuts", title: "Shortcuts", icon: "keyboard", tint: Theme.accent2, bg: Theme.accentSoft },
+        { id: "capture", title: "Capture", icon: "screenshot", tint: Theme.accent2, bg: Theme.accentSoft },
         { id: "annotation", title: "Annotation", icon: "pen", tint: "#ff8592", bg: Qt.rgba(1, 77 / 255, 94 / 255, 0.14) },
         { id: "recording", title: "Recording", icon: "video", tint: "#ff7a87", bg: Qt.rgba(1, 77 / 255, 94 / 255, 0.16) },
-        { id: "quick-access", title: "Quick access", icon: "copy", tint: "#3ddc97", bg: Qt.rgba(61 / 255, 220 / 255, 151 / 255, 0.14) },
+        { id: "quick-access", title: "Quick access", icon: "copy", tint: Theme.green, bg: Qt.rgba(61 / 255, 220 / 255, 151 / 255, 0.14) },
         { id: "files", title: "Files", icon: "folder", tint: "#ffc65c", bg: Qt.rgba(1, 176 / 255, 46 / 255, 0.16) },
         { id: "text-colour", title: "Text & colour", icon: "ocr", tint: "#6cc4ff", bg: Qt.rgba(63 / 255, 167 / 255, 1, 0.16) },
-        { id: "history", title: "History", icon: "clock", tint: "#3ddc97", bg: Qt.rgba(61 / 255, 220 / 255, 151 / 255, 0.14) },
-        { id: "about", title: "About", icon: "info", tint: "#959cab", bg: Qt.rgba(1, 1, 1, 0.07) }
+        { id: "history", title: "History", icon: "clock", tint: Theme.green, bg: Qt.rgba(61 / 255, 220 / 255, 151 / 255, 0.14) },
+        { id: "about", title: "About", icon: "info", tint: Theme.muted, bg: Qt.rgba(1, 1, 1, 0.07) }
     ]
     function navOf(id) { return nav.find(n => n.id === id) }
 
@@ -199,50 +203,10 @@ ApplicationWindow {
         }
 
         // Top bar: brand, save status, search.
-        Rectangle {
+        TopBar {
             id: topbar
-            width: parent.width
-            height: 52
-            z: 3
-            color: Theme.panelSolid
-            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.line }
-
-            Row {
-                anchors.left: parent.left
-                anchors.leftMargin: 14
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 10
-                Logo { anchors.verticalCenter: parent.verticalCenter }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "Recap <font color='" + Theme.muted + "'>Settings</font>"
-                    textFormat: Text.RichText
-                    color: Theme.text
-                    font.pixelSize: 14
-                    font.weight: Font.Bold
-                }
-                Item { width: 8; height: 1 }
-                Row {
-                    id: saved
-                    property bool flash: false
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 6
-                    readonly property color tone: flash ? Theme.green : Theme.dim
-                    Icon { name: "check"; size: 14; color: saved.tone; anchors.verticalCenter: parent.verticalCenter }
-                    Text {
-                        text: saved.flash ? "Saved" : "Changes save automatically"
-                        color: saved.tone
-                        font.pixelSize: Theme.fontSmall
-                        anchors.verticalCenter: parent.verticalCenter
-                        Behavior on color { ColorAnimation { duration: 200 } }
-                    }
-                }
-            }
-
-            Rectangle {
-                anchors.right: parent.right
-                anchors.rightMargin: 14
-                anchors.verticalCenter: parent.verticalCenter
+            name: "Settings"
+            trailing: Rectangle {
                 width: 260
                 height: 32
                 radius: Theme.radiusSmall
@@ -262,6 +226,22 @@ ApplicationWindow {
                     background: null
                     onTextChanged: { win.pinned = ""; Qt.callLater(win.spy) }
                     Keys.onEscapePressed: { text = ""; page.forceActiveFocus() }
+                }
+            }
+            Item { width: 8; height: 1 }
+            Row {
+                id: saved
+                property bool flash: false
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 6
+                readonly property color tone: flash ? Theme.green : Theme.dim
+                Icon { name: "check"; size: 14; color: saved.tone; anchors.verticalCenter: parent.verticalCenter }
+                Text {
+                    text: saved.flash ? "Saved" : "Changes save automatically"
+                    color: saved.tone
+                    font.pixelSize: Theme.fontSmall
+                    anchors.verticalCenter: parent.verticalCenter
+                    Behavior on color { ColorAnimation { duration: 200 } }
                 }
             }
         }
@@ -354,38 +334,31 @@ ApplicationWindow {
                     width: parent.width
 
                     SettingsSection {
-                        sectionId: "general"; title: "General"; iconName: "gear"
-                        tint: win.navOf(sectionId).tint; tintBg: win.navOf(sectionId).bg
-                        onResetRequested: win.resetSection(this)
+                        sectionId: "general"
                         SettingsRow {
-                            keys: ["general.launch_at_login"]
+                            toggle: "general.launch_at_login"
                             label: "Launch Recap at login"
                             desc: "Starts the background service so the capture shortcut works right away."
-                            Toggle { checked: win.v.general.launch_at_login; onToggled: (c) => win.set("general.launch_at_login", c) }
                         }
                         SettingsRow {
-                            keys: ["general.tray_icon"]
+                            toggle: "general.tray_icon"
                             label: "Show in system tray"
                             keywords: "tray icon panel menu indicator"
                             desc: "An icon in the panel with a menu to capture, record, open History or quit. Needs a panel with tray support; stock GNOME has none."
-                            Toggle { checked: win.v.general.tray_icon; onToggled: (c) => win.set("general.tray_icon", c) }
                         }
                         SettingsRow {
-                            keys: ["general.toasts"]
+                            toggle: "general.toasts"
                             label: "Toast notifications"; last: true
                             desc: "Short confirmations such as “Copied 1280 × 720”."
-                            Toggle { checked: win.v.general.toasts; onToggled: (c) => win.set("general.toasts", c) }
                         }
                     }
 
                     SettingsSection {
                         id: shortcutsSection
-                        sectionId: "shortcuts"; title: "Shortcuts"; iconName: "keyboard"
-                        tint: win.navOf(sectionId).tint; tintBg: win.navOf(sectionId).bg
+                        sectionId: "shortcuts"
                         // Where the desktop binds them (portal), its keys are the real ones: Recap's
                         // preferred keys only count the first time.
                         resettable: win.systemKeys === null
-                        onResetRequested: win.resetSection(this)
                         // The Flatpak on Sway: Recap cannot bind keys from the sandbox, so it shows
                         // the config lines for the keys chosen here.
                         code: AppSettings.manualBindings
@@ -407,7 +380,8 @@ ApplicationWindow {
                             readonly property var descriptions: ({
                                 capture_menu: "Freezes the screens and shows the menu.",
                                 screenshot: "Skips the menu and goes straight to region select.",
-                                record: "Goes straight to recording area select."
+                                record: "Goes straight to recording area select.",
+                                scrolling_capture: "Goes straight to picking the area to scroll. Pressed again while capturing, it finishes."
                             })
                             model: win.choices.shortcuts.map(a => ({ k: a.v, l: a.l, d: descriptions[a.v] || "" }))
                             delegate: SettingsRow {
@@ -460,35 +434,24 @@ ApplicationWindow {
                     }
 
                     SettingsSection {
-                        sectionId: "capture"; title: "Capture"; iconName: "screenshot"
-                        tint: win.navOf(sectionId).tint; tintBg: win.navOf(sectionId).bg
-                        onResetRequested: win.resetSection(this)
+                        sectionId: "capture"
                         SettingsRow {
-                            keys: ["capture.window_snapping"]
+                            toggle: "capture.window_snapping"
                             label: "Window snapping"; desc: "Highlight and select the window under the cursor."
-                            Toggle { checked: win.v.capture.window_snapping; onToggled: (c) => win.set("capture.window_snapping", c) }
                         }
                         SettingsRow {
-                            keys: ["capture.crosshair_guides"]
+                            toggle: "capture.crosshair_guides"
                             label: "Crosshair guides"
-                            Toggle { checked: win.v.capture.crosshair_guides; onToggled: (c) => win.set("capture.crosshair_guides", c) }
                         }
                         SettingsRow {
-                            keys: ["capture.enter_action"]
+                            choice: "capture.enter_action"
                             label: "Enter key does"; desc: "What Enter and Done do in Capture & annotate and the Image editor."; last: true
                             keywords: "copy save"
-                            Seg {
-                                options: win.choices["capture.enter_action"]
-                                current: win.v.capture.enter_action
-                                onPicked: (x) => win.set("capture.enter_action", x)
-                            }
                         }
                     }
 
                     SettingsSection {
-                        sectionId: "annotation"; title: "Annotation"; iconName: "pen"
-                        tint: win.navOf(sectionId).tint; tintBg: win.navOf(sectionId).bg
-                        onResetRequested: win.resetSection(this)
+                        sectionId: "annotation"
                         SettingsRow {
                             keys: ["annotation.tool"]
                             label: "Starting tool"
@@ -531,38 +494,28 @@ ApplicationWindow {
                             }
                         }
                         SettingsRow {
-                            keys: ["annotation.stroke"]
+                            choice: "annotation.stroke"
                             label: "Starting stroke"
                             keywords: "thin medium thick size"
-                            Seg {
-                                options: win.choices["annotation.stroke"]
-                                current: win.v.annotation.stroke
-                                onPicked: (x) => win.set("annotation.stroke", x)
-                            }
                         }
                         SettingsRow {
-                            keys: ["annotation.remember_last_used"]
+                            toggle: "annotation.remember_last_used"
                             label: "Remember last used"; last: true
                             desc: "Start with the tool, colour and stroke you used last instead of the values above."
-                            Toggle { checked: win.v.annotation.remember_last_used; onToggled: (c) => win.set("annotation.remember_last_used", c) }
                         }
                     }
 
                     SettingsSection {
-                        sectionId: "recording"; title: "Recording"; iconName: "video"
-                        tint: win.navOf(sectionId).tint; tintBg: win.navOf(sectionId).bg
-                        onResetRequested: win.resetSection(this)
+                        sectionId: "recording"
                         SettingsRow {
-                            keys: ["recording.system_audio"]
+                            toggle: "recording.system_audio"
                             label: "Record system audio"; desc: "Same toggle as <b>S</b> in the capture menu."
                             keywords: "sound"
-                            Toggle { checked: win.v.recording.system_audio; onToggled: (c) => win.set("recording.system_audio", c) }
                         }
                         SettingsRow {
-                            keys: ["recording.microphone"]
+                            toggle: "recording.microphone"
                             label: "Record microphone"; desc: "Same toggle as <b>M</b> in the capture menu."
                             keywords: "mic voice"
-                            Toggle { checked: win.v.recording.microphone; onToggled: (c) => win.set("recording.microphone", c) }
                         }
                         SettingsRow {
                             keys: ["recording.microphone_device"]
@@ -575,57 +528,37 @@ ApplicationWindow {
                             }
                         }
                         SettingsRow {
-                            keys: ["recording.fps"]
+                            choice: "recording.fps"
                             label: "Frame rate"
                             keywords: "fps"
-                            Seg {
-                                options: win.choices["recording.fps"]
-                                current: win.v.recording.fps
-                                onPicked: (x) => win.set("recording.fps", x)
-                            }
                         }
                         SettingsRow {
-                            keys: ["recording.countdown"]
+                            toggle: "recording.countdown"
                             label: "Countdown before recording"; last: true
                             desc: "3 seconds; click or <b>Space</b> skips it."
-                            Toggle { checked: win.v.recording.countdown; onToggled: (c) => win.set("recording.countdown", c) }
                         }
                     }
 
                     SettingsSection {
-                        sectionId: "quick-access"; title: "Quick access"; iconName: "copy"
-                        tint: win.navOf(sectionId).tint; tintBg: win.navOf(sectionId).bg
-                        onResetRequested: win.resetSection(this)
+                        sectionId: "quick-access"
                         SettingsRow {
-                            keys: ["quick_access.show_after_capture"]
+                            toggle: "quick_access.show_after_capture"
                             label: "Show after capture"; desc: "Off: captures are still copied or saved, without a card."
-                            Toggle { checked: win.v.quick_access.show_after_capture; onToggled: (c) => win.set("quick_access.show_after_capture", c) }
                         }
                         SettingsRow {
-                            keys: ["quick_access.auto_dismiss"]
+                            choice: "quick_access.auto_dismiss"
                             label: "Auto-dismiss cards"
                             keywords: "never seconds"
-                            Seg {
-                                options: win.choices["quick_access.auto_dismiss"]
-                                current: win.v.quick_access.auto_dismiss
-                                onPicked: (x) => win.set("quick_access.auto_dismiss", x)
-                            }
                         }
                         SettingsRow {
-                            keys: ["quick_access.corner"]
+                            choice: "quick_access.corner"
                             label: "Corner"
                             keywords: "bottom left right position"
-                            Seg {
-                                options: win.choices["quick_access.corner"]
-                                current: win.v.quick_access.corner
-                                onPicked: (x) => win.set("quick_access.corner", x)
-                            }
                         }
                         SettingsRow {
-                            keys: ["quick_access.play_on_hover"]
+                            toggle: "quick_access.play_on_hover"
                             label: "Play recordings on hover"
                             keywords: "video preview"
-                            Toggle { checked: win.v.quick_access.play_on_hover; onToggled: (c) => win.set("quick_access.play_on_hover", c) }
                         }
                         SettingsRow {
                             keys: ["quick_access.gif.fps", "quick_access.gif.width"]
@@ -646,17 +579,14 @@ ApplicationWindow {
                             }
                         }
                         SettingsRow {
-                            keys: ["quick_access.gif.loop_forever"]
+                            toggle: "quick_access.gif.loop_forever"
                             label: "Loop GIFs forever"; last: true
                             keywords: "gif"
-                            Toggle { checked: win.v.quick_access.gif.loop_forever; onToggled: (c) => win.set("quick_access.gif.loop_forever", c) }
                         }
                     }
 
                     SettingsSection {
-                        sectionId: "files"; title: "Files"; iconName: "folder"
-                        tint: win.navOf(sectionId).tint; tintBg: win.navOf(sectionId).bg
-                        onResetRequested: win.resetSection(this)
+                        sectionId: "files"
                         note: "Name placeholders: <tt>{date}</tt> 2026-12-02 · <tt>{time}</tt> 14-32-07 · <tt>{n}</tt> counter. The extension is added for you."
                         Repeater {
                             model: [
@@ -726,14 +656,9 @@ ApplicationWindow {
                             }
                         }
                         SettingsRow {
-                            keys: ["files.editor_format"]
+                            choice: "files.editor_format"
                             label: "Editor saves as"
                             keywords: "png jpg jpeg format"
-                            Seg {
-                                options: win.choices["files.editor_format"]
-                                current: win.v.files.editor_format
-                                onPicked: (x) => win.set("files.editor_format", x)
-                            }
                         }
                         SettingsRow {
                             keys: ["files.jpg_quality"]
@@ -783,9 +708,7 @@ ApplicationWindow {
                     }
 
                     SettingsSection {
-                        sectionId: "text-colour"; title: "Text & colour"; iconName: "ocr"
-                        tint: win.navOf(sectionId).tint; tintBg: win.navOf(sectionId).bg
-                        onResetRequested: win.resetSection(this)
+                        sectionId: "text-colour"
                         SettingsRow {
                             keys: ["text_colour.ocr_languages"]
                             label: "Grab text languages"; desc: "From installed Tesseract data. More languages are slower."
@@ -853,37 +776,24 @@ ApplicationWindow {
                             }
                         }
                         SettingsRow {
-                            keys: ["text_colour.colour_format"]
+                            choice: "text_colour.colour_format"
                             label: "Colour format"; desc: "Also changed by the switch in Pick colour."; last: true
                             keywords: "color hex rgb hsl"
-                            Seg {
-                                options: win.choices["text_colour.colour_format"]
-                                current: win.v.text_colour.colour_format
-                                onPicked: (x) => win.set("text_colour.colour_format", x)
-                            }
                         }
                     }
 
                     SettingsSection {
-                        sectionId: "history"; title: "History"; iconName: "clock"
-                        tint: win.navOf(sectionId).tint; tintBg: win.navOf(sectionId).bg
-                        onResetRequested: win.resetSection(this)
+                        sectionId: "history"
                         SettingsRow {
-                            keys: ["history.limit"]
+                            choice: "history.limit"
                             label: "Remember the last"
                             desc: "Older captures leave history first. Pinned captures are always kept. Files on disk are never deleted."
                             keywords: "limit"
-                            Seg {
-                                options: win.choices["history.limit"]
-                                current: win.v.history.limit
-                                onPicked: (x) => win.set("history.limit", x)
-                            }
                         }
                         SettingsRow {
-                            keys: ["history.keep_copied"]
+                            toggle: "history.keep_copied"
                             label: "Keep captures that were only copied"
                             desc: "Stores a copy in <tt>~/.local/share/recap/history</tt> so they can be found later. Off: only saved files appear in history."
-                            Toggle { checked: win.v.history.keep_copied; onToggled: (c) => win.set("history.keep_copied", c) }
                         }
                         SettingsRow {
                             label: "Open history"; desc: "Recent captures, with copy, save, edit and drag-out."; last: true
@@ -892,8 +802,7 @@ ApplicationWindow {
                     }
 
                     SettingsSection {
-                        sectionId: "about"; title: "About"; iconName: "info"; resettable: false
-                        tint: win.navOf(sectionId).tint; tintBg: win.navOf(sectionId).bg
+                        sectionId: "about"; resettable: false
                         SettingsRow {
                             label: "Recap " + AppSettings.version
                             desc: "Screenshot, screen recording and annotation tool for Linux."

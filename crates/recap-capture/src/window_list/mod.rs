@@ -20,6 +20,8 @@ use std::time::Instant;
 
 use recap_core::{FrozenDesktop, PxRect};
 
+#[cfg(target_os = "linux")]
+use crate::session::Desktop;
 use crate::{CaptureError, ScreenLayout, WindowInfo};
 
 /// A window as the compositor reports it: global **logical** coordinates.
@@ -39,38 +41,10 @@ pub trait WindowSource: Send + Sync {
     fn windows(&self, deadline: Instant) -> Result<Vec<ListedWindow>, CaptureError>;
 }
 
-/// The desktops Recap talks to directly. Also used to bind global shortcuts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Desktop {
-    Sway,
-    Hyprland,
-    Kde,
-}
-
-/// Which desktop this session runs, from the environment.
-pub fn detect() -> Option<Desktop> {
-    let env = |k| std::env::var_os(k).is_some_and(|v| !v.is_empty());
-    if env("SWAYSOCK") {
-        Some(Desktop::Sway)
-    } else if env("HYPRLAND_INSTANCE_SIGNATURE") {
-        Some(Desktop::Hyprland)
-    } else if desktop_is("KDE") {
-        Some(Desktop::Kde)
-    } else {
-        None
-    }
-}
-
-/// Whether `$XDG_CURRENT_DESKTOP` (a `:`-separated list, e.g. `ubuntu:GNOME`) names `name`.
-pub fn desktop_is(name: &str) -> bool {
-    std::env::var("XDG_CURRENT_DESKTOP")
-        .is_ok_and(|d| d.split(':').any(|p| p.eq_ignore_ascii_case(name)))
-}
-
 /// The window source for this session, if the desktop has one.
 #[cfg(target_os = "linux")]
 pub fn probe(runtime: tokio::runtime::Handle) -> Option<Arc<dyn WindowSource>> {
-    Some(match detect()? {
+    Some(match crate::session::desktop()? {
         Desktop::Sway => Arc::new(sway::SwaySource::from_env()?),
         Desktop::Hyprland => Arc::new(hyprland::HyprlandSource::from_env()?),
         Desktop::Kde => Arc::new(kwin::KWinSource::new(runtime)),

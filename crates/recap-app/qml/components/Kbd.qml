@@ -7,7 +7,7 @@ Rectangle {
     implicitWidth: Math.max(18, label.implicitWidth + 10)
     implicitHeight: 18
     radius: 5
-    color: Qt.rgba(1, 1, 1, 0.08)
+    color: Theme.hover
     border.color: Theme.line2
     Text {
         id: label

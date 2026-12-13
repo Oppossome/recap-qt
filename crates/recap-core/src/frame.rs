@@ -261,12 +261,18 @@ pub enum PixelFormat {
 }
 
 impl PixelFormat {
+    /// Byte offsets of red, green and blue within a pixel, for loops that read many pixels.
+    pub fn rgb_offsets(self) -> [usize; 3] {
+        match self {
+            PixelFormat::Bgrx | PixelFormat::Bgra => [2, 1, 0],
+            PixelFormat::Rgbx | PixelFormat::Rgba => [0, 1, 2],
+        }
+    }
+
     /// `[r, g, b]` of one pixel in this format.
     pub fn rgb(self, px: &[u8]) -> [u8; 3] {
-        match self {
-            PixelFormat::Bgrx | PixelFormat::Bgra => [px[2], px[1], px[0]],
-            PixelFormat::Rgbx | PixelFormat::Rgba => [px[0], px[1], px[2]],
-        }
+        let [r, g, b] = self.rgb_offsets();
+        [px[r], px[g], px[b]]
     }
 }
 

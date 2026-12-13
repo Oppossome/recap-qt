@@ -7,6 +7,9 @@
 //! passes `Gifs.generation` re-reads whenever it changes, which the QML compiler cannot drop
 //! as it may drop an unused read.
 
+use crate::bridge::Say;
+use crate::bridge::set;
+use crate::captures::Toast;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -252,11 +255,8 @@ impl qobject::Gifs {
             Ok(i) => i,
             Err(e) => {
                 eprintln!("recap: {e}");
-                self.as_mut().toast(
-                    QString::from("Could not read the recording"),
-                    QString::from("warn"),
-                    QString::from("error"),
-                );
+                self.as_mut()
+                    .say(Toast::error("Could not read the recording"));
                 return false;
             }
         };
@@ -281,10 +281,7 @@ impl qobject::Gifs {
 
     fn set_jobs(mut self: Pin<&mut Self>) {
         let n = self.running.len() as i32;
-        if self.jobs != n {
-            self.as_mut().rust_mut().jobs = n;
-            self.as_mut().jobs_changed();
-        }
+        set!(self, jobs, n, jobs_changed);
     }
 
     fn cancel(self: Pin<&mut Self>, url: &QString) {
@@ -331,18 +328,10 @@ impl qobject::Gifs {
                     println!("{msg}: {}", recap_core::naming::contract_tilde(&output));
                     crate::media_jobs::publish(output, CaptureKind::Gif, msg);
                 }
-                JobState::Cancelled => self.as_mut().toast(
-                    QString::from("Conversion cancelled"),
-                    QString::from("x"),
-                    QString::from("info"),
-                ),
+                JobState::Cancelled => self.as_mut().say(Toast::info("Conversion cancelled", "x")),
                 JobState::Failed(e) => {
                     eprintln!("recap: GIF conversion failed: {e}");
-                    self.as_mut().toast(
-                        QString::from("Could not convert to GIF"),
-                        QString::from("warn"),
-                        QString::from("error"),
-                    );
+                    self.as_mut().say(Toast::error("Could not convert to GIF"));
                 }
                 JobState::Running => {}
             }

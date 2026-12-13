@@ -54,6 +54,7 @@
     search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',
     warn: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>',
+    scroll: '<rect x="5" y="2" width="14" height="20" rx="2.5"/><path d="m9 9 3-3 3 3M9 15l3 3 3-3"/>',
   };
 
   function icon(name, cls = '') {
@@ -91,6 +92,7 @@
     ['06-video-trimmer.html', 'Video trimmer'],
     ['07-settings.html', 'Settings'],
     ['08-history.html', 'History'],
+    ['09-scrolling-capture.html', 'Scrolling capture'],
   ];
 
   function nav() {
@@ -142,6 +144,11 @@
     s[k] = v;
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch {}
   }
+  // Settings › Capture › Enter key does: what Done / Enter does in 02, 03 and 09.
+  function enterAction() {
+    const v = setting('capture.enter', 'copy');
+    return { copy: v !== 'save', save: v !== 'copy' };
+  }
   // One Settings window: the named target reuses (and focuses) it if already open.
   function openSettings(section) {
     const w = window.open('07-settings.html' + (section ? `?section=${section}` : ''), 'recap-settings');
@@ -156,5 +163,5 @@
   });
 
   document.addEventListener('DOMContentLoaded', () => { hydrate(); nav(); });
-  window.UI = { icon, hydrate, toast, param, fmtTime, stamp, stash, unstash, PAGES, SETTINGS_KEY, setting, setSetting, openSettings, onSettingsKey: null };
+  window.UI = { icon, hydrate, toast, param, fmtTime, stamp, stash, unstash, PAGES, SETTINGS_KEY, setting, setSetting, enterAction, openSettings, onSettingsKey: null };
 })();

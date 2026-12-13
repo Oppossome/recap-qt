@@ -8,6 +8,7 @@
 //!   window manager. Listed during the freeze, in root (device) coordinates.
 //! - **Screencast:** each frame the recorder asks for is grabbed right then (MIT-SHM, just
 //!   the recorded region), with the cursor from XFixes drawn in, as the portal stream has it.
+//!   Scrolling capture leaves the cursor out and turns the wheel through XTest.
 //!
 //! [`set_shape`] shapes Recap's own windows: on X11, `QWindow::setMask` clips what is drawn
 //! too, not only where clicks land. Without a compositing manager ([`compositing`]) the
@@ -16,7 +17,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use recap_core::{FrozenDesktop, PxRect, PxSize};
+use recap_core::{FrozenDesktop, PxPoint, PxRect, PxSize};
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::shape::{self, ConnectionExt as _};
@@ -25,17 +26,14 @@ use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xproto::{
     self, Atom, AtomEnum, ConnectionExt as _, ImageFormat, ImageOrder, MapState, Window,
 };
+use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
 
-use crate::screencast::{Crop, CropSink, PixelFormat, Screencast, VideoFrame};
+use crate::screencast::{
+    AutoScroll, CastOptions, Crop, CropSink, PixelFormat, Screencast, VideoFrame,
+};
 use crate::{CaptureBackend, CaptureError, Frozen, ScreenLayout, WindowInfo};
 use recap_core::sync::MutexExt;
-
-/// Whether Qt runs on X11 here ([`crate::qt_platform`]). Xwayland is never used for
-/// capture, and an offscreen run (tests) never touches the X server.
-pub fn is_session() -> bool {
-    crate::qt_platform() == crate::QtPlatform::X11
-}
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
@@ -126,6 +124,8 @@ struct Display {
     shm: Mutex<Option<Shm>>,
     xfixes: bool,
     randr: bool,
+    /// XTest: Auto-scroll can turn the wheel.
+    xtest: bool,
 }
 
 impl Display {
@@ -164,6 +164,12 @@ impl Display {
                 .ok()
                 .and_then(|c| c.reply().ok())
                 .is_some_and(|v| (v.major_version, v.minor_version) >= (1, 5));
+        let xtest = has(x11rb::protocol::xtest::X11_EXTENSION_NAME)
+            && conn
+                .xtest_get_version(2, 2)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .is_some();
         Ok(Self {
             conn,
             root,
@@ -172,6 +178,7 @@ impl Display {
             shm: Mutex::new(None),
             xfixes,
             randr,
+            xtest,
         })
     }
 
@@ -546,18 +553,30 @@ impl CaptureBackend for X11Backend {
         true
     }
 
-    fn screencast(&self, screens: &[ScreenLayout]) -> Result<Box<dyn Screencast>, CaptureError> {
+    fn screencast(
+        &self,
+        screens: &[ScreenLayout],
+        options: CastOptions,
+    ) -> Result<Box<dyn Screencast>, CaptureError> {
         let rects = self.display.screen_rects(screens);
         let root = self.display.root_rect()?;
         let sink = CropSink::new(rects.len());
         for (i, r) in rects.iter().enumerate() {
             sink.set_size(i, r.size());
         }
+        let scroller = (options.scroll_input && self.display.xtest).then(|| {
+            Arc::new(X11Scroll {
+                display: self.display.clone(),
+                screens: rects.clone(),
+            })
+        });
         Ok(Box::new(X11Cast {
             display: self.display.clone(),
             sink,
             screens: rects,
             root,
+            cursor: !options.hide_cursor,
+            scroller,
             failed: AtomicBool::new(false),
         }))
     }
@@ -572,6 +591,9 @@ struct X11Cast {
     screens: Vec<PxRect>,
     /// The root window when the cast started (the screens do not change during one).
     root: PxRect,
+    /// Draw the pointer in (recording), or leave it out (scrolling capture).
+    cursor: bool,
+    scroller: Option<Arc<X11Scroll>>,
     /// A grab failed (logged once); later frames repeat the last good one.
     failed: AtomicBool,
 }
@@ -590,8 +612,7 @@ impl X11Cast {
             return Ok(());
         };
         // Asked for before the image, read after it: one round trip for both.
-        let cursor = d
-            .xfixes
+        let cursor = (d.xfixes && self.cursor)
             .then(|| d.conn.xfixes_get_cursor_image().ok())
             .flatten();
         d.grab(r, true, |data| {
@@ -627,6 +648,40 @@ impl Screencast for X11Cast {
             eprintln!("recap: could not read the screen: {e}");
         }
         self.sink.latest()
+    }
+
+    fn auto_scroll(&self) -> Option<Arc<dyn AutoScroll>> {
+        self.scroller.clone().map(|s| s as Arc<dyn AutoScroll>)
+    }
+}
+
+/// The wheel on X11: XTest moves the pointer and presses buttons 4 (up) and 5 (down).
+struct X11Scroll {
+    display: Arc<Display>,
+    /// Each screen in root pixels.
+    screens: Vec<PxRect>,
+}
+
+impl AutoScroll for X11Scroll {
+    fn scroll(&self, screen: usize, at: PxPoint, steps: i32) -> Result<(), CaptureError> {
+        let Some(s) = self.screens.get(screen) else {
+            return Ok(());
+        };
+        let d = &self.display;
+        let (x, y) = ((s.x + at.x) as i16, (s.y + at.y) as i16);
+        d.conn
+            .xtest_fake_input(xproto::MOTION_NOTIFY_EVENT, 0, 0, d.root, x, y, 0)
+            .map_err(x11_err)?;
+        let button = if steps > 0 { 5 } else { 4 };
+        for _ in 0..steps.unsigned_abs() {
+            for kind in [xproto::BUTTON_PRESS_EVENT, xproto::BUTTON_RELEASE_EVENT] {
+                d.conn
+                    .xtest_fake_input(kind, button, 0, d.root, 0, 0, 0)
+                    .map_err(x11_err)?;
+            }
+        }
+        d.conn.flush().map_err(x11_err)?;
+        Ok(())
     }
 }
 
@@ -879,7 +934,7 @@ mod tests {
             }]
         );
 
-        let cast = backend.screencast(&screens).unwrap();
+        let cast = backend.screencast(&screens, CastOptions::RECORD).unwrap();
         assert_eq!(cast.sizes(), [Some(PxSize::new(rw.into(), rh.into()))]);
         cast.set_crop(Some(Crop {
             screen: 0,

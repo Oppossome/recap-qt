@@ -1,14 +1,17 @@
-//! Live capture for recording (FEATURES › 04).
+//! Live capture for recording (FEATURES › 04) and scrolling capture (09).
 //!
 //! A [`Screencast`] delivers frames of the screens it was allowed to see. Only one region of
-//! one screen is wanted at a time (the recording area), so backends copy just that region
-//! out of each incoming frame ([`CropSink`]); the recorder takes the newest one whenever it
-//! needs a frame.
+//! one screen is wanted at a time (the recording area, the region being scrolled), so
+//! backends copy just that region out of each incoming frame ([`CropSink`]); the recorder or
+//! the stitcher takes the newest one whenever it needs a frame. Where the backend can send
+//! input, a cast also offers [`AutoScroll`].
 
 use recap_core::sync::MutexExt;
 use std::sync::{Arc, Mutex};
 
-use recap_core::{PxRect, PxSize};
+use recap_core::{PxPoint, PxRect, PxSize};
+
+use crate::CaptureError;
 
 pub use recap_core::{PixelFormat, VideoFrame};
 
@@ -29,6 +32,41 @@ pub trait Screencast: Send + Sync {
     /// The newest frame of the region since it was set. May block while it reads one (X11
     /// grabs each frame when asked), so call it from the recorder's thread, not the GUI.
     fn latest(&self) -> Option<Arc<VideoFrame>>;
+    /// Scroll input for Auto-scroll (FEATURES › 09), when this cast can send it.
+    fn auto_scroll(&self) -> Option<Arc<dyn AutoScroll>> {
+        None
+    }
+}
+
+/// What a cast is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CastOptions {
+    /// Leave the pointer out of the frames. Scrolling capture: the pointer sits over the page
+    /// and changes between frames, so it must not be stitched in.
+    pub hide_cursor: bool,
+    /// Also ask for scroll input ([`Screencast::auto_scroll`]). On Wayland that is the
+    /// RemoteDesktop portal, one more permission in the same dialog.
+    pub scroll_input: bool,
+}
+
+impl CastOptions {
+    /// Recording (04): the pointer is part of the video.
+    pub const RECORD: CastOptions = CastOptions {
+        hide_cursor: false,
+        scroll_input: false,
+    };
+    /// Scrolling capture (09).
+    pub const SCROLL: CastOptions = CastOptions {
+        hide_cursor: true,
+        scroll_input: true,
+    };
+}
+
+/// Sends the mouse wheel to whatever is under a point: Auto-scroll (FEATURES › 09).
+pub trait AutoScroll: Send + Sync {
+    /// Move the pointer to `at` (device px of cast screen `screen`, as in [`Crop`]) and turn
+    /// the wheel by `steps` notches: positive scrolls the page down.
+    fn scroll(&self, screen: usize, at: PxPoint, steps: i32) -> Result<(), CaptureError>;
 }
 
 /// What backends share: the wanted region, the newest crop and the stream sizes.

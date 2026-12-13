@@ -22,7 +22,7 @@ Item {
     readonly property bool hovering: choosing && pointerHere && Overlay.hoverLabel !== "" && !mine
     readonly property rect sel: Overlay.selection
     readonly property rect hole: mine ? sel : hovering ? Overlay.hoverRect : Qt.rect(0, 0, 0, 0)
-    readonly property color red: "#ff4d5e"
+    readonly property color red: Theme.red
     readonly property color tint: Theme.modes.record.tint
     readonly property color dim: Theme.overlayDim(0.45)
 
@@ -46,41 +46,10 @@ Item {
     DimMask { anchors.fill: parent; visible: mode.choosing || mode.counting; hole: mode.hole; color: mode.dim }
 
     // Choosing: crosshair guides, the window under the pointer, the dragged area.
-    Item {
-        anchors.fill: parent
-        visible: mode.choosing && Overlay.crosshairGuides && mode.pointerHere && !mode.mine
-        Rectangle { x: 0; y: Math.round(Overlay.pointer.y); width: parent.width; height: 1; color: Qt.rgba(1, 122 / 255, 135 / 255, 0.45) }
-        Rectangle { x: Math.round(Overlay.pointer.x); y: 0; width: 1; height: parent.height; color: Qt.rgba(1, 122 / 255, 135 / 255, 0.45) }
-    }
-    Shape {
-        visible: mode.hovering
-        anchors.fill: parent
-        ShapePath {
-            strokeColor: mode.tint
-            strokeWidth: 2
-            fillColor: "transparent"
-            strokeStyle: ShapePath.DashLine
-            dashPattern: [3, 2.5]
-            PathRectangle { x: Overlay.hoverRect.x; y: Overlay.hoverRect.y; width: Overlay.hoverRect.width; height: Overlay.hoverRect.height }
-        }
-    }
-    SizeLabel {
-        visible: mode.hovering
-        region: Overlay.hoverRect
-        text: Overlay.hoverLabel
-    }
-    Rectangle {
-        visible: mode.choosing && mode.mine
-        x: mode.sel.x - 1; y: mode.sel.y - 1
-        width: mode.sel.width + 2; height: mode.sel.height + 2
-        color: "transparent"
-        border.color: mode.tint
-        border.width: 2
-    }
-    SizeLabel {
-        visible: (mode.choosing || mode.counting) && mode.mine
-        region: mode.sel
-        text: Overlay.sizeLabel
+    AreaChoice {
+        mode: mode
+        guide: Qt.rgba(1, 122 / 255, 135 / 255, 0.45)
+        sizeShown: (mode.choosing || mode.counting) && mode.mine
     }
 
     MouseArea {
@@ -244,7 +213,7 @@ Item {
     // the apps being recorded.
     readonly property rect inputRegion: mode.mine && mode.recording && bar.visible
         ? Qt.rect(bar.x, bar.y, bar.width, bar.height) : Qt.rect(0, 0, 0, 0)
-    onInputRegionChanged: Overlay.setInputRegion(windowName, inputRegion.x, inputRegion.y,
+    onInputRegionChanged: Windows.setInputRegion(windowName, inputRegion.x, inputRegion.y,
                                                  inputRegion.width, inputRegion.height)
 
     // What the window draws while recording: the border line, its corner brackets (round caps)
@@ -268,7 +237,7 @@ Item {
         if (bar.visible) out.push([bar.x, bar.y, bar.width, bar.height])
         return out
     }
-    onShapeRectsChanged: Overlay.setShape(windowName, JSON.stringify(shapeRects))
+    onShapeRectsChanged: Windows.setShape(windowName, JSON.stringify(shapeRects))
 
     // The timer, size and meters.
     Timer {

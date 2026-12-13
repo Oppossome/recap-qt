@@ -1,0 +1,10 @@
+[package]
+name = "recap-stitch"
+description = "Scrolling capture for Recap: matches live frames of a scrolling page into one tall image"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+recap-core.workspace = true

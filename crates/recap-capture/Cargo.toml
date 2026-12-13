@@ -20,7 +20,7 @@ pipewire.workspace = true
 serde_json.workspace = true
 libc.workspace = true
 zbus.workspace = true
-x11rb = { workspace = true, features = ["shm", "randr", "xfixes", "shape"] }
+x11rb = { workspace = true, features = ["shm", "randr", "xfixes", "shape", "xtest"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
@@ -28,6 +28,7 @@ windows-sys = { workspace = true, features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows = { workspace = true, features = [

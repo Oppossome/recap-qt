@@ -4,6 +4,7 @@
 //! The thumbnail is loaded on the GUI thread when `card_id` or `source` changes; `paint` (possibly on
 //! the render thread) only draws the frame it holds.
 
+use crate::bridge::set;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -129,10 +130,7 @@ impl qobject::CaptureThumb {
         });
         let has = frame.is_some();
         self.as_mut().rust_mut().frame = frame;
-        if self.has_image != has {
-            self.as_mut().rust_mut().has_image = has;
-            self.as_mut().has_image_changed();
-        }
+        set!(self, has_image, has, has_image_changed);
         self.update();
     }
 

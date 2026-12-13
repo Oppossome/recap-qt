@@ -1,16 +1,16 @@
-//! Global shortcuts on Windows: Recap registers its own hot keys ([`crate::win_keys`]).
+//! Global shortcuts on Windows: Recap registers its own hot keys ([`super::win_keys`]).
 
 use recap_core::settings::ShortcutAction;
 
-use super::{Pause, Rx, bound, pause_tx, taken_tx};
+use super::win_keys::HotKeys;
+use super::{PAUSE, Pause, Rx, TAKEN, bound};
 use crate::context;
-use crate::win_keys::HotKeys;
 
 /// Daemon start: bind now and re-bind whenever Settings › Shortcuts changes.
 pub fn follow() {
     let ctx = context::get();
     let rx = ctx.settings.subscribe();
-    let pause = pause_tx().subscribe();
+    let pause = PAUSE.subscribe();
     ctx.runtime.spawn(hot_keys(rx, pause));
 }
 
@@ -42,7 +42,7 @@ async fn hot_keys(mut rx: Rx, mut pause: Pause) {
             }
             // While Settings records a key nothing is bound: keep showing what was taken.
             if !paused {
-                taken_tx().send_replace(taken);
+                TAKEN.send_replace(taken);
             }
             current = Some(wanted);
         }

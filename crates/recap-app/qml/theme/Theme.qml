@@ -46,6 +46,11 @@ QtObject {
         "colour":     { tint: "#ffc65c", bg: Qt.rgba(1, 176 / 255, 46 / 255, 0.16) }
     })
 
+    // A pixel count with thousands separators: 12,480.
+    function px(n) {
+        return Number(n).toLocaleString(Qt.locale("en_US"), "f", 0)
+    }
+
     // Shape
     readonly property int radius: 12
     readonly property int radiusSmall: 8

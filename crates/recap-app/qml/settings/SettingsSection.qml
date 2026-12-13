@@ -6,17 +6,15 @@ import Recap
 Column {
     id: sec
     property string sectionId
-    property string title
-    property string iconName
-    property color tint: Theme.accent2
-    property color tintBg: Theme.accentSoft
+    // Title, icon and tint come from the window's list of sections (`SettingsWindow.nav`).
+    readonly property var nav: Window.window && Window.window.navOf ? Window.window.navOf(sectionId) : null
+    readonly property string title: nav ? nav.title : ""
     property bool resettable: true
     property alias note: noteText.text
     // Text to paste elsewhere (e.g. compositor config lines), shown under the note with Copy.
     property string code: ""
     default property alias rows: group.data
 
-    signal resetRequested()
     signal codeCopied()
 
     readonly property bool anyVisible: {
@@ -40,8 +38,8 @@ Column {
         Rectangle {
             id: ic
             width: 30; height: 30; radius: 9
-            color: sec.tintBg
-            Icon { anchors.centerIn: parent; name: sec.iconName; color: sec.tint; size: 17 }
+            color: sec.nav ? sec.nav.bg : Theme.accentSoft
+            Icon { anchors.centerIn: parent; name: sec.nav ? sec.nav.icon : ""; color: sec.nav ? sec.nav.tint : Theme.accent2; size: 17 }
         }
         Text {
             anchors.left: ic.right
@@ -72,7 +70,7 @@ Column {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: sec.resetRequested()
+                onClicked: Window.window.resetSection(sec)
             }
         }
     }

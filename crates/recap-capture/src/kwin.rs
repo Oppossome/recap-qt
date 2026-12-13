@@ -116,8 +116,9 @@ impl CaptureBackend for KwinBackend {
     fn screencast(
         &self,
         screens: &[ScreenLayout],
+        options: crate::screencast::CastOptions,
     ) -> Result<Box<dyn crate::screencast::Screencast>, CaptureError> {
-        self.portal.screencast(screens)
+        self.portal.screencast(screens, options)
     }
 }
 

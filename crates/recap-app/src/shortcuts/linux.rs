@@ -3,14 +3,14 @@
 //! Where the GlobalShortcuts portal exists (KDE, GNOME, Hyprland) the shortcuts are bound
 //! through it: the desktop has the final say and may ask the user to confirm. Otherwise, on
 //! Sway and Hyprland, they are bound in the compositor at runtime to run `recap <command>`,
-//! and in an X11 session Recap grabs the keys itself (`XGrabKey`, [`crate::x11_keys`]).
+//! and in an X11 session Recap grabs the keys itself (`XGrabKey`, [`super::x11_keys`]).
 
 use std::path::{Path, PathBuf};
 
 use futures_util::StreamExt;
 use recap_core::settings::{ShortcutAction, Shortcuts};
 
-use super::{CONFIGURE, Pause, Rx, bound, manual_tx, pause_tx, split, system_tx, taken_tx};
+use super::{CONFIGURE, MANUAL, PAUSE, Pause, Rx, SYSTEM, TAKEN, bound, split};
 use crate::APP_ID;
 use crate::bridge::daemon::deliver;
 use crate::command::Command;
@@ -22,6 +22,7 @@ fn portal_id(action: ShortcutAction) -> &'static str {
         ShortcutAction::CaptureMenu => "capture-menu",
         ShortcutAction::Screenshot => "screenshot",
         ShortcutAction::Record => "record",
+        ShortcutAction::ScrollingCapture => "scrolling-capture",
         ShortcutAction::GrabText => "grab-text",
         ShortcutAction::PickColour => "pick-colour",
         ShortcutAction::History => "history",
@@ -95,7 +96,7 @@ fn shell_command(exe: &Path, cmd: &Command) -> String {
 pub fn follow() {
     let ctx = context::get();
     let rx = ctx.settings.subscribe();
-    let pause = pause_tx().subscribe();
+    let pause = PAUSE.subscribe();
     ctx.runtime.spawn(async move {
         match portal(rx.clone(), pause.clone()).await {
             Ok(()) => {}
@@ -103,7 +104,7 @@ pub fn follow() {
                 if std::env::var_os("RECAP_DEBUG").is_some() {
                     eprintln!("recap: GlobalShortcuts portal unavailable ({e})");
                 }
-                if recap_capture::x11::is_session() {
+                if recap_capture::qt_platform() == recap_capture::QtPlatform::X11 {
                     x11(rx, pause).await;
                 } else {
                     compositor(rx, pause).await;
@@ -115,7 +116,7 @@ pub fn follow() {
 
 /// Merge reported shortcuts (all of them, or the changed ones) into what is shown.
 fn publish(shortcuts: &[ashpd::desktop::global_shortcuts::Shortcut], configurable: bool) {
-    system_tx().send_modify(|cur| {
+    SYSTEM.send_modify(|cur| {
         let mut next = cur.take().unwrap_or_default();
         next.configurable = configurable;
         for s in shortcuts {
@@ -231,7 +232,7 @@ async fn portal(mut rx: Rx, mut pause: Pause) -> Result<(), ashpd::Error> {
 /// X11 without the portal: grab the keys on the root window, again whenever Settings ›
 /// Shortcuts or the keyboard layout changes.
 async fn x11(mut rx: Rx, mut pause: Pause) {
-    let keys = match tokio::task::spawn_blocking(crate::x11_keys::KeyGrabber::connect).await {
+    let keys = match tokio::task::spawn_blocking(super::x11_keys::KeyGrabber::connect).await {
         Ok(Some(k)) => k,
         _ => return,
     };
@@ -257,7 +258,7 @@ async fn x11(mut rx: Rx, mut pause: Pause) {
             }
             // While Settings records a key nothing is grabbed: keep showing what was taken.
             if !paused {
-                taken_tx().send_replace(taken);
+                TAKEN.send_replace(taken);
             }
             current = Some(wanted);
             reread = false;
@@ -277,8 +278,8 @@ enum Compositor {
 
 /// Sway and Hyprland take bindings at runtime; others (KDE) go through the portal only.
 fn detect() -> Option<Compositor> {
-    use recap_capture::windows::Desktop;
-    match recap_capture::windows::detect()? {
+    use recap_capture::session::Desktop;
+    match recap_capture::session::desktop()? {
         Desktop::Sway => Some(Compositor::Sway),
         Desktop::Hyprland => Some(Compositor::Hyprland),
         Desktop::Kde => None,
@@ -319,7 +320,7 @@ async fn compositor(mut rx: Rx, mut pause: Pause) {
         let command = crate::install::host_command();
         loop {
             let lines = config_lines(&kind, &rx.borrow_and_update().shortcuts, &command);
-            manual_tx().send_replace(Some(lines));
+            MANUAL.send_replace(Some(lines));
             if rx.changed().await.is_err() {
                 return;
             }
@@ -422,6 +423,7 @@ mod tests {
                 "capture-menu",
                 "screenshot",
                 "record",
+                "scrolling-capture",
                 "grab-text",
                 "pick-colour",
                 "history"
@@ -469,6 +471,7 @@ mod tests {
     fn config_lines_for_the_flatpak() {
         let s = Shortcuts {
             record: None,
+            scrolling_capture: None,
             grab_text: None,
             pick_colour: None,
             history: None,

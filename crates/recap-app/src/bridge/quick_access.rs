@@ -5,17 +5,19 @@
 //! model's rows so delegates (and their animations) survive changes. Card ids are passed to
 //! QML as `i32`.
 
+use crate::bridge::Say;
+use crate::bridge::set;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use crate::quick_access::{Card, CardId};
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{
     QByteArray, QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QUrl, QVariant,
 };
-use recap_core::quick_access::{Card, CardId};
 use recap_core::settings::Corner;
 use recap_core::{Capture, CaptureKind, Frame, PxSize, fsutil, naming};
 
@@ -384,19 +386,10 @@ impl qobject::QuickAccess {
             .auto_dismiss
             .duration()
             .map_or(0, |d| d.as_millis() as i32);
-        macro_rules! set {
-            ($field:ident, $value:expr, $notify:ident) => {{
-                let value = $value;
-                if self.$field != value {
-                    self.as_mut().rust_mut().$field = value;
-                    self.as_mut().$notify();
-                }
-            }};
-        }
-        set!(count, count, count_changed);
-        set!(screen, screen, screen_changed);
-        set!(right, right, right_changed);
-        set!(auto_dismiss_ms, auto_ms, auto_dismiss_ms_changed);
+        set!(self, count, count, count_changed);
+        set!(self, screen, screen, screen_changed);
+        set!(self, right, right, right_changed);
+        set!(self, auto_dismiss_ms, auto_ms, auto_dismiss_ms_changed);
         native::set_cards_shown(count > 0);
 
         if let Some(t) = toast {
@@ -525,10 +518,6 @@ impl qobject::QuickAccess {
         captures::screenshot_saved_later(frame.clone(), card.history_id, dest.clone(), bytes);
         self.as_mut().sync();
         self.say(captures::saved(&dest));
-    }
-
-    fn say(self: Pin<&mut Self>, t: Toast) {
-        self.toast(qs(&t.text), qs(t.icon), qs(t.tone));
     }
 
     fn dismiss(self: Pin<&mut Self>, id: i32) {

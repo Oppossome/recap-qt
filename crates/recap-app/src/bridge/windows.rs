@@ -6,6 +6,8 @@
 //!
 //! [`WindowRegistry`]: self
 
+use crate::bridge::Say;
+use crate::captures::Toast;
 use recap_core::settings::SettingsSection;
 use recap_core::sync::MutexExt;
 use std::collections::BTreeMap;
@@ -76,6 +78,24 @@ pub mod qobject {
         #[qinvokable]
         fn place_pin_drag(self: &Windows, object_name: &QString) -> bool;
 
+        /// Only this rectangle of window `object_name` takes the pointer (empty: all of it).
+        #[qinvokable]
+        fn set_input_region(self: &Windows, object_name: &QString, x: f64, y: f64, w: f64, h: f64);
+        /// Let the pointer through window `object_name` (e.g. while a card is dragged out,
+        /// so drops land on the windows underneath).
+        #[qinvokable]
+        fn set_passthrough(self: &Windows, object_name: &QString, on: bool);
+        /// X11 without a compositing manager: draw only `rects` of window `object_name`
+        /// (JSON `[[x, y, w, h], …]`, logical px); `[]`: all of it.
+        #[qinvokable]
+        fn set_shape(self: &Windows, object_name: &QString, rects: &QString);
+        /// Give layer window `object_name` the keyboard (exclusive), or take it away.
+        #[qinvokable]
+        fn set_keyboard(self: &Windows, object_name: &QString, keyboard: bool);
+        /// Keyboard for layer window `object_name`: 0 none, 1 exclusive, 2 after a click.
+        #[qinvokable]
+        fn set_keyboard_mode(self: &Windows, object_name: &QString, mode: i32);
+
         /// QML: create an Editor window for request `request`.
         #[qsignal]
         fn open_editor(self: Pin<&mut Windows>, request: i32);
@@ -119,6 +139,13 @@ pub enum OpenRequest {
 #[derive(Debug, Clone)]
 pub struct TrimmerInput {
     pub path: PathBuf,
+}
+
+/// Windows [`WindowsRust`] counts by kind (Settings is one window, pins live in [`crate::pins`]).
+#[derive(Clone, Copy)]
+enum Kind {
+    Editor,
+    Trimmer,
 }
 
 #[derive(Default)]
@@ -247,16 +274,9 @@ impl qobject::Windows {
         let path = PathBuf::from(path.to_string());
         let Some(frame) = native::load_image(&path) else {
             eprintln!("recap: could not open {} as an image", path.display());
-            self.as_mut().toast(
-                QString::from(&format!(
-                    "Could not open {}",
-                    path.file_name()
-                        .map(|n| n.to_string_lossy())
-                        .unwrap_or_default()
-                )),
-                QString::from("warn"),
-                QString::from("error"),
-            );
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            self.as_mut()
+                .say(Toast::error(format!("Could not open {name}")));
             return false;
         };
         let name = path
@@ -270,47 +290,31 @@ impl qobject::Windows {
         true
     }
 
-    fn editor_opened(mut self: Pin<&mut Self>) {
-        let n = self.editors + 1;
-        self.as_mut().rust_mut().editors = n;
-        self.as_mut().editors_changed();
-        self.windows_changed();
+    fn editor_opened(self: Pin<&mut Self>) {
+        self.count(Kind::Editor, 1);
     }
 
-    fn editor_closed(mut self: Pin<&mut Self>) {
-        let n = (self.editors - 1).max(0);
-        self.as_mut().rust_mut().editors = n;
-        self.as_mut().editors_changed();
-        self.windows_changed();
+    fn editor_closed(self: Pin<&mut Self>) {
+        self.count(Kind::Editor, -1);
     }
 
     fn open_video(mut self: Pin<&mut Self>, path: QString) -> bool {
         let path = PathBuf::from(path.to_string());
         if !path.is_file() {
             eprintln!("recap: {} is not a file", path.display());
-            self.as_mut().toast(
-                QString::from("Could not open that video"),
-                QString::from("warn"),
-                QString::from("error"),
-            );
+            self.as_mut().say(Toast::error("Could not open that video"));
             return false;
         }
         open_trimmer(path);
         true
     }
 
-    fn trimmer_opened(mut self: Pin<&mut Self>) {
-        let n = self.trimmers + 1;
-        self.as_mut().rust_mut().trimmers = n;
-        self.as_mut().trimmers_changed();
-        self.windows_changed();
+    fn trimmer_opened(self: Pin<&mut Self>) {
+        self.count(Kind::Trimmer, 1);
     }
 
-    fn trimmer_closed(mut self: Pin<&mut Self>) {
-        let n = (self.trimmers - 1).max(0);
-        self.as_mut().rust_mut().trimmers = n;
-        self.as_mut().trimmers_changed();
-        self.windows_changed();
+    fn trimmer_closed(self: Pin<&mut Self>) {
+        self.count(Kind::Trimmer, -1);
     }
 
     fn open_settings(self: Pin<&mut Self>, section: QString) {
@@ -325,6 +329,32 @@ impl qobject::Windows {
     fn settings_closed(mut self: Pin<&mut Self>) {
         self.as_mut().rust_mut().settings = 0;
         self.windows_changed();
+    }
+
+    fn set_input_region(&self, object_name: &QString, x: f64, y: f64, w: f64, h: f64) {
+        native::set_input_region(
+            object_name,
+            x.floor() as i32,
+            y.floor() as i32,
+            w.ceil() as i32,
+            h.ceil() as i32,
+        );
+    }
+
+    fn set_passthrough(&self, object_name: &QString, on: bool) {
+        native::set_input_passthrough(object_name, on);
+    }
+
+    fn set_shape(&self, object_name: &QString, rects: &QString) {
+        native::set_window_shape(object_name, rects);
+    }
+
+    fn set_keyboard(&self, object_name: &QString, keyboard: bool) {
+        native::set_layer_keyboard(object_name, keyboard);
+    }
+
+    fn set_keyboard_mode(&self, object_name: &QString, mode: i32) {
+        native::set_layer_keyboard_mode(object_name, mode);
     }
 
     fn pin_info(&self, id: i32) -> QString {
@@ -355,6 +385,23 @@ impl qobject::Windows {
     }
 
     /// Open windows keep a non-resident process alive; the last one closing may end it.
+    /// An Editor or Trimmer window opened (`delta` 1) or closed (-1).
+    fn count(mut self: Pin<&mut Self>, kind: Kind, delta: i32) {
+        match kind {
+            Kind::Editor => {
+                let n = (self.editors + delta).max(0);
+                self.as_mut().rust_mut().editors = n;
+                self.as_mut().editors_changed();
+            }
+            Kind::Trimmer => {
+                let n = (self.trimmers + delta).max(0);
+                self.as_mut().rust_mut().trimmers = n;
+                self.as_mut().trimmers_changed();
+            }
+        }
+        self.windows_changed();
+    }
+
     fn windows_changed(self: Pin<&mut Self>) {
         let n = self.editors + self.trimmers + self.settings + crate::pins::count() as i32;
         native::set_editors_open(n);

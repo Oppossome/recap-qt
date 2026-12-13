@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recap · Scrolling capture</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+  #cv { touch-action: none; }
+  .bar { position: fixed; z-index: 20; display: flex; align-items: center; gap: 2px; padding: 5px; }
+  .bar .btn { height: 34px; }
+  .bar .ibtn.close:hover { background: rgba(255,77,94,.18); color: #ff8592; }
+  .status { display: flex; align-items: center; gap: 8px; padding: 0 10px 0 8px; min-width: 236px; font-size: 12px; color: var(--muted); }
+  .status b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent-2); flex: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+  .status.live .dot { animation: blink 1s ease-in-out infinite; }
+  .status.done .dot { background: var(--green); box-shadow: 0 0 0 3px rgba(61,220,151,.18); animation: none; }
+  .status.gap .dot { background: var(--red); box-shadow: 0 0 0 3px rgba(255,77,94,.2); animation: none; }
+  .status.gap { color: #ff8592; }
+  @keyframes blink { 50% { opacity: .35; } }
+  .btn.auto.on { background: var(--accent-soft); color: var(--accent-2); }
+
+  /* Live preview of the stitched image */
+  .preview { position: fixed; z-index: 20; width: 156px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .preview header { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--dim); }
+  .preview .strip { position: relative; border-radius: 6px; overflow: hidden; background: rgba(255,255,255,.04); }
+  .preview canvas { display: block; width: 100%; }
+  .preview footer { font: 500 11px var(--mono); color: var(--muted); text-align: center; }
+  .preview footer small { display: block; font: 11px var(--sans); color: var(--dim); margin-top: 2px; }
+</style>
+</head>
+<body class="fullscreen">
+<canvas id="cv" class="screen"></canvas>
+
+<div class="hint glass" id="hint"></div>
+
+<div class="preview glass" id="preview" hidden>
+  <header><span>Preview</span><span id="pvPct" title="Share of the page captured"></span></header>
+  <div class="strip"><canvas id="pv"></canvas></div>
+  <footer id="pvSize"></footer>
+</div>
+
+<div class="bar glass" id="bar" hidden>
+  <div class="status" id="status"><span class="dot"></span><span id="statusText"></span></div>
+  <div class="sep"></div>
+  <button class="btn auto" data-a="auto" data-tip="Scroll to the end for me"></button>
+  <button class="ibtn" data-a="restart" data-tip="Start over from here"></button>
+  <div class="sep"></div>
+  <button class="ibtn" data-a="editor" data-tip="Open in editor   Ctrl+E"></button>
+  <button class="btn primary" data-a="done" data-tip="Done   Enter"></button>
+  <button class="ibtn close" data-a="close" data-tip="Cancel   Esc"></button>
+</div>
+
+<script src="ui.js"></script>
+<script src="desktop.js"></script>
+<script>
+/* Scrolling capture. The screen is live (not frozen): the overlay lets the mouse
+   and scroll keys through to the app, and every frame of the selected area is
+   stitched onto the image as the page moves. Here the "app" is the browser from
+   desktop.js, raised to the front and given a long page that really scrolls. */
+const $ = (s) => document.querySelector(s);
+const dpr = Math.max(1, window.devicePixelRatio || 1);
+const cv = $('#cv'), ctx = cv.getContext('2d');
+const SANS = Desktop.SANS, MONO = Desktop.MONO;
+const STICKY = 40;            // the page's fixed header, in CSS px
+const MAX_H = 20000;          // stitching stops here (device px)
+const SAMPLE_MS = 33;         // ~30 fps frame grabs
+const MIN_OVERLAP = 24;       // a frame must overlap the image by this much to be matched
+
+let W, H, desk, page, win, area;   // area = the browser's scrollable content (CSS px)
+let phase = 'select';              // select | capture
+let sel = null, start = null, hover = false, mouse = null;
+let scroll = 0, target = 0, maxScroll = 0;
+let main = null, orphans = [];     // covered page rows: [a, b] in page CSS px
+let auto = false, ended = false, lastSample = 0;
+let stripMax = 400;                // preview strip height limit, set by layout()
+
+$('#hint').innerHTML = `<span>${UI.icon('scroll')}<b>Scrolling capture</b></span><span>Drag over the part that scrolls</span><span>Click a window to use its whole scroll area</span><span><kbd>Esc</kbd> cancel</span>`;
+const A = (a, ic, label = '') => { $(`[data-a=${a}]`).innerHTML = UI.icon(ic) + label; };
+A('restart', 'restart'); A('editor', 'edit'); A('done', 'check', 'Done'); A('close', 'x');
+function setAuto(on) {
+  auto = on;
+  const b = $('[data-a=auto]');
+  b.classList.toggle('on', on);
+  b.innerHTML = UI.icon(on ? 'pause' : 'play') + (on ? 'Stop' : 'Auto-scroll');
+}
+setAuto(false);
+
+/* ---------------- The long page ---------------- */
+function wrap(c, text, maxW) {
+  const words = text.split(' '), lines = [];
+  let ln = '';
+  for (const w of words) {
+    const t = ln ? ln + ' ' + w : w;
+    if (c.measureText(t).width > maxW && ln) { lines.push(ln); ln = w; } else ln = t;
+  }
+  if (ln) lines.push(ln);
+  return lines;
+}
+const RELEASES = [
+  { v: '0.4', date: 'December 2026', hero: ['#7c6cff', '#ff7e9d', '#ffcf70'],
+    intro: 'Region recording keeps a live outline on screen, and Quick access now remembers what you captured.',
+    items: [['#7c6cff', 'Region recording keeps a live outline on screen.'], ['#ff7e9d', 'Pause and resume without splitting the file.'], ['#f0a500', 'New: OCR, colour picker and GIF export.'], ['#3ddc97', 'Scrolling capture stitches long pages into one image.']],
+    code: ['$ recap capture --scroll', 'recap: stitched 38 frames -> 1120x6214'] },
+  { v: '0.3', date: 'October 2026', hero: ['#3fa7ff', '#3ddc97', '#c3f584'],
+    intro: 'Windows support, a new settings window and a faster encoder.',
+    items: [['#3fa7ff', 'Windows 10 and 11 builds with an installer.'], ['#3ddc97', 'Settings window: shortcuts, folders, defaults.'], ['#a66bff', 'Encoder uses hardware H.264 when it can.'], ['#ff7e9d', 'History keeps the last 50 captures by default.']] },
+  { v: '0.2', date: 'August 2026', hero: ['#ff8f6b', '#ffd54a', '#ff6fae'],
+    intro: 'Annotation tools come to the capture overlay, so you rarely need the editor.',
+    items: [['#ff8f6b', 'Arrow, box, ellipse, pen and highlighter.'], ['#ffd54a', 'Step counters and pixelate for private data.'], ['#ff6fae', 'Beautify: gradient background, padding and shadow.']],
+    code: ['[annotation]', 'tool = "arrow"', 'colour = "#ff4d5e"'] },
+  { v: '0.1', date: 'June 2026', hero: ['#6d3fe0', '#5ab8ff', '#4fe0a3'],
+    intro: 'First public release. Screenshots and recordings on Wayland and X11.',
+    items: [['#6d3fe0', 'Freeze-frame region screenshots.'], ['#5ab8ff', 'Screen recording through PipeWire.'], ['#4fe0a3', 'Copy to clipboard or save as PNG.']] },
+];
+
+function drawPage(c, w) {
+  const px = 28, cw = w - px * 2;
+  let y = 34;
+  c.fillStyle = '#fbfbfd'; c.fillRect(0, 0, w, 100000);
+  c.textBaseline = 'alphabetic';
+  c.font = `700 26px ${SANS}`; c.fillStyle = '#14161c'; c.fillText('Changelog', px, y + 18); y += 34;
+  c.font = `14px ${SANS}`; c.fillStyle = '#6b7080';
+  for (const l of wrap(c, 'Everything that changed in Recap, newest first. Subscribe to the feed to hear about new releases.', cw)) { c.fillText(l, px, y + 10); y += 21; }
+  y += 22;
+  for (const r of RELEASES) {
+    c.fillStyle = 'rgba(0,0,0,.08)'; c.fillRect(px, y, cw, 1); y += 28;
+    c.font = `700 22px ${SANS}`; c.fillStyle = '#14161c'; c.fillText('Recap ' + r.v, px, y + 8);
+    const vw = c.measureText('Recap ' + r.v).width;
+    c.font = `600 12px ${SANS}`; c.fillStyle = '#6a5af0'; c.fillText(r.date, px + vw + 12, y + 8);
+    y += 26;
+    c.font = `14px ${SANS}`; c.fillStyle = '#383d49';
+    for (const l of wrap(c, r.intro, cw)) { c.fillText(l, px, y + 10); y += 21; }
+    y += 12;
+    const hh = Math.round(cw * 0.42);
+    const g = c.createLinearGradient(px, y, px + cw, y + hh);
+    g.addColorStop(0, r.hero[0]); g.addColorStop(0.55, r.hero[1]); g.addColorStop(1, r.hero[2]);
+    c.save(); c.beginPath(); c.roundRect(px, y, cw, hh, 10); c.fillStyle = g; c.fill(); c.clip();
+    c.fillStyle = 'rgba(255,255,255,.18)';
+    c.beginPath(); c.arc(px + cw * 0.82, y + hh * 0.2, hh * 0.55, 0, 7); c.fill();
+    c.beginPath(); c.arc(px + cw * 0.1, y + hh * 1.05, hh * 0.45, 0, 7); c.fill();
+    c.beginPath(); c.roundRect(px + cw * 0.22, y + hh * 0.18, cw * 0.56, hh * 0.68, 6); c.fillStyle = 'rgba(20,22,30,.86)'; c.fill();
+    ['#ff5f57', '#febc2e', '#28c840'].forEach((d, i) => { c.fillStyle = d; c.beginPath(); c.arc(px + cw * 0.22 + 10 + i * 9, y + hh * 0.18 + 9, 2.6, 0, 7); c.fill(); });
+    c.fillStyle = 'rgba(255,255,255,.14)';
+    for (let k = 0; k < 4; k++) c.fillRect(px + cw * 0.27, y + hh * (0.36 + k * 0.11), cw * (0.46 - k * 0.07), 4);
+    c.restore();
+    y += hh + 24;
+    c.font = `14px ${SANS}`;
+    for (const [col, s] of r.items) {
+      const ls = wrap(c, s, cw - 16);
+      c.fillStyle = col; c.beginPath(); c.arc(px + 4, y + 5.5, 3, 0, 7); c.fill();
+      c.fillStyle = '#383d49';
+      for (const l of ls) { c.fillText(l, px + 16, y + 10); y += 21; }
+      y += 5;
+    }
+    if (r.code) {
+      y += 8;
+      const ch = r.code.length * 19 + 22;
+      c.beginPath(); c.roundRect(px, y, cw, ch, 8); c.fillStyle = '#161922'; c.fill();
+      c.font = `12.5px ${MONO}`;
+      r.code.forEach((l, i) => { c.fillStyle = i === 0 && l.startsWith('$') ? '#e9ebf1' : l.startsWith('[') ? '#c792ea' : '#a5d6a7'; c.fillText(l, px + 14, y + 25 + i * 19); });
+      y += ch + 8;
+    }
+    y += 26;
+  }
+  c.fillStyle = 'rgba(0,0,0,.08)'; c.fillRect(px, y, cw, 1); y += 30;
+  c.font = `13px ${SANS}`; c.fillStyle = '#8a8f9c'; c.textAlign = 'center';
+  c.fillText('Recap is free software · GPL-3.0', w / 2, y); c.textAlign = 'left';
+  return y + 40;
+}
+function buildPage(w) {
+  const tmp = document.createElement('canvas');
+  tmp.width = Math.round(w * dpr); tmp.height = Math.round(6000 * dpr);
+  const t = tmp.getContext('2d'); t.scale(dpr, dpr);
+  const h = Math.ceil(drawPage(t, w));
+  const c = document.createElement('canvas');
+  c.width = tmp.width; c.height = Math.round(h * dpr);
+  c.getContext('2d').drawImage(tmp, 0, 0);
+  return { canvas: c, h };
+}
+function drawSticky(c, x, y, w) {
+  c.fillStyle = 'rgba(251,251,253,.97)'; c.fillRect(x, y, w, STICKY);
+  c.fillStyle = 'rgba(0,0,0,.08)'; c.fillRect(x, y + STICKY - 1, w, 1);
+  const lg = c.createConicGradient(3.6, x + 36, y + 20);
+  ['#7c6cff', '#ff6b9a', '#ffb02e', '#3ddc97', '#3fa7ff', '#7c6cff'].forEach((s, i) => lg.addColorStop(i / 5, s));
+  c.beginPath(); c.roundRect(x + 28, y + 12, 16, 16, 5); c.fillStyle = lg; c.fill();
+  c.font = `700 13px ${SANS}`; c.fillStyle = '#14161c'; c.fillText('Recap', x + 52, y + 25);
+  c.font = `13px ${SANS}`; c.fillStyle = '#575d6c'; c.textAlign = 'right';
+  c.fillText('Docs      Changelog      Download', x + w - 28, y + 25); c.textAlign = 'left';
+}
+
+/* ---------------- Setup ---------------- */
+function setup() {
+  W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  const d = document.createElement('canvas');
+  d.width = cv.width; d.height = cv.height;
+  const dc = d.getContext('2d'); dc.scale(dpr, dpr);
+  const info = Desktop.draw(dc, W, H, { t: 14, clock: '14:33' });
+  desk = d;
+  win = info.windows.find((w) => w.title.startsWith('Recap —'));
+  area = { x: win.x, y: win.y + 80, w: win.w, h: win.h - 80 };
+  page = buildPage(area.w);
+  maxScroll = Math.max(0, page.h - (area.h - STICKY));
+  scroll = target = Math.min(scroll, maxScroll);
+  const r = (UI.param('r') || '').split(',').map(Number);
+  if (phase === 'capture' && sel) begin(sel);
+  else if (r.length === 4 && r.every(isFinite)) begin({ x: r[0], y: r[1], w: r[2], h: r[3] }, true);
+  else resetSelect();
+}
+
+/* The browser, raised above the other windows (it is the one being scrolled). */
+function drawBrowser(c) {
+  const { x, y, w, h } = win;
+  c.save();
+  c.shadowColor = 'rgba(0,0,0,.5)'; c.shadowBlur = 40; c.shadowOffsetY = 14;
+  c.beginPath(); c.roundRect(x, y, w, h, 10); c.fillStyle = '#fbfbfd'; c.fill();
+  c.restore();
+  c.save();
+  c.beginPath(); c.roundRect(x, y, w, h, 10); c.clip();
+  c.fillStyle = '#ececf2'; c.fillRect(x, y, w, 34);
+  c.fillStyle = 'rgba(0,0,0,.08)'; c.fillRect(x, y + 34, w, 1);
+  ['#ff5f57', '#febc2e', '#28c840'].forEach((col, i) => { c.beginPath(); c.arc(x + 18 + i * 18, y + 17, 5.5, 0, 7); c.fillStyle = col; c.fill(); });
+  c.font = `500 12px ${SANS}`; c.fillStyle = '#575d6c'; c.textAlign = 'center';
+  c.fillText('Recap — Changelog', x + w / 2, y + 21);
+  c.beginPath(); c.roundRect(x + 80, y + 44, w - 160, 26, 13); c.fillStyle = '#eceef4'; c.fill();
+  c.font = `12px ${SANS}`; c.fillStyle = '#6b7080'; c.fillText('recap.app/changelog', x + w / 2, y + 61); c.textAlign = 'left';
+  c.fillStyle = 'rgba(0,0,0,.08)'; c.fillRect(x, y + 79, w, 1);
+  // scrolling content under the fixed header
+  const vy = area.y + STICKY, vh = area.h - STICKY;
+  c.drawImage(page.canvas, 0, scroll * dpr, page.canvas.width, vh * dpr, area.x, vy, area.w, vh);
+  drawSticky(c, area.x, area.y, area.w);
+  // scrollbar
+  const th = Math.max(30, vh * vh / page.h), ty = vy + (vh - th) * (maxScroll ? scroll / maxScroll : 0);
+  c.beginPath(); c.roundRect(x + w - 9, ty + 2, 5, th - 4, 3); c.fillStyle = 'rgba(0,0,0,.28)'; c.fill();
+  c.restore();
+}
+
+/* ---------------- Selection ---------------- */
+const pt = (e) => ({ x: e.clientX, y: e.clientY });
+const inR = (p, r) => r && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+const norm = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) });
+function clampToArea(r) {
+  const x = Math.max(r.x, area.x), y = Math.max(r.y, area.y);
+  const x2 = Math.min(r.x + r.w, area.x + area.w), y2 = Math.min(r.y + r.h, area.y + area.h);
+  // the selection must reach at least 40 px into the part that scrolls
+  if (x2 - x < 40 || y2 - (area.y + STICKY) < 40) return null;
+  return { x: Math.round(x), y: Math.round(y), w: Math.round(x2 - x), h: Math.round(y2 - y) };
+}
+function resetSelect() {
+  phase = 'select'; sel = null; start = null; main = null; orphans = []; ended = false;
+  setAuto(false);
+  $('#hint').hidden = false; $('#bar').hidden = true; $('#preview').hidden = true;
+  cv.style.cursor = 'crosshair';
+}
+function begin(r, fromTool) {
+  const c = clampToArea(r);
+  if (!c) {
+    if (fromTool) UI.toast('That area does not scroll — using the whole page instead', { icon: 'info' });
+    else { UI.toast('Nothing scrolls there — pick an area inside a scrollable window', { icon: 'warn' }); sel = null; return; }
+  }
+  sel = c || { ...area };
+  phase = 'capture';
+  if (!main) { const f = frame(); main = [f[0], f[1]]; orphans = []; }
+  $('#hint').hidden = true; $('#bar').hidden = false; $('#preview').hidden = false;
+  cv.style.cursor = 'default';
+  layout();
+  if (fromTool) UI.toast('Screens unfrozen — scroll the page to capture more', { icon: 'scroll' });
+}
+
+/* ---------------- Stitching ---------------- */
+// The selection splits into a fixed part (the page's header, kept once at the top)
+// and a scrolling part. frame() is the page rows the scrolling part shows right now.
+function parts() {
+  const vy = area.y + STICKY;
+  const fixedH = Math.max(0, Math.min(sel.y + sel.h, vy) - sel.y);
+  const sy = Math.max(sel.y, vy), sh = sel.y + sel.h - sy;
+  return { fixedH, sy, sh, vy };
+}
+function frame() { const p = parts(); const a = p.sy - p.vy + scroll; return [a, a + p.sh]; }
+function grab() {
+  const [a, b] = frame();
+  if (a <= main[1] - MIN_OVERLAP && b >= main[0] + MIN_OVERLAP) {
+    main = [Math.min(main[0], a), Math.max(main[1], b)];
+    if ((main[1] - main[0] + parts().fixedH) * dpr > MAX_H) { main[1] = main[0] + MAX_H / dpr - parts().fixedH; if (auto) { setAuto(false); UI.toast('Reached the 20,000 px limit', { icon: 'info' }); } }
+  } else {
+    orphans.push([a, b]);
+  }
+  // merge orphans with each other and with the main image once they connect
+  orphans.sort((p, q) => p[0] - q[0]);
+  const keep = [];
+  for (const o of orphans) {
+    if (o[0] <= main[1] - MIN_OVERLAP && o[1] >= main[0] + MIN_OVERLAP) { main = [Math.min(main[0], o[0]), Math.max(main[1], o[1])]; continue; }
+    const last = keep[keep.length - 1];
+    if (last && o[0] <= last[1]) last[1] = Math.max(last[1], o[1]); else keep.push([...o]);
+  }
+  orphans = keep.filter((o) => !(o[0] >= main[0] && o[1] <= main[1]));
+}
+function outSize() { const p = parts(); return { w: Math.round(sel.w * dpr), h: Math.round((p.fixedH + main[1] - main[0]) * dpr) }; }
+function stitched(scale = 1) {
+  const p = parts(), s = outSize();
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(s.w * scale)); c.height = Math.max(1, Math.round(s.h * scale));
+  const x = c.getContext('2d');
+  const k = dpr * scale, ox = sel.x - area.x;
+  if (p.fixedH) {
+    x.save(); x.scale(k, k); x.translate(-ox, -(sel.y - area.y));
+    x.beginPath(); x.rect(ox, sel.y - area.y, sel.w, p.fixedH); x.clip();
+    drawSticky(x, 0, 0, area.w); x.restore();
+  }
+  x.drawImage(page.canvas, ox * dpr, main[0] * dpr, sel.w * dpr, (main[1] - main[0]) * dpr, 0, p.fixedH * k, sel.w * k, (main[1] - main[0]) * k);
+  return c;
+}
+
+/* ---------------- Live preview + status ---------------- */
+function layout() {
+  const pv = $('#preview'), bar = $('#bar');
+  const m = 12, pw = pv.offsetWidth || 156;
+  const left = sel.x - pw - m >= 8 ? sel.x - pw - m : sel.x + sel.w + m <= W - pw - 8 ? sel.x + sel.w + m : 8;
+  const ptop = Math.max(8, sel.y);
+  pv.style.left = left + 'px';
+  pv.style.top = ptop + 'px';
+  const bw = bar.offsetWidth, bh = bar.offsetHeight;
+  let top = sel.y + sel.h + m;
+  if (top + bh > H - 8) top = Math.max(8, sel.y - bh - m);
+  if (top < sel.y + sel.h && top + bh > sel.y) top = sel.y + sel.h - bh - m;
+  const bl = Math.max(8, Math.min(W - bw - 8, sel.x + sel.w / 2 - bw / 2));
+  bar.style.left = bl + 'px';
+  bar.style.top = top + 'px';
+  // keep the preview clear of the toolbar when they line up
+  const under = left < bl + bw && left + pw > bl && top > ptop;
+  stripMax = Math.max(80, (under ? top - 10 : H - 8) - ptop - 84);
+}
+function renderPreview() {
+  const p = parts();
+  const lo = Math.min(main[0], ...orphans.map((o) => o[0])), hi = Math.max(main[1], ...orphans.map((o) => o[1]));
+  const span = p.fixedH + hi - lo;
+  const cssW = 136, maxH = stripMax;
+  const k = Math.min(cssW / sel.w, maxH / span);
+  const pc = $('#pv'), w = Math.round(sel.w * k), h = Math.round(span * k);
+  pc.style.width = w + 'px'; pc.style.height = h + 'px'; pc.style.margin = '0 auto';
+  pc.width = Math.round(w * dpr); pc.height = Math.round(h * dpr);
+  const c = pc.getContext('2d');
+  c.setTransform(dpr * k, 0, 0, dpr * k, 0, 0);
+  const ox = sel.x - area.x, at = (a) => p.fixedH + a - lo;
+  if (p.fixedH) { c.save(); c.beginPath(); c.rect(0, 0, sel.w, p.fixedH); c.clip(); c.translate(-ox, -(sel.y - area.y)); drawSticky(c, 0, 0, area.w); c.restore(); }
+  const blit = (a, b) => c.drawImage(page.canvas, ox * dpr, a * dpr, sel.w * dpr, (b - a) * dpr, 0, at(a), sel.w, b - a);
+  blit(main[0], main[1]);
+  for (const o of orphans) blit(o[0], o[1]);
+  // gaps
+  const segs = [main, ...orphans].sort((x, y) => x[0] - y[0]);
+  for (let i = 1; i < segs.length; i++) {
+    const g0 = segs[i - 1][1], g1 = segs[i][0];
+    if (g1 <= g0) continue;
+    c.fillStyle = 'rgba(255,77,94,.22)'; c.fillRect(0, at(g0), sel.w, g1 - g0);
+    c.strokeStyle = '#ff4d5e'; c.lineWidth = 2 / k; c.setLineDash([5 / k, 4 / k]);
+    c.strokeRect(0, at(g0), sel.w, g1 - g0); c.setLineDash([]);
+  }
+  for (const o of orphans) { c.fillStyle = 'rgba(13,14,18,.55)'; c.fillRect(0, at(o[0]), sel.w, o[1] - o[0]); }
+  // what the selection shows right now
+  const [a, b] = frame();
+  c.strokeStyle = '#a99dff'; c.lineWidth = 2.5 / k;
+  c.strokeRect(1 / k, at(a) + 1 / k, sel.w - 2 / k, b - a - 2 / k);
+  const s = outSize();
+  $('#pvSize').innerHTML = `${s.w} × ${s.h.toLocaleString('en')}<small>${(s.h / s.w).toFixed(1)}× taller than wide</small>`;
+  $('#pvPct').textContent = Math.round(100 * (main[1] - main[0]) / page.h) + '%';
+}
+function renderStatus() {
+  const st = $('#status'), t = $('#statusText');
+  st.className = 'status';
+  const s = outSize();
+  if (orphans.length) { st.classList.add('gap'); t.innerHTML = '<b>Gap</b> — scrolled too fast. Scroll back up slowly to fill it'; }
+  else if (ended && main[1] >= page.h - 1) { st.classList.add('done'); t.innerHTML = `<b>Reached the end</b> · ${s.h.toLocaleString('en')} px`; }
+  else if (auto) { st.classList.add('live'); t.innerHTML = `Auto-scrolling… <b>${s.h.toLocaleString('en')} px</b>`; }
+  else if (main[1] - main[0] > parts().sh + 1) { st.classList.add('live'); t.innerHTML = `Capturing · <b>${s.h.toLocaleString('en')} px</b> — keep scrolling`; }
+  else t.innerHTML = 'Scroll the page to capture more';
+}
+
+/* ---------------- Rendering ---------------- */
+function tag(text, x, y) {
+  ctx.font = `600 11px ${SANS}`;
+  const w = ctx.measureText(text).width + 14;
+  ctx.fillStyle = 'rgba(10,11,15,.88)';
+  ctx.beginPath(); ctx.roundRect(x, y, w, 21, 5); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.fillText(text, x + 7, y + 14.5);
+}
+function dimOutside(r, alpha) {
+  ctx.beginPath(); ctx.rect(0, 0, W, H);
+  if (r) ctx.rect(r.x, r.y, r.w, r.h);
+  ctx.fillStyle = `rgba(6,8,14,${alpha})`; ctx.fill('evenodd');
+}
+function draw(now) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(desk, 0, 0);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.textBaseline = 'alphabetic';
+  drawBrowser(ctx);
+  if (phase === 'select') {
+    const r = sel || (hover ? area : null);
+    dimOutside(r, 0.5);
+    if (r) {
+      ctx.strokeStyle = '#a99dff'; ctx.lineWidth = 2;
+      if (!sel) ctx.setLineDash([6, 5]);
+      ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.setLineDash([]);
+      tag(sel ? `${Math.round(r.w * dpr)} × ${Math.round(r.h * dpr)}` : `Scroll area · ${win.title.replace('Release notes', 'Changelog')}`, r.x, r.y > 30 ? r.y - 27 : r.y + 6);
+    }
+    if (mouse && !sel) {
+      ctx.strokeStyle = 'rgba(169,157,255,.45)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(0, mouse.y); ctx.lineTo(W, mouse.y); ctx.moveTo(mouse.x, 0); ctx.lineTo(mouse.x, H); ctx.stroke();
+    }
+    return;
+  }
+  dimOutside(sel, 0.45);
+  const p = parts();
+  // fixed header inside the selection: kept once, marked so it's clear it won't repeat
+  if (p.fixedH) {
+    ctx.fillStyle = 'rgba(124,108,255,.10)'; ctx.fillRect(sel.x, sel.y, sel.w, p.fixedH);
+    ctx.strokeStyle = 'rgba(169,157,255,.7)'; ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(sel.x, p.sy + 0.5); ctx.lineTo(sel.x + sel.w, p.sy + 0.5); ctx.stroke(); ctx.setLineDash([]);
+  }
+  // marching outline while frames are being grabbed
+  ctx.lineWidth = 2; ctx.strokeStyle = orphans.length ? '#ff4d5e' : '#a99dff';
+  ctx.setLineDash([8, 6]); ctx.lineDashOffset = -(now / 40) % 14;
+  ctx.strokeRect(sel.x - 1, sel.y - 1, sel.w + 2, sel.h + 2); ctx.setLineDash([]); ctx.lineDashOffset = 0;
+  const s = outSize();
+  const label = `${s.w} × ${s.h.toLocaleString('en')}` + (p.fixedH ? '  ·  header kept once' : '');
+  tag(label, sel.x, sel.y > 30 ? sel.y - 27 : sel.y + 6);
+}
+
+/* ---------------- Loop ---------------- */
+let lastT = performance.now();
+function tick(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+  if (phase === 'capture') {
+    if (auto) {
+      target = Math.min(maxScroll, target + 520 * dt);
+      if (target >= maxScroll) { setAuto(false); ended = true; UI.toast('Reached the end of the page'); }
+    }
+    const d = target - scroll;
+    scroll = Math.abs(d) < 0.5 ? target : scroll + d * Math.min(1, dt * 14);
+    if (now - lastSample >= SAMPLE_MS) { lastSample = now; grab(); if (scroll >= maxScroll) ended = true; }
+    renderStatus(); layout(); renderPreview();
+  } else {
+    const d = target - scroll;
+    scroll = Math.abs(d) < 0.5 ? target : scroll + d * Math.min(1, dt * 14);
+  }
+  draw(now);
+  requestAnimationFrame(tick);
+}
+
+/* ---------------- Input ---------------- */
+cv.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || phase !== 'select') return;
+  start = pt(e); sel = null;
+});
+addEventListener('pointermove', (e) => {
+  const p = pt(e); mouse = p;
+  if (phase !== 'select') return;
+  if (start) sel = norm(start, p);
+  else hover = inR(p, win);
+});
+addEventListener('pointerup', () => {
+  if (phase !== 'select' || !start) return;
+  start = null;
+  if (!sel || sel.w < 6 || sel.h < 6) sel = hover ? { ...area } : null;
+  if (sel) begin(sel); else UI.toast('Nothing scrolls there — pick an area inside a scrollable window', { icon: 'warn' });
+});
+// The overlay is click-through while capturing: the wheel reaches the app under it.
+addEventListener('wheel', (e) => {
+  if (!inR(pt(e), win)) return;
+  e.preventDefault();
+  if (auto) setAuto(false);
+  target = Math.max(0, Math.min(maxScroll, target + e.deltaY * (e.deltaMode === 1 ? 40 : 1)));
+}, { passive: false });
+
+function scrollBy(dy) { if (auto) setAuto(false); target = Math.max(0, Math.min(maxScroll, target + dy)); }
+
+$('#bar').addEventListener('click', (e) => {
+  const a = e.target.closest('[data-a]')?.dataset.a;
+  if (a === 'auto') { if (!auto && scroll >= maxScroll) { UI.toast('Already at the end of the page', { icon: 'info' }); return; } setAuto(!auto); }
+  else if (a === 'restart') { const f = frame(); main = [f[0], f[1]]; orphans = []; ended = false; setAuto(false); UI.toast('Started over from this point', { icon: 'restart' }); }
+  else if (a === 'done') done();
+  else if (a === 'save') save();
+  else if (a === 'editor') openEditor();
+  else if (a === 'close') { setAuto(false); resetSelect(); }
+});
+
+addEventListener('keydown', (e) => {
+  const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (e.key === 'Escape') {
+    if (phase === 'capture') { setAuto(false); return resetSelect(); }
+    location.href = '01-capture-menu.html';
+    return;
+  }
+  if (phase !== 'capture') return;
+  const vh = area.h - STICKY;
+  // scroll keys pass through to the app
+  if (e.key === 'ArrowDown') { e.preventDefault(); scrollBy(60); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); scrollBy(-60); }
+  else if (e.key === 'PageDown' || (e.key === ' ' && !e.shiftKey)) { e.preventDefault(); scrollBy(vh * 0.85); }
+  else if (e.key === 'PageUp' || (e.key === ' ' && e.shiftKey)) { e.preventDefault(); scrollBy(-vh * 0.85); }
+  // Home/End jump without animating, like most apps: the frames in between are never seen
+  else if (e.key === 'End') { e.preventDefault(); if (auto) setAuto(false); scroll = target = maxScroll; }
+  else if (e.key === 'Home') { e.preventDefault(); if (auto) setAuto(false); scroll = target = 0; }
+  else if (e.key === 'Enter') { e.preventDefault(); done(); }
+  else if (mod && k === 'c') { e.preventDefault(); copy(); }
+  else if (mod && k === 's') { e.preventDefault(); save(); }
+  else if (mod && k === 'e') { e.preventDefault(); openEditor(); }
+});
+
+/* ---------------- Output ---------------- */
+function thumbOf(c, max = 900) {
+  const k = Math.min(1, max / Math.max(c.width, c.height));
+  const t = document.createElement('canvas');
+  t.width = Math.round(c.width * k); t.height = Math.round(c.height * k);
+  t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
+  return t.toDataURL('image/jpeg', 0.85);
+}
+function finish() {
+  setAuto(false);
+  const c = stitched();
+  if (orphans.length) UI.toast('The part after the gap was left out', { icon: 'warn' });
+  return c;
+}
+function handoff(c) {
+  UI.stash('recap:last', { kind: 'shot', src: thumbOf(c), w: c.width, h: c.height, name: `Screenshot ${UI.stamp()}.png` });
+  setTimeout(() => { location.href = '05-quick-access.html?new=shot'; }, 1300);
+}
+// Done / Enter: what Settings › Capture › Enter key does (Copy by default), as in 02.
+async function done() {
+  const act = UI.enterAction();
+  if (act.copy && act.save) { await copy({ quiet: true }); save(); }
+  else if (act.save) save();
+  else copy();
+}
+async function copy({ quiet = false } = {}) {
+  const c = finish();
+  let ok = false;
+  try {
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    ok = true;
+  } catch { /* clipboard blocked on file:// — still a mockup */ }
+  setTimeout(() => UI.toast(ok ? `Copied ${c.width} × ${c.height} to clipboard` : `Copied ${c.width} × ${c.height} (clipboard blocked by browser)`), orphans.length ? 900 : 0);
+  if (!quiet) handoff(c);
+}
+function save() {
+  const c = finish();
+  const a = document.createElement('a');
+  a.download = `Screenshot ${UI.stamp()}.png`;
+  a.href = c.toDataURL('image/png');
+  a.click();
+  UI.toast(`Saved to ~/Pictures/Recap/${a.download}`, { icon: 'save' });
+  handoff(c);
+}
+function openEditor() {
+  const c = finish();
+  const ok = UI.stash('recap:edit', { src: c.toDataURL('image/png'), name: `Screenshot ${UI.stamp()}.png` })
+    || UI.stash('recap:edit', { src: thumbOf(c, 1600), name: `Screenshot ${UI.stamp()}.png` });
+  if (ok) location.href = '03-image-editor.html?from=capture';
+}
+
+addEventListener('resize', setup);
+setup();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

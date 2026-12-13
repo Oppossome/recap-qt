@@ -8,6 +8,7 @@ A screenshot, screen recording and annotation tool for Linux, built with Rust an
 
 - **Screenshot**: select a region, window or full screen, then annotate it in place with arrows, shapes, text, numbered steps, highlighter and pixelate.
 - **Record**: record an area of the screen with system audio and/or microphone.
+- **Scrolling capture**: scroll a page, chat or document (or let Auto-scroll do it) and get it as one tall image.
 - **Grab text**: OCR any text on screen (Tesseract).
 - **Pick colour**: a magnifier that copies the colour as HEX, RGB or HSL.
 - **Image editor**: crop, annotate and "beautify" captures with gradient backgrounds, padding, rounded corners and shadows.
@@ -146,6 +147,7 @@ Commands:
   (none), capture    freeze the screens and open the capture menu
   screenshot         go straight to region select
   record             go straight to recording area select
+  scroll             scrolling capture: pick an area, then scroll it
   text               grab text from a region
   colour             pick a colour
   history            show the history of past captures
@@ -177,6 +179,7 @@ The workspace is split into crates under [`crates/`](crates):
 | `recap-beautify` | Beautify maths: layout, gradients, shadow blur |
 | `recap-media` | Recording: audio capture, FFmpeg encoding |
 | `recap-ocr` | A small wrapper around Tesseract |
+| `recap-stitch` | Scrolling capture: joins overlapping frames into one tall image |
 
 Design mockups and the feature spec are in [`docs/01-design`](docs/01-design). The architecture notes are in [`docs/02-architecture`](docs/02-architecture).
 

@@ -132,7 +132,7 @@
 <main>
   <header><span class="logo"></span><h1>Recap — Architecture</h1></header>
   <p class="lede">How the Recap codebase is organised, and why. The <em>what</em> lives in <a href="../01-design/FEATURES.md">FEATURES.md</a> and the <a href="../01-design/index.html">HTML mockups</a>; this page is the <em>how</em>.</p>
-  <span class="status">● Proposal · 2026-12-02 · updated 2026-12-05 · open and decided questions in §10</span>
+  <span class="status">● Built through milestone 15 · updated 2026-12-12 · open and decided questions in §10</span>
 
   <!-- 01 -->
   <section id="goals">
@@ -140,9 +140,9 @@
     <p class="sub">Taken from the design sheets and <code>shell.nix</code>.</p>
     <div class="tbl"><table>
       <tr><th>Constraint</th><th>Source</th><th>Consequence</th></tr>
-      <tr><td>Linux desktop, Wayland first, X11 too</td><td><code>shell.nix</code> (qtwayland, portal, PipeWire); §10</td><td>On Wayland, capture goes through xdg-desktop-portal + PipeWire, or compositor protocols, with no direct framebuffer access. On X11 it reads the root window directly (§04 › X11).</td></tr>
+      <tr><td>Linux desktop, Wayland first, X11 too; Windows</td><td><code>shell.nix</code> (qtwayland, portal, PipeWire); §10; <a href="../03-windows/index.html">03-windows</a></td><td>On Wayland, capture goes through xdg-desktop-portal + PipeWire, KWin's own screenshot interface on KDE, or compositor protocols, with no direct framebuffer access. On X11 it reads the root window directly (§04 › X11). Windows has its own backends, covered on its own page.</td></tr>
       <tr><td>Rust + Qt 6</td><td><code>Cargo.toml</code>, <code>shell.nix</code></td><td>Logic in Rust, UI in QML, joined with <b>cxx-qt</b>.</td></tr>
-      <tr><td>Eight screens, three flows</td><td>FEATURES › User flows</td><td>One long-running process with an overlay state machine plus independent windows, not eight programs.</td></tr>
+      <tr><td>Nine screens, four flows</td><td>FEATURES › User flows</td><td>One long-running process with an overlay state machine plus independent windows, not nine programs.</td></tr>
       <tr><td>Annotation engine shared by 02 and 03</td><td>FEATURES › Annotation engine</td><td>Annotation model is its own crate, used by both screens.</td></tr>
       <tr><td>Shapes in image pixels, HiDPI-safe</td><td>FEATURES › Annotation › Output</td><td>All models use <b>device pixels</b>; QML (logical pixels) converts at the boundary.</td></tr>
       <tr><td>Frozen multi-monitor overlays</td><td>FEATURES › 01, Shared</td><td>A <code>FrozenDesktop</code> (one frame per output) is captured once and shared by 01, 02, OCR and colour pick.</td></tr>
@@ -152,7 +152,7 @@
       <tr><td>History of past captures, configurable size, drag-out</td><td>FEATURES › 08</td><td>A <code>HistoryStore</code> in <code>recap-core</code>: an index on disk plus thumbnails, fed by every finished capture.</td></tr>
       <tr><td>Shipped as a Nix package and a Flatpak</td><td>§09 › milestone 13</td><td>Runtime tools (ffmpeg, tesseract data) come with the package; anything that touches the desktop outside the portals has a sandboxed path (§04 › <a href="#packaging">Packaging</a>).</td></tr>
     </table></div>
-    <p class="muted">Non-goals for v1: Windows/macOS, cloud upload. The daemon has a tray icon (§02 › <a href="#tray">System tray icon</a>); it only starts existing commands.</p>
+    <p class="muted">Non-goals for v1: macOS, cloud upload. Windows is supported (<a href="../03-windows/index.html">docs/03-windows</a>); this page describes Linux and points there where Windows differs. The daemon has a tray icon (§02 › <a href="#tray">System tray icon</a>); it only starts existing commands.</p>
   </section>
 
   <!-- 02 -->
@@ -162,7 +162,7 @@
     <div class="proc">
       <div class="col">
         <div class="node">Global shortcut<small>portal GlobalShortcuts</small></div>
-        <div class="node"><code>recap capture</code> / <code>record</code></div>
+        <div class="node"><code>recap capture</code> / <code>screenshot</code> / <code>record</code> / <code>text</code> / <code>colour</code> / <code>stop</code></div>
         <div class="node"><code>recap edit</code> / <code>trim &lt;file&gt;</code></div>
         <div class="node"><code>recap settings [section]</code></div>
         <div class="node"><code>recap history</code></div>
@@ -189,7 +189,7 @@
       </div>
       <div class="arrow">→</div>
       <div class="col">
-        <div class="node hi"><b>tray.rs</b><small>StatusNotifierItem + dbusmenu on the daemon's zbus connection</small></div>
+        <div class="node hi"><b>tray/</b><small>StatusNotifierItem + dbusmenu on the daemon's zbus connection</small></div>
       </div>
       <div class="arrow">→</div>
       <div class="col">
@@ -218,8 +218,9 @@
       <tr><td>Middle click (<code>SecondaryActivate</code>)</td><td><code>History</code></td><td></td></tr>
       <tr><td>Menu › Capture…</td><td><code>Capture(None)</code></td><td>The Capture menu (01), the first item</td></tr>
       <tr><td>Menu › Screenshot / Record / Grab text / Pick colour</td><td><code>Capture(Some(mode))</code></td><td>Shortcut shown as the item's <code>shortcut</code> property, from <code>settings.shortcuts</code></td></tr>
+      <tr><td>Menu › Scrolling capture</td><td><code>Capture(Some(Mode::Scroll))</code></td><td>After Screenshot (§04 › <a href="#scrolling">Scrolling capture</a>)</td></tr>
       <tr><td>Menu › History</td><td><code>History</code></td><td></td></tr>
-      <tr><td>Menu › Stop recording</td><td><code>StopRecording</code>: the control bar's Stop. Also <code>recap stop</code> and D-Bus <code>StopRecording</code></td><td>Only while recording; replaces the five capture items</td></tr>
+      <tr><td>Menu › Stop recording</td><td><code>StopRecording</code>: the control bar's Stop. Also <code>recap stop</code> and D-Bus <code>StopRecording</code></td><td>Only while recording; replaces the six capture items</td></tr>
       <tr><td>Menu › Settings…</td><td><code>Settings(None)</code></td><td></td></tr>
       <tr><td>Menu › Quit Recap</td><td><code>Quit</code></td><td>Same as <code>recap quit</code></td></tr>
     </table></div>
@@ -260,21 +261,29 @@
 │   ├── recap-capture/         <span class="c"># screen freeze, window list, live screencast (backends)</span>
 │   ├── recap-media/           <span class="c"># recording, audio levels, trim/export, GIF, thumbnails (ffmpeg)</span>
 │   ├── recap-ocr/             <span class="c"># Tesseract wrapper</span>
+│   ├── recap-stitch/          <span class="c"># scrolling capture (09): frame matching, fixed headers, gaps, preview</span>
 │   └── recap-app/             <span class="c"># the binary: cxx-qt bridges, AppController, D-Bus, QML</span>
 │       ├── src/
 │       │   ├── lib.rs         <span class="c"># daemon start (`recap::run`), APP_ID; a library so tests/ links the bridges</span>
 │       │   ├── main.rs        <span class="c"># calls recap::run</span>
 │       │   ├── command.rs     <span class="c"># Command and Mode: what Recap can be asked to do, spelled per surface (CLI, D-Bus, QML, shortcuts)</span>
 │       │   ├── daemon.rs      <span class="c"># the org.recap.Recap1 D-Bus service and the CLI client that calls it</span>
+│       │   ├── context.rs     <span class="c"># AppContext: settings, history, capture backend, window source, Tokio runtime</span>
 │       │   ├── captures.rs    <span class="c"># where a finished capture goes: clipboard, file, Quick access, History</span>
 │       │   ├── controller.rs  <span class="c"># AppController: overlay state machine, Quick access, History sheet</span>
-│       │   ├── shortcuts/     <span class="c"># binds global shortcuts from settings (portal, compositor, X11)</span>
-│       │   ├── x11_keys.rs    <span class="c"># X11 without the portal: XGrabKey on the root window</span>
+│       │   ├── recording.rs   <span class="c"># RecordSession: the recording overlay's phases (pure logic)</span>
+│       │   ├── scrolling.rs   <span class="c"># ScrollSession: the scrolling capture's phases, Auto-scroll pacing (pure logic)</span>
+│       │   ├── scroll_worker.rs <span class="c"># the stitching thread: frames in, status and preview out</span>
+│       │   ├── live_select.rs <span class="c"># choosing an area on the live screens (recording and scrolling capture)</span>
+│       │   ├── shortcuts/     <span class="c"># binds global shortcuts from settings (portal, compositor, X11; win32.rs)</span>
+│       │   │   └── x11_keys.rs    <span class="c"># X11 without the portal: XGrabKey on the root window</span>
 │       │   ├── autostart.rs   <span class="c"># writes/removes the autostart entry (Background portal in a Flatpak)</span>
 │       │   ├── install.rs     <span class="c"># how Recap was installed: Flatpak, packaged, dev</span>
-│       │   ├── tray/          <span class="c"># StatusNotifierItem + dbusmenu on the daemon's zbus connection</span>
+│       │   ├── tray/          <span class="c"># StatusNotifierItem + dbusmenu on the daemon's zbus connection (win32.rs: Windows)</span>
 │       │   ├── bridge/        <span class="c"># overlay singletons + per-window session QObjects; windows.rs: WindowRegistry</span>
-│       │   └── qt_painter.rs  <span class="c"># QPainter impl of recap_annotate::Painter</span>
+│       │   ├── qt_painter.rs  <span class="c"># QPainter impl of recap_annotate::Painter</span>
+│       │   └── *_win32.rs     <span class="c"># Windows counterparts (docs/03-windows §08)</span>
+│       ├── cpp/               <span class="c"># native.cpp + native_linux.cpp / native_win32.cpp: layer shell, X11, window flags</span>
 │       └── qml/
 │           ├── theme/         <span class="c"># Theme.qml: colours per mode, tokens, fonts</span>
 │           ├── components/    <span class="c"># Toast, Icon, Btn, Seg, Select, SizeLabel, HintBar, DimMask,</span>
@@ -287,6 +296,7 @@
 │           ├── trimmer/       <span class="c"># TrimmerWindow, Timeline, TrimPanel, ExportDialog (06)</span>
 │           ├── settings/      <span class="c"># SettingsWindow, SettingsSection, SettingsRow, KeyRecorder (07)</span>
 │           ├── history/       <span class="c"># HistorySheet (08)</span>
+│           ├── scroll/        <span class="c"># ScrollMode, ScrollToolbar, ScrollPreviewPanel (09)</span>
 │           ├── pins/          <span class="c"># PinnedWindow, PinBody, PinDragLayer</span>
 │           └── dev/           <span class="c"># GrabScene: the `--grab` scenes CI renders</span>
 ├── assets/icons/              <span class="c"># SVGs ported from docs/01-design/ui.js</span>
@@ -294,23 +304,25 @@
 ├── nix/                       <span class="c"># package.nix (the derivation), deps.nix (shared with shell.nix), NixOS + Home Manager modules</span>
 ├── default.nix, flake.nix     <span class="c"># wrappers around nix/package.nix</span>
 ├── docs/
+│   ├── 00-screenshots/        <span class="c"># the real app, for the metainfo and README</span>
 │   ├── 01-design/             <span class="c"># mockups + FEATURES.md (reference)</span>
-│   └── 02-architecture/       <span class="c"># this page</span>
+│   ├── 02-architecture/       <span class="c"># this page</span>
+│   └── 03-windows/            <span class="c"># the Windows port</span>
 └── shell.nix</pre>
 
     <h3>Crate dependency graph</h3>
     <div class="graph">
-      <svg viewBox="0 0 880 230" role="img" aria-label="recap-app depends on all six crates; each of those depends only on recap-core">
+      <svg viewBox="0 0 880 230" role="img" aria-label="recap-app depends on all six crates; each of those depends only on recap-core.">
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#646b7a"/></marker>
         </defs>
         <g stroke="#646b7a" stroke-width="1.4" fill="none" marker-end="url(#ah)">
           <!-- app → middle row -->
-          <path d="M440,48 L90,92"/><path d="M440,48 L265,92"/><path d="M440,48 L440,92"/>
-          <path d="M440,48 L615,92"/><path d="M440,48 L790,92"/>
+          <path d="M440,48 L85,92"/><path d="M440,48 L226,92"/><path d="M440,48 L367,92"/>
+          <path d="M440,48 L508,92"/><path d="M440,48 L649,92"/><path d="M440,48 L790,92"/>
           <!-- middle row → core -->
-          <path d="M90,128 L410,178"/><path d="M265,128 L425,178"/><path d="M440,128 L440,178"/>
-          <path d="M615,128 L455,178"/><path d="M790,128 L470,178"/>
+          <path d="M85,128 L405,178"/><path d="M226,128 L418,178"/><path d="M367,128 L432,178"/>
+          <path d="M508,128 L448,178"/><path d="M649,128 L462,178"/><path d="M790,128 L475,178"/>
         </g>
         <g>
           <rect x="360" y="12" width="160" height="36" rx="9" fill="rgba(124,108,255,.18)" stroke="rgba(124,108,255,.6)"/>
@@ -318,13 +330,15 @@
           <text x="530" y="35" class="lbl">only crate that links Qt</text>
         </g>
         <g fill="#1c1f28" stroke="rgba(255,255,255,.13)">
-          <rect x="25" y="92" width="130" height="36" rx="9"/><rect x="200" y="92" width="130" height="36" rx="9"/>
-          <rect x="375" y="92" width="130" height="36" rx="9"/><rect x="550" y="92" width="130" height="36" rx="9"/>
-          <rect x="725" y="92" width="130" height="36" rx="9"/>
+          <rect x="25" y="92" width="120" height="36" rx="9"/><rect x="166" y="92" width="120" height="36" rx="9"/>
+          <rect x="307" y="92" width="120" height="36" rx="9"/><rect x="448" y="92" width="120" height="36" rx="9"/>
+          <rect x="589" y="92" width="120" height="36" rx="9"/>
+          <rect x="730" y="92" width="120" height="36" rx="9"/>
         </g>
         <g text-anchor="middle">
-          <text x="90" y="115">annotate</text><text x="265" y="115">beautify</text><text x="440" y="115">capture</text>
-          <text x="615" y="115">media</text><text x="790" y="115">ocr</text>
+          <text x="85" y="115">annotate</text><text x="226" y="115">beautify</text><text x="367" y="115">capture</text>
+          <text x="508" y="115">media</text><text x="649" y="115">ocr</text><text x="790" y="115">stitch</text>
+          <text x="790" y="145" class="lbl">scrolling capture (09)</text>
         </g>
         <g>
           <rect x="360" y="180" width="160" height="36" rx="9" fill="rgba(61,220,151,.12)" stroke="rgba(61,220,151,.5)"/>
@@ -341,11 +355,12 @@
       <tr><td><a href="../01-design/01-capture-menu.html">01-capture-menu</a></td><td><code>qml/capture/</code></td><td><code>bridge/overlay.rs</code> · <code>Overlay</code> singleton</td><td>capture, ocr, core::settings</td></tr>
       <tr><td><a href="../01-design/02-capture-tool.html">02-capture-tool</a></td><td><code>qml/screenshot/</code></td><td><code>bridge/overlay.rs</code></td><td>annotate, capture (window list)</td></tr>
       <tr><td><a href="../01-design/03-image-editor.html">03-image-editor</a></td><td><code>qml/editor/</code></td><td><code>bridge/editor_session.rs</code> · <code>EditorSession</code>, one per window</td><td>annotate, beautify</td></tr>
-      <tr><td><a href="../01-design/04-recording.html">04-recording</a></td><td><code>qml/recording/</code></td><td><code>bridge/overlay.rs</code> (recording phases in <code>recording.rs</code>)</td><td>capture (screencast), media</td></tr>
+      <tr><td><a href="../01-design/04-recording.html">04-recording</a></td><td><code>qml/recording/</code></td><td><code>bridge/overlay.rs</code> + <code>overlay_record.rs</code> (recording phases in <code>recording.rs</code>)</td><td>capture (screencast), media</td></tr>
       <tr><td><a href="../01-design/05-quick-access.html">05-quick-access</a></td><td><code>qml/quickaccess/</code> + <code>components/CaptureCard</code></td><td><code>bridge/quick_access.rs</code></td><td>media (GIF), core</td></tr>
       <tr><td><a href="../01-design/06-video-trimmer.html">06-video-trimmer</a></td><td><code>qml/trimmer/</code></td><td><code>bridge/trimmer.rs</code> · <code>TrimmerSession</code>, one per window</td><td>media</td></tr>
       <tr><td><a href="../01-design/07-settings.html">07-settings</a></td><td><code>qml/settings/</code></td><td><code>bridge/settings.rs</code> · <code>AppSettings</code> singleton</td><td>core::settings, media (mic list), ocr (languages)</td></tr>
       <tr><td><a href="../01-design/08-history.html">08-history</a></td><td><code>qml/history/</code> + <code>components/CaptureCard</code></td><td><code>bridge/history.rs</code> · <code>History</code> singleton</td><td>core::history, media (thumbnails, GIF)</td></tr>
+      <tr><td><a href="../01-design/09-scrolling-capture.html">09-scrolling-capture</a></td><td><code>qml/scroll/</code></td><td><code>bridge/overlay.rs</code> + <code>overlay_scroll.rs</code> (phases in <code>scrolling.rs</code>, thread in <code>scroll_worker.rs</code>) · <code>bridge/scroll_preview.rs</code></td><td>capture (screencast), stitch</td></tr>
       <tr><td><code>annotate.js</code></td><td><code>components/AnnotationCanvas</code></td><td><code>bridge/annotation_canvas.rs</code></td><td>annotate</td></tr>
       <tr><td><code>ui.js</code>, <code>shared.css</code></td><td><code>theme/</code>, <code>components/</code></td><td>—</td><td>—</td></tr>
       <tr><td><code>shared.css</code> › <code>.cap</code>, <code>.gifpop</code></td><td><code>components/CaptureCard</code>, <code>components/GifPopover</code></td><td>—</td><td>media (GIF jobs)</td></tr>
@@ -396,8 +411,8 @@
         <ul>
           <li><code>freeze()</code> → 01, 02, OCR, colour pick</li>
           <li><code>WindowSource</code> → snapping: Sway, Hyprland, KWin, or none; the x11 backend lists EWMH windows itself (§04 › Window snapping)</li>
-          <li><code>screencast(region)</code> → 04</li>
-          <li>Backends picked at startup by probing: kwin, portal, x11, test (table below)</li>
+          <li><code>screencast(region)</code> → 04, and 09 when built</li>
+          <li>Backends picked at startup by probing: kwin, portal, x11, win32, test (table below)</li>
         </ul>
       </div>
       <div class="card" style="--tint:#ff7a87">
@@ -431,8 +446,8 @@
           <li><code>shortcuts/</code>, <code>autostart.rs</code>: apply settings to the system (bind global shortcuts, write/remove the autostart entry)</li>
           <li><code>tray/</code>: the tray icon and menu (§02 › System tray icon). D-Bus only, no QObject; clicks become <code>Command</code>s via <code>bridge::daemon::deliver</code></li>
           <li><code>AppController</code>: overlay state machine (§05), owns the <code>FrozenDesktop</code>, the Quick access list and the History sheet (shown/hidden). Knows nothing about open Editors, Trimmers or Settings.</li>
-          <li><code>WindowRegistry</code>: creates and drops <code>EditorSession</code> / <code>TrimmerSession</code> windows (any number) and the single <code>SettingsSession</code> (§05)</li>
-          <li><code>AppContext</code>: the shared, read-mostly services every part gets an <code>Arc</code> of: settings, history, paths, capture backend, media job pool, Quick access sink</li>
+          <li><code>WindowRegistry</code>: creates and drops <code>EditorSession</code> / <code>TrimmerSession</code> windows (any number) and the single Settings window (§05)</li>
+          <li><code>AppContext</code> (<code>context.rs</code>): the shared, read-mostly services: settings, history, the capture backend, the window source and the Tokio runtime</li>
           <li><code>AnnotationCanvas</code>: <code>QQuickPaintedItem</code> drawing the base image + annotations via <code>QtPainter</code>; used by 02 and 03</li>
           <li><b>Overlays</b> (01, 02, 04, OCR, colour pick): one full-screen surface per output via <code>wlr-layer-shell</code> (LayerShellQt)</li>
           <li><b>Quick access, pinned images</b>: small layer-shell surfaces without keyboard focus. <b>History</b>: a bottom-centre layer-shell sheet with keyboard focus while open. <b>Editor, Trimmer, Settings</b>: normal windows</li>
@@ -455,19 +470,22 @@
     <span class="k">fn</span> name(&amp;self) -&gt; &amp;<span class="k">'static</span> <span class="t">str</span>;
     <span class="k">fn</span> freeze(&amp;self, screens: &amp;[<span class="t">ScreenLayout</span>]) -&gt; <span class="t">Result</span>&lt;<span class="t">Frozen</span>&gt;;  <span class="c">// 01, 02, OCR, colour pick: FrozenDesktop + windows seen then</span>
     <span class="k">fn</span> lists_windows(&amp;self) -&gt; <span class="t">bool</span>;          <span class="c">// freeze reports windows itself (test backend)</span>
-    <span class="k">fn</span> screencast(&amp;self, screens: &amp;[<span class="t">ScreenLayout</span>]) -&gt; <span class="t">Result</span>&lt;<span class="t">Box</span>&lt;<span class="k">dyn</span> <span class="t">Screencast</span>&gt;&gt;; <span class="c">// 04</span>
+    <span class="k">fn</span> screencast(&amp;self, screens: &amp;[<span class="t">ScreenLayout</span>]) -&gt; <span class="t">Result</span>&lt;<span class="t">Box</span>&lt;<span class="k">dyn</span> <span class="t">Screencast</span>&gt;&gt;; <span class="c">// 04 (and 09); default: Unsupported</span>
 }</pre>
     <div class="tbl"><table>
       <tr><th>Backend</th><th>Freeze</th><th>Windows</th><th>Screencast</th></tr>
       <tr><td><b>wlroots</b> (Sway, Hyprland…) · <i>not built yet</i></td><td><code>wlr-screencopy</code> / <code>ext-image-copy-capture</code></td><td>Sway / Hyprland IPC</td><td><code>wlr-screencopy</code> frames</td></tr>
-      <tr><td><b>portal</b> (GNOME, KDE, fallback)</td><td>Portal Screenshot</td><td>KWin script on KDE, Hyprland IPC on Hyprland, none on GNOME (§04 › Window snapping)</td><td>Portal ScreenCast + PipeWire</td></tr>
+      <tr><td><b>kwin</b> (KDE on Wayland)</td><td>KWin's <code>org.kde.KWin.ScreenShot2</code>: raw pixels over a pipe, one image per screen. KWin only serves an installed <code>.desktop</code> that lists the interface in <code>X-KDE-DBUS-Restricted-Interfaces</code> (<code>packaging/</code>); a dev build, the Flatpak or an older KWin is refused, and the backend then hands every freeze to the portal for the session</td><td>KWin script (§04 › Window snapping)</td><td>Portal ScreenCast + PipeWire</td></tr>
+      <tr><td><b>portal</b> (GNOME, Hyprland, fallback)</td><td>Portal Screenshot</td><td>Hyprland IPC on Hyprland, none on GNOME (§04 › Window snapping)</td><td>Portal ScreenCast + PipeWire</td></tr>
       <tr><td><b>x11</b> (any X11 session)</td><td>MIT-SHM <code>GetImage</code> of the root window</td><td>EWMH <code>_NET_CLIENT_LIST_STACKING</code>, listed during the freeze</td><td>MIT-SHM grab of the region per frame + XFixes cursor (§04 › X11)</td></tr>
+      <tr><td><b>win32</b> (Windows)</td><td>GDI <code>BitBlt</code> of the virtual desktop</td><td><code>EnumWindows</code> + DWM, listed during the freeze</td><td>Desktop Duplication (<a href="../03-windows/index.html">03-windows §04</a>)</td></tr>
+      <tr><td><b>test</b> (offscreen Qt, CI, <code>RECAP_BACKEND=test</code>)</td><td>A synthetic desktop</td><td>Its own fake windows</td><td>A moving test pattern</td></tr>
     </table></div>
     <p class="muted">When there are no windows (none frozen with the desktop, no window source) the UI skips snapping; a click selects the full screen, as FEATURES already specifies.</p>
 
     <h3 id="snapping">Window snapping</h3>
     <p>Wayland has no generic way to list windows, so each desktop gets its own <b>window source</b>. Where there is none (stock GNOME), snapping stays off. Decided in §10; Sway, Hyprland and KWin were built in milestone 12, EWMH with X11 in milestone 14.</p>
-<pre><span class="c">// recap-capture/src/windows/: separate from CaptureBackend, because the capture and the</span>
+<pre><span class="c">// recap-capture/src/window_list/: separate from CaptureBackend, because the capture and the</span>
 <span class="c">// window list come from different places (the portal captures on KDE, KWin lists windows).</span>
 <span class="k">pub trait</span> <span class="t">WindowSource</span>: <span class="t">Send</span> + <span class="t">Sync</span> {
     <span class="k">fn</span> name(&amp;self) -&gt; &amp;<span class="k">'static</span> <span class="t">str</span>;
@@ -485,7 +503,7 @@
       <tr><td>GNOME, others</td><td>none of the above</td><td>none: snapping off</td><td></td></tr>
     </table></div>
     <ul>
-      <li><b>One place for detection.</b> <code>recap_capture::windows::detect()</code> names the desktop; <code>shortcuts/</code> uses it too, to decide whether to bind keys in Sway or Hyprland.</li>
+      <li><b>One place for detection.</b> <code>recap_capture::session::desktop()</code> names the desktop; <code>shortcuts/</code> uses it too, to decide whether to bind keys in Sway or Hyprland.</li>
       <li><b>Sockets, not CLIs.</b> The list is read on every freeze, so Recap speaks the Sway and Hyprland IPC protocols itself instead of spawning <code>swaymsg</code> or <code>hyprctl</code>. <code>shortcuts/</code> keeps spawning them, because binding is rare.</li>
       <li><b>KWin script.</b> KWin has no window-list call, but it runs scripts. On each freeze the source:
         <ol>
@@ -512,7 +530,7 @@
     <h3 id="x11">X11</h3>
     <p>Wayland stays first, but Recap also runs in an X11 session (decided in §10; built in milestone 14). X11 has its own capture backend, with no portal and no permission dialogs, and native fallbacks wherever the app uses layer shell or the portal on Wayland.</p>
     <ul>
-      <li><b>Detection.</b> <code>recap_capture::x11::is_session</code>: Qt runs on the <code>xcb</code> platform, i.e. <code>DISPLAY</code> is set and either <code>QT_QPA_PLATFORM=xcb</code>, or no platform is asked for and <code>WAYLAND_DISPLAY</code> is unset. Any other <code>QT_QPA_PLATFORM</code> (offscreen tests) never touches the X server, and Xwayland is never used for capture. <code>probe</code> then picks <code>X11Backend</code> (the portal if the display cannot be opened); <code>RECAP_BACKEND=x11</code> forces it.</li>
+      <li><b>Detection.</b> <code>recap_capture::qt_platform()</code> is <code>QtPlatform::X11</code>: Qt runs on the <code>xcb</code> platform, i.e. <code>DISPLAY</code> is set and either <code>QT_QPA_PLATFORM=xcb</code>, or no platform is asked for and <code>WAYLAND_DISPLAY</code> is unset. Any other <code>QT_QPA_PLATFORM</code> (offscreen tests) never touches the X server, and Xwayland is never used for capture. <code>probe</code> then picks <code>X11Backend</code> (the portal if the display cannot be opened); <code>RECAP_BACKEND=x11</code> forces it.</li>
       <li><b>Library.</b> <code>x11rb</code> (pure Rust, features <code>shm</code>, <code>randr</code>, <code>xfixes</code>, <code>shape</code>) in <code>recap-capture</code>, and plain <code>x11rb</code> in <code>recap-app</code> for the key grabs. No C libraries are added. Qt 6.5+'s <code>xcb</code> plugin needs <code>xcb-util-cursor</code>; nixpkgs' <code>qtbase</code> and the KDE Flatpak runtime already bring it.</li>
       <li><b>Freeze.</b> One MIT-SHM <code>GetImage</code> of the root window (a SysV segment, kept for the session; plain <code>GetImage</code> when SHM is missing, e.g. over SSH or without <code>--share=ipc</code>), converted from BGRx to RGBA and cut per screen at the RandR 1.5 monitor of the same name (Qt names its screens after them; otherwise Qt's own placement: native origin, size × scale). Device pixels are X pixels. Recap needs 32-bit little-endian pixels, which every desktop has today; anything else falls back to the portal.</li>
       <li><b>Windows.</b> EWMH, so snapping works under any modern window manager (i3, XFCE, KWin on X11, Openbox…). The backend lists them itself during the freeze (<code>lists_windows</code>), already in root (device) pixels, so no <code>WindowSource</code> or <code>to_device</code> is involved:
@@ -523,7 +541,7 @@
         </ul>
       </li>
       <li><b>Screencast.</b> There is no stream to follow: each frame is grabbed when the recorder asks for it (<code>Screencast::latest</code>), MIT-SHM <code>GetImage</code> of just the recorded region, with the cursor from XFixes <code>GetCursorImage</code> blended in, because the portal stream includes the cursor too. So exactly as many frames are read as are written, at the recording frame rate, and <code>recorder.rs</code>, the pause clock and the export pipeline don't change. Audio stays on PipeWire, as on Wayland.</li>
-      <li><b>Overlays</b> (01, 02, 04, OCR, colour pick) <b>and History.</b> <code>setup_layer_fullscreen</code> in <code>native.cpp</code> has an X11 branch:
+      <li><b>Overlays</b> (01, 02, 04, OCR, colour pick) <b>and History.</b> <code>setup_layer_fullscreen</code> in <code>cpp/native_linux.cpp</code> has an X11 branch:
         <ul>
           <li>Frameless override-redirect windows (<code>Qt::X11BypassWindowManagerHint</code>) that stay on top at the screen's full geometry, so panels are covered. History, which picks the screen the user is at, moves to the pointer's screen before each show.</li>
           <li>The window manager gives them no keyboard focus, so <code>set_layer_keyboard</code> grabs the keyboard (<code>QWindow::setKeyboardGrabEnabled</code>) while they are shown and want it, and releases it on hide. Ungrabbing is per client, not per window, so only the window that holds the grab releases it. "Keyboard after a click" (the recording control bar) is no grab at all.</li>
@@ -659,7 +677,7 @@
 
 <span class="k">impl</span> <span class="t">SettingsStore</span> {
     <span class="k">fn</span> get(&amp;self) -&gt; <span class="t">Arc</span>&lt;<span class="t">Settings</span>&gt;;                                   <span class="c">// cheap snapshot</span>
-    <span class="k">fn</span> update(&amp;self, f: <span class="k">impl</span> <span class="t">FnOnce</span>(&amp;<span class="k">mut</span> <span class="t">Settings</span>)) -&gt; <span class="t">Result</span>&lt;(), <span class="t">Invalid</span>&gt;; <span class="c">// validate, then commit</span>
+    <span class="k">fn</span> update(&amp;self, f: <span class="k">impl</span> <span class="t">FnOnce</span>(&amp;<span class="k">mut</span> <span class="t">Settings</span>)) -&gt; <span class="t">Result</span>&lt;<span class="t">bool</span>, <span class="t">Invalid</span>&gt;; <span class="c">// validate, then commit; true if changed</span>
     <span class="k">fn</span> subscribe(&amp;self) -&gt; watch::<span class="t">Receiver</span>&lt;<span class="t">Arc</span>&lt;<span class="t">Settings</span>&gt;&gt;;
     <span class="k">fn</span> reset(&amp;self, section: <span class="t">Option</span>&lt;<span class="t">SettingsSection</span>&gt;);
 }</pre>
@@ -667,7 +685,7 @@
       <li><b>Validation lives in <code>recap-core</code></b>, not in QML: non-empty file-name patterns without <code>/</code>, at least one OCR language, no duplicate global shortcuts, JPG quality 50–100. The Settings window shows the same errors the store returns.</li>
       <li><b>Disk:</b> <code>$XDG_CONFIG_HOME/recap/settings.toml</code> with a <code>version</code> field. Writes are debounced (~300 ms) and atomic (temp file + rename). A missing or broken file loads defaults and shows a toast; broken files are kept as <code>settings.toml.bak</code>.</li>
       <li><b>When changes apply:</b> overlays and Quick access read the latest snapshot every time. Editor and Trimmer sessions copy their defaults once, at creation, so an open window never changes tool or colour under the user.</li>
-      <li><b>Side effects</b> are subscribers in <code>recap-app</code>: <code>shortcuts/</code> re-binds through the GlobalShortcuts portal (or compositor config on wlroots); <code>autostart.rs</code> writes or removes <code>~/.config/autostart/recap.desktop</code>. <code>tray.rs</code> registers or removes the tray icon (<code>general.tray_icon</code>) and rebuilds its menu when shortcuts change.</li>
+      <li><b>Side effects</b> are subscribers in <code>recap-app</code>: <code>shortcuts/</code> re-binds through the GlobalShortcuts portal, the compositor (Sway, Hyprland), or key grabs on X11; <code>autostart.rs</code> writes or removes <code>~/.config/autostart/recap.desktop</code>. <code>tray/</code> registers or removes the tray icon (<code>general.tray_icon</code>) and rebuilds its menu when shortcuts change.</li>
       <li><b>Lists the UI needs</b> come from the crates that own them: microphones from <code>recap-media</code> (PipeWire sources), installed languages from <code>recap-ocr</code>.</li>
       <li id="managed-settings"><b>Managed settings</b> (<code>settings::Managed</code>): a second, read-only layer for settings fixed by the system configuration, NixOS and Home Manager's <code>programs.recap.settings</code> (§04 › <a href="#packaging">Packaging</a>). Recap writes <code>settings.toml</code> itself, so a Nix-owned file in its place would be replaced at the first change. Instead Nix writes <code>recap/managed.toml</code>, keyed like <code>settings.toml</code>, which Recap only reads.
         <ul>
@@ -707,7 +725,7 @@
     owned: <span class="t">bool</span>,                    <span class="c">// true = copy lives in history/, deleted with the entry</span>
     size: <span class="t">PxSize</span>, bytes: <span class="t">u64</span>, duration: <span class="t">Option</span>&lt;<span class="t">Duration</span>&gt;,
     created: <span class="t">SystemTime</span>, pinned: <span class="t">bool</span>,
-    thumb: <span class="t">PathBuf</span>,                <span class="c">// small WebP, so the panel never decodes full files</span>
+    thumb: <span class="t">Option</span>&lt;<span class="t">PathBuf</span>&gt;,        <span class="c">// small PNG in thumbs/, so the panel never decodes full files</span>
 }</pre>
     <ul>
       <li><b>One owner of the order and the limit.</b> <code>add</code> appends and then prunes: oldest unpinned entries go first until the count fits <code>settings.history.limit</code>. A limit change from Settings prunes immediately.</li>
@@ -719,6 +737,92 @@
       <li><b>To GIF from History</b> uses the same <code>GifPopover</code> and media job pool as Quick access. The finished GIF goes through the normal add path: a new entry at the top of History and a Quick access card.</li>
       <li><b>Disk format:</b> <code>history.json</code> with a <code>version</code> field, written debounced and atomically like <code>settings.toml</code>. An unreadable index starts empty and is kept as <code>.bak</code>.</li>
     </ul>
+
+    <h3 id="scrolling">Scrolling capture (09)</h3>
+    <p>Built in milestone 15. The spec is <a href="../01-design/FEATURES.md">FEATURES › 09</a> and the <a href="../01-design/09-scrolling-capture.html">mockup</a>; this is how it fits the code. Recording (04) already has almost everything it needs: live frames of one region, area selection on live screens, an overlay that lets input through. What is new is the stitching, which goes into a pure-Rust crate, and sending scroll input to another app, for Auto-scroll.</p>
+    <div class="proc">
+      <div class="col">
+        <div class="node"><code>Screencast</code><small>set_crop(region) · latest() · no cursor</small></div>
+        <div class="node">Toolbar, preview<small>QML, the only parts that take input</small></div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="col">
+        <div class="node hi"><b>ScrollSession</b><small><code>scrolling.rs</code>, driven by <code>bridge/overlay.rs</code></small></div>
+        <div class="node hi"><b>Stitcher</b><small><code>recap-stitch</code>, on a thread of its own</small></div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="col">
+        <div class="node"><code>Capture::Image</code><small><code>captures.rs</code>: copy / save, Quick access, History</small></div>
+        <div class="node"><code>OpenRequest::Editor</code><small><kbd>Ctrl+E</kbd></small></div>
+      </div>
+    </div>
+
+    <h4>What is reused, what is new</h4>
+    <div class="tbl"><table>
+      <tr><th>Need</th><th>Reused</th><th>New</th></tr>
+      <tr><td>Live frames of the region</td><td><code>CaptureBackend::screencast</code>, <code>Screencast::set_crop</code> / <code>latest</code>, the cast-size mapping of <code>record_cast_ready</code></td><td>A cast option without the cursor. The cursor sits over the page and changes between frames, so it must not be stitched in (table below)</td></tr>
+      <tr><td>Area selection on live screens</td><td>Recording's Select phase, now shared as <code>LiveSelect</code> (<code>live_select.rs</code>): <code>RegionSelect</code> per screen, windows listed at the start (<code>AppController::windows</code>), one screen only</td><td>A click (or a drag under 40 px) takes the window under it; on the bare desktop it is refused (below)</td></tr>
+      <tr><td>Input reaches the app</td><td>Recording's input regions: layer-shell input region, SHAPE input shape on X11, the click-through overlay on Windows (<a href="../03-windows/index.html">03-windows §05</a>)</td><td>None: only the toolbar takes the pointer; the preview panel is for looking</td></tr>
+      <tr><td>Output</td><td><code>Capture::Image { path: None, frame }</code> through <code>captures.rs</code>, exactly as the capture tool hands one over: <i>Enter key does</i>, Quick access, History (kind Screenshot)</td><td>None: a stitched image is an ordinary screenshot</td></tr>
+      <tr><td>Starting</td><td><code>Command::Capture(Some(mode))</code>, shortcuts, CLI, D-Bus, tray</td><td><code>Mode::Scroll</code> (<code>recap scroll</code>); <code>ShortcutAction::ScrollingCapture</code> (<kbd>Super+Shift+S</kbd>); a tray item after Screenshot; <kbd>Ctrl+L</kbd> in the capture tool. The Capture menu's cards are a QML list, so it stays at four</td></tr>
+    </table></div>
+
+    <h4>Overlay and session</h4>
+    <ul>
+      <li><b>State:</b> <code>OverlayState::Scroll</code> holding a <code>ScrollSession</code> (<code>recap-app/src/scrolling.rs</code>, pure logic like <code>recording.rs</code>). Phases: <code>Starting</code> (asking for the cast) → <code>Select</code> → <code>Capturing</code> → <code>Finishing</code> (the image is being put together and handed to <code>captures.rs</code>).</li>
+      <li><b>From the capture tool</b> (<kbd>Ctrl+L</kbd>): the region chosen on the frozen screen goes with it, scaled to the cast's resolution. The cast starts, and the session goes from <code>Starting</code> to <code>Capturing</code> without <code>Select</code> (or to <code>Select</code> if that screen was not shared). The frozen desktop stays until the overlay closes, as when recording: the cast layout is worked out from it. A region that does not scroll is not replaced; after five seconds without movement a toast says "Nothing scrolls there".</li>
+      <li><b>Live screens:</b> like recording, Quick access and History stay hidden, and nothing else is frozen.</li>
+      <li><b>Keyboard:</b> while capturing, the app under the region must keep the keyboard so <kbd>↑</kbd> <kbd>PgDn</kbd> <kbd>Space</kbd> scroll it. The overlay therefore takes no keyboard focus, and the toolbar takes keys only after a click, like the recording control bar. <kbd>Enter</kbd>, <kbd>Esc</kbd> and <kbd>Ctrl+C</kbd> / <kbd>S</kbd> / <kbd>E</kbd> work once the toolbar has been clicked. Pressing the Scrolling capture shortcut again while capturing does <b>Done</b>, the way the tray's Stop recording ends a recording (§10).</li>
+      <li><b>Keeping Recap out of the frames.</b> On Wayland and X11 the cast contains the overlay itself, so nothing is drawn <em>inside</em> the region while capturing: the marching outline goes just outside it, the toolbar and preview beside it, and the dim only outside. The mockup tints the fixed header inside the region; here the header is marked by ticks on both sides of the outline, and the size tag says "header kept once" (§10). On X11 without a compositing manager, only the outline, toolbar and preview are drawn, as when recording. On Windows the overlay windows are already left out of captures (<code>WDA_EXCLUDEFROMCAPTURE</code>).</li>
+    </ul>
+
+    <h4>Stitching: <code>recap-stitch</code></h4>
+    <p>A new crate that depends only on <code>recap-core</code>, like the other logic crates. It has no I/O and no threads of its own, so it is tested from synthetic images.</p>
+<pre><span class="k">pub struct</span> <span class="t">Stitcher</span> { <span class="c">/* segments, header rows, row index */</span> }
+
+<span class="k">impl</span> <span class="t">Stitcher</span> {
+    <span class="k">pub fn</span> new(first: &amp;<span class="t">VideoFrame</span>, limit: <span class="t">u32</span>) -&gt; <span class="t">Self</span>;    <span class="c">// limit: 20,000 device px</span>
+    <span class="k">pub fn</span> push(&amp;<span class="k">mut</span> self, frame: &amp;<span class="t">VideoFrame</span>) -&gt; <span class="t">Push</span>;  <span class="c">// Extended | Same | Gap | Limit</span>
+    <span class="k">pub fn</span> restart(&amp;<span class="k">mut</span> self, frame: &amp;<span class="t">VideoFrame</span>);     <span class="c">// Start over</span>
+    <span class="k">pub fn</span> status(&amp;self) -&gt; <span class="t">Status</span>;    <span class="c">// size, header rows, gaps, where the last frame sits</span>
+    <span class="k">pub fn</span> preview(&amp;self, max: <span class="t">PxSize</span>) -&gt; <span class="t">Frame</span>;   <span class="c">// scaled copy for the panel</span>
+    <span class="k">pub fn</span> finish(&amp;self) -&gt; <span class="t">Frame</span>;    <span class="c">// header + the segment holding the start + footer</span>
+}</pre>
+    <ol>
+      <li><b>Row profiles.</b> Real casts are not pixel-exact: fractional scaling resamples text as it scrolls, streams dither, and whatever is under the pointer lights up. So rows are never compared for equality. Each row becomes 32 luminance averages across its width (every other column sampled), plus a flag for rows without detail. The rightmost 24 columns are left out, so a moving scroll bar does not break matches.</li>
+      <li><b>Fixed rows.</b> When the middle of the region moves but rows at its top stay the same (within noise), those rows are the fixed header. They are kept once, from the first frame, and left out of matching. Fixed rows at the bottom (a page footer bar) are treated the same way and kept once at the bottom. Until the page first moves, nothing is assumed fixed.</li>
+      <li><b>Offset, coarse.</b> The frame's moving rows and the image are reduced to four column profiles, averaged over blocks of rows (about 128 blocks per frame), and every shift (in block steps) is scored by normalized cross-correlation, which ignores brightness changes and noise. The best six peaks are candidates. Shifts within one frame height of the last position are searched first; the whole image only if nothing fits there.</li>
+      <li><b>Offset, fine.</b> Each candidate and the shifts around it are checked row by row: the mean profile distance over at least 24 rows of overlap, leaving out the worst fifth (a caret, a hover highlight). Rows without detail on both sides do not count, so blank margins never cause a match. A shift is taken when it is close enough and no other place (more than 2 rows away) fits almost as well; between equals, the last position wins, and with no last position it is a gap rather than a guess. A fit away from the last position (another segment, a join, a jump past the frame) must clear more: a mean distance of at most 5 rather than 10, no other place within twice its score, an overlap of an eighth of the frame with 24 rows of detail, and a second check at 128 bands on up to 96 rows. 32 bands are about 50 px wide on a 1600 px region, wide enough that unrelated lines of text average out to nearly the same profile; 128 bands tell them apart. A join refused there stays a gap, which the user sees; a wrong one would not be seen. Matching against the stitched image rather than only the previous frame is what makes scrolling back up harmless. A 1600 × 1000 region costs about 8 ms per frame.</li>
+      <li><b>Contrast.</b> The thresholds above are for ordinary pages, where unrelated rows differ by 20 grey levels or more. The first frame gives two measures: contrast, the median distance between rows a third of the frame apart, and noise, the jitter between neighbouring bands of blank rows. Below that contrast the thresholds shrink in proportion, never below a few times the noise, so dim text on a dark background still matches and noise alone is still not movement. Where the two come too close, matching fails as a gap.</li>
+      <li><b>Extending.</b> Rows outside the image are added above or below. Rows already there are kept as first seen, so content that changes in place (a blinking caret, a GIF) does not churn the image.</li>
+      <li><b>Gaps.</b> A frame that matches nowhere starts a new segment. A segment's place is not known, only that it follows the direction of the last scroll, so the preview shows the gap as a band of fixed height. Segments merge when a frame that reaches the end of one also fits on another, so scrolling inside a segment costs no search. Every other segment is tried: a gap left by content that changed in place overlaps the segment before it. At most 8 segments are kept; past that a gap drops the oldest that is neither the start nor the current one. <code>finish</code> keeps the segment holding the start (FEATURES › 09 › Gaps).</li>
+      <li><b>Storage.</b> Rows are kept in a <code>VecDeque</code> per segment, so adding at the top costs no copy; <code>finish</code> joins them into one <code>Frame</code>. At the 20,000 px limit, a 2560 px wide region is about 200 MB. The crate is built with <code>opt-level = 3</code> in dev builds too, since it profiles and matches every frame.</li>
+    </ol>
+    <p>The <code>Stitcher</code> runs on a thread of its own (<code>scroll_worker.rs</code>, no Qt). It waits 250 ms after starting, so the screen can settle before the first frame (the top of the image) is taken, then takes <code>Screencast::latest()</code> about 30 times a second, skips a frame it has already seen, and drops frames when it falls behind (only the newest counts). It sends the GUI a <code>Status</code> and a fresh preview at most 10 times a second through <code>CxxQtThread::queue</code>, plus events: end of page, Auto-scroll stopped, limit, gap, not moving. Commands go the other way over a channel: Start over, Auto-scroll on/off, Finish. Updates from a thread that was stopped (Esc) are dropped by a generation number. The preview is drawn by the <code>ScrollPreview</code> item (<code>bridge/scroll_preview.rs</code>).</p>
+
+    <h4>The scroll area</h4>
+    <p>FEATURES › 09 highlights a window's <em>scroll area</em> (the content below its toolbars) before anything has scrolled, and clips a drag to it. No window source knows that, so the first version uses what Recap already has: hovering highlights the whole window (the same list as snapping), and a dragged region is used as drawn. The fixed-row detection above then removes toolbars inside the region on its own, as soon as the page moves. "Nothing scrolls there" is shown when the page has not moved after five seconds, not up front; a click on the bare desktop (which would select the whole screen) is refused with it at once. Asking the app through accessibility (AT-SPI on Linux, UI Automation on Windows) could find the real scroll area later (§10).</p>
+
+    <h4>Per platform</h4>
+    <div class="tbl"><table>
+      <tr><th>Platform</th><th>Frames</th><th>Cursor left out</th><th>Auto-scroll input</th></tr>
+      <tr><td>Wayland (portal; the kwin backend casts through the portal too)</td><td>ScreenCast portal + PipeWire, as for recording; the restore token (<code>PersistMode::ExplicitlyRevoked</code>) avoids asking every time</td><td><code>CursorMode::HIDDEN</code> instead of <code>EMBEDDED</code></td><td>RemoteDesktop portal (pointer axis), started together with the cast so there is one dialog; offered by KDE and GNOME. Where it is missing (wlroots portals) or refused, the cast runs without it and Auto-scroll is disabled, with a tooltip saying why</td></tr>
+      <tr><td>X11</td><td>MIT-SHM grab of the region per frame</td><td>Skip the XFixes cursor blend</td><td>XTest (wheel buttons 4/5; <code>x11rb</code> feature <code>xtest</code>)</td></tr>
+      <tr><td>Windows</td><td>Desktop Duplication</td><td>Skip <code>Canvas::draw_cursor</code></td><td><code>SendInput</code> with <code>MOUSEEVENTF_WHEEL</code></td></tr>
+      <tr><td>test</td><td>The Browser window of the test desktop shows a long synthetic page (five screens) that scrolls under the wheel; the Terminal over it stays put</td><td>No cursor</td><td>Scrolls the synthetic page</td></tr>
+    </table></div>
+    <ul>
+      <li><b>Auto-scroll</b> is an <code>AutoScroll</code> trait next to <code>Screencast</code> in <code>recap-capture</code>, returned by <code>Screencast::auto_scroll</code> when the cast can send input (<code>CastOptions::SCROLL</code> asks for it). A wheel event goes to whatever is under the pointer, so each step first moves the pointer to the middle of the region. Pacing is <code>AutoPace</code> in <code>scrolling.rs</code>: one notch, then the next only once the page has been seen to move (at most every 110 ms). It stops at <b>Stop</b>, at the size limit, or when a notch has not moved the page for half a second ("Reached the end of the page"). Recap cannot see the user's own wheel over another app on Wayland, so "scrolling by hand ends it" is detected as the page moving up, which Auto-scroll never does (§10).</li>
+      <li><b>Flatpak:</b> no new permissions; the RemoteDesktop portal needs none.</li>
+    </ul>
+
+    <h4>Tests</h4>
+    <ul>
+      <li><code>recap-stitch</code>: a long synthetic page cut into frames at chosen shifts: down and up, exactly 24 px of overlap and one less, a fixed header and footer, blank margins, a blinking caret, a gap that later closes, a gap at <code>finish</code>, the 20,000 px limit. And frames like a real cast: a text page resampled at fractional scroll positions (1.25× scaling), noise in every frame, a hover highlight under the pointer, fast scrolling back up, a jump past the frame, a long capture followed by a jump and 40 more frames on a 1200 px wide page (no false join), dim text (correct, or a gap but never a silent error), thresholds that follow contrast, and the cap on segments; the image is checked for drift against the page.</li>
+      <li><code>scrolling.rs</code> and <code>controller.rs</code>: phases, the carried region, <kbd>Esc</kbd>, Auto-scroll pacing. <code>scroll_worker.rs</code>: Auto-scroll runs a fake page to its end and the image is the whole page.</li>
+      <li><code>--grab scroll</code> and <code>--grab scroll-tool</code> scenes in CI with the test backend: choose the Browser page (directly, or in the capture tool and <kbd>Ctrl+L</kbd>), Auto-scroll it to the end, render, save.</li>
+      <li>Not yet: an <code>x11_live</code> test that scrolls a real window through XTest under <code>Xvfb</code>, and a check of the RemoteDesktop path on a live KDE or GNOME session. The Windows code is built only by the Windows CI.</li>
+    </ul>
   </section>
 
   <!-- 05 -->
@@ -727,29 +831,42 @@
     <p class="sub">Two owners, kept apart: <code>AppController</code> runs the <b>overlay</b> (at most one at a time, a state machine). <code>WindowRegistry</code> owns the <b>Editor, Trimmer and Settings windows</b> (any number of Editors and Trimmers, one Settings, each with its own state). Neither holds references into the other, so captures never close, hide or reset an open Editor or Trimmer.</p>
 
     <h3>Overlay states</h3>
+    <p>The states are <code>OverlayState</code> in <code>controller.rs</code>; each holds only what its mode needs (<code>Session</code>), so leaving a mode drops its state. Recording's own phases are <code>RecPhase</code> in <code>recording.rs</code>.</p>
     <div class="flows">
       <div class="flow"><b>Entry</b>
-        <span class="st">Idle</span><span class="ev"><i>shortcut / CLI</i> · freeze screens</span>
-        <span class="st purple">CaptureMenu</span><span class="ev"><i>Esc</i> · unfreeze</span><span class="st">Idle</span>
-        <span class="st purple">CaptureMenu</span><span class="ev"><i>Ctrl+,</i> · unfreeze, open Settings window</span><span class="st">Idle</span>
-        <span class="st purple">CaptureMenu</span><span class="ev"><i>H</i> · unfreeze, show History sheet</span><span class="st">Idle</span>
+        <span class="st">Idle</span><span class="ev"><i>shortcut / CLI / tray</i> · hide Quick access and History, freeze screens</span>
+        <span class="st">Freezing</span><span class="ev"><i>frozen</i></span><span class="st purple">Menu</span>
+        <span class="st purple">Menu</span><span class="ev"><i>Esc</i> · unfreeze</span><span class="st">Idle</span>
+        <span class="st purple">Menu</span><span class="ev"><i>Ctrl+,</i> · unfreeze, open Settings window</span><span class="st">Idle</span>
+        <span class="st purple">Menu</span><span class="ev"><i>H</i> · unfreeze, show History sheet</span><span class="st">Idle</span>
+      </div>
+      <div class="flow"><b>Straight to a mode</b>
+        <span class="st">Freezing</span><span class="ev"><i>frozen</i>, for <code>Capture(Some(mode))</code></span><span class="st">Screenshot / Ocr / Colour</span><span class="ev"><i>Esc</i> at the mode's first step</span><span class="st purple">Menu</span>
       </div>
       <div class="flow"><b>Screenshot</b>
-        <span class="st purple">CaptureMenu</span><span class="ev"><i>1</i></span>
-        <span class="st purple">CaptureTool</span><span class="ev"><i>Copy / Save</i> · add Quick access card</span><span class="st">Idle</span>
+        <span class="st purple">Menu</span><span class="ev"><i>1</i></span>
+        <span class="st purple">Screenshot</span><span class="ev"><i>Done / Copy / Save</i> · add Quick access card</span><span class="st">Idle</span>
       </div>
       <div class="flow"><b>Screenshot side exits</b>
-        <span class="st purple">CaptureTool</span><span class="ev"><i>Ctrl+E</i> · open Editor window</span><span class="st">Idle</span>
-        <span class="st purple">CaptureTool</span><span class="ev"><i>Ctrl+P</i> · open pinned window</span><span class="st">Idle</span>
-        <span class="st purple">CaptureTool</span><span class="ev"><i>Esc</i> at region select</span><span class="st purple">CaptureMenu</span>
+        <span class="st purple">Screenshot</span><span class="ev"><i>Ctrl+E</i> · open Editor window</span><span class="st">Idle</span>
+        <span class="st purple">Screenshot</span><span class="ev"><i>Ctrl+P</i> · open pinned window</span><span class="st">Idle</span>
+        <span class="st purple">Screenshot</span><span class="ev"><i>Ctrl+L</i> · unfreeze, keep the region</span><span class="st purple">Scroll</span>
+        <span class="st purple">Screenshot</span><span class="ev"><i>Esc</i> at region select</span><span class="st purple">Menu</span>
       </div>
       <div class="flow"><b>Recording</b>
-        <span class="st purple">CaptureMenu</span><span class="ev"><i>2</i></span>
-        <span class="st red">Recording</span><span class="ev"><i>Stop</i> · add Quick access card</span><span class="st">Idle</span>
+        <span class="st purple">Menu</span><span class="ev"><i>2</i> · unfreeze, start the screencast</span>
+        <span class="st red">Record</span><span class="ev"><i>Stop</i> · add Quick access card</span><span class="st">Idle</span>
+        <span class="st red">Record</span><span class="ev"><i>Esc</i> at area select (live screens: there is no frozen menu to go back to)</span><span class="st">Idle</span>
+      </div>
+      <div class="flow"><b>Scrolling capture <i>(§04 › <a href="#scrolling">Scrolling capture</a>)</i></b>
+        <span class="st">Freezing</span><span class="ev"><i>shortcut / <code>recap scroll</code></i> · list windows, then unfreeze, start the screencast</span>
+        <span class="st purple">Scroll</span><span class="ev"><i>Done / Copy / Save</i> · add Quick access card</span><span class="st">Idle</span>
+        <span class="st purple">Scroll</span><span class="ev"><i>Ctrl+E</i> · open Editor window</span><span class="st">Idle</span>
+        <span class="st purple">Scroll</span><span class="ev"><i>Esc</i> while capturing · back to area select; at area select · freeze again (FEATURES › 09; §10)</span><span class="st">Freezing</span><span class="ev"><i>frozen</i></span><span class="st purple">Menu</span>
       </div>
       <div class="flow"><b>In place</b>
-        <span class="st purple">CaptureMenu</span><span class="ev"><i>3</i></span><span class="st blue">OcrMode</span><span class="ev"><i>Esc</i></span><span class="st purple">CaptureMenu</span>
-        <span class="st purple">CaptureMenu</span><span class="ev"><i>4</i></span><span class="st amber">ColorPick</span><span class="ev"><i>Done / Esc</i></span><span class="st purple">CaptureMenu</span>
+        <span class="st purple">Menu</span><span class="ev"><i>3</i></span><span class="st blue">Ocr</span><span class="ev"><i>Esc</i></span><span class="st purple">Menu</span>
+        <span class="st purple">Menu</span><span class="ev"><i>4</i></span><span class="st amber">Colour</span><span class="ev"><i>Done / Esc</i></span><span class="st purple">Menu</span>
       </div>
     </div>
 
@@ -760,9 +877,9 @@
       <tr><td><span class="st blue">Trimmer</span> (06)</td><td><b>Trim</b> on a Quick access or History card, <code>recap trim</code></td><td>Many</td><td>Normal window</td><td><b>Yes</b> — frozen, snappable, recordable</td></tr>
       <tr><td>Settings (07)</td><td><code>recap settings</code>, launcher entry, <kbd>Ctrl+,</kbd> or gear in 01 / 03 / 06, <b>Change</b> in History</td><td><b>One</b> — opening again focuses it</td><td>Normal window</td><td><b>Yes</b> — like Editor and Trimmer</td></tr>
       <tr><td>Pinned image</td><td><kbd>Ctrl+P</kbd> in 02</td><td>Many</td><td>Layer surface</td><td><b>Yes</b> — the user put it on screen</td></tr>
-      <tr><td><span class="st green">Quick access</span> (05)</td><td>A new <code>Capture</code> card</td><td>One stack</td><td>Layer surface</td><td><b>No</b> — hidden while freezing and recording</td></tr>
-      <tr><td><span class="st green">History</span> (08)</td><td>Shortcut, <kbd>H</kbd> in 01, <code>recap history</code></td><td>One sheet</td><td>Layer surface, bottom-centre; slides away during drag-out</td><td><b>No</b> — hidden while freezing and recording</td></tr>
-      <tr><td>Overlays (01, 02, 04)</td><td>The state machine above</td><td>One</td><td>Layer surface per output</td><td><b>No</b> — they are the capture UI</td></tr>
+      <tr><td><span class="st green">Quick access</span> (05)</td><td>A new <code>Capture</code> card</td><td>One stack</td><td>Layer surface</td><td><b>No</b> — hidden while freezing, recording and scrolling</td></tr>
+      <tr><td><span class="st green">History</span> (08)</td><td>Shortcut, <kbd>H</kbd> in 01, <code>recap history</code></td><td>One sheet</td><td>Layer surface, bottom-centre; slides away during drag-out</td><td><b>No</b> — hidden while freezing, recording and scrolling</td></tr>
+      <tr><td>Overlays (01, 02, 04, 09)</td><td>The state machine above</td><td>One</td><td>Layer surface per output</td><td><b>No</b> — they are the capture UI; 04 and 09 keep their own drawing out of the captured region</td></tr>
     </table></div>
     <p class="muted">Trimmer <b>Done</b> adds the exported file to Quick access and History and closes that Trimmer window; other windows are unaffected.</p>
 
@@ -772,50 +889,48 @@
       <div class="col">
         <div class="node">CaptureTool <kbd>Ctrl+E</kbd></div>
         <div class="node">Quick access / History <b>Edit</b> / <b>Trim</b></div>
-        <div class="node"><code>recap edit</code> / <code>trim</code> / <code>settings</code> (D-Bus)</div>
-        <div class="node"><kbd>Ctrl+,</kbd> anywhere</div>
+        <div class="node"><code>recap edit</code> / <code>trim</code> (D-Bus)</div>
       </div>
       <div class="arrow">→</div>
-      <div class="col"><div class="node hi"><b>WindowRegistry</b><small>OpenRequest</small></div></div>
+      <div class="col"><div class="node hi"><b>WindowRegistry</b><small><code>bridge/windows.rs</code> · <code>Windows</code> singleton · OpenRequest</small></div></div>
       <div class="arrow">→</div>
       <div class="col">
         <div class="node">EditorSession #1</div>
         <div class="node">EditorSession #2</div>
         <div class="node">TrimmerSession #1 …</div>
-        <div class="node">SettingsSession (max 1)</div>
       </div>
     </div>
-<pre><span class="c">// Requests in: the only way anything opens a window.</span>
+<pre><span class="c">// Requests in: the only way anything opens an Editor or Trimmer. QML creates the window,</span>
+<span class="c">// and its session takes the request's input by id.</span>
 <span class="k">pub enum</span> <span class="t">OpenRequest</span> {
-    Editor(<span class="t">Capture</span>),
-    Trimmer(<span class="t">Capture</span>),
-    Settings { section: <span class="t">Option</span>&lt;<span class="t">SettingsSection</span>&gt; },  <span class="c">// focuses the open one if any</span>
+    Editor(<span class="t">EditorInput</span>),     <span class="c">// { frame: Arc&lt;Frame&gt;, name }</span>
+    Trimmer(<span class="t">TrimmerInput</span>),   <span class="c">// { path }</span>
 }
 
-<span class="c">// Events out: the only things a session tells the rest of the app.</span>
-<span class="k">pub enum</span> <span class="t">SessionEvent</span> {
-    CaptureFinished(<span class="t">Capture</span>),    <span class="c">// export / save finished → Quick access + History</span>
-    Closed(<span class="t">WindowId</span>),
-}</pre>
+<span class="c">// Settings is one window, not a request: shown or raised at a section.</span>
+<span class="k">pub fn</span> open_settings(section: <span class="t">Option</span>&lt;<span class="t">SettingsSection</span>&gt;);
+
+<span class="c">// Out: a session hands a finished export to captures.rs (Quick access + History),</span>
+<span class="c">// like the capture tool does, then tells QML with windows::capture_finished().</span></pre>
     <div class="tbl"><table>
-      <tr><th>Owned by each session</th><th>Shared through <code>AppContext</code></th></tr>
+      <tr><th>Owned by each session</th><th>Shared</th></tr>
       <tr><td>
         <b>Editor:</b> base image, <code>Annotator</code> (shapes, undo/redo, selection), Beautify settings, export options, file name<br>
         <b>Trimmer:</b> media file + decoder, playhead, trim range, loop/speed, export options, its running export job
       </td><td>
-        Settings (read; writes go through one owner), save paths and naming, capture backend handle, media job pool, Quick access sink
+        Settings (read; writes go through one owner) and History, through <code>AppContext</code>; save paths and naming (<code>recap-core</code>); media jobs (<code>media_jobs.rs</code>); Quick access through <code>captures.rs</code>
       </td></tr>
     </table></div>
     <h3>Rules</h3>
     <ol>
       <li><b>No global “current editor”.</b> Nothing outside a session holds its state. QML gets the session object as a property of its window, never as a singleton.</li>
-      <li><b>One-way links.</b> Overlay → registry via <code>OpenRequest</code>; session → app via <code>SessionEvent</code>. The overlay never reads a session and a session never reads the overlay.</li>
+      <li><b>One-way links.</b> Overlay → registry via <code>OpenRequest</code>; session → app through <code>captures.rs</code>, the same path every finished capture takes. The overlay never reads a session and a session never reads the overlay.</li>
       <li><b>Inputs are copied.</b> A session gets its own <code>Capture</code> (frames are <code>Arc</code>, so this is cheap). Closing the card in Quick access or taking a new capture does not affect it.</li>
       <li><b>Same file twice → two windows.</b> No de-duplication; each has its own undo history. Settings is the one exception: a second request focuses the open window and scrolls to the section.</li>
       <li><b>Jobs belong to the session.</b> Two Trimmers can export at once through the shared job pool. Closing a window cancels its own job only.</li>
       <li><b>Shortcuts are per window.</b> <kbd>Ctrl+Z</kbd>, <kbd>Space</kbd>, <kbd>I</kbd>/<kbd>O</kbd> act on the focused window only.</li>
       <li><b>Lifetime.</b> The daemon keeps running when the last window closes. Unsaved Editor changes ask before closing.</li>
-      <li><b>Testable alone.</b> A session can be built from a <code>Capture</code> and a test <code>AppContext</code>, with no overlay and no controller.</li>
+      <li><b>Testable alone.</b> A session needs only its input (an image or a video file) and the shared services, with no overlay and no controller.</li>
     </ol>
 
     <h3>Capturing the Editor and Trimmer</h3>
@@ -837,7 +952,7 @@
       <tr><th>Thread</th><th>Runs</th></tr>
       <tr><td>Qt GUI thread</td><td>QML, bridges, <code>AnnotationCanvas</code> painting, <code>AppController</code>, <code>WindowRegistry</code> and all sessions</td></tr>
       <tr><td>Tokio runtime (2 workers)</td><td>D-Bus server, tray (StatusNotifierItem, dbusmenu), portal calls (<code>ashpd</code>), compositor IPC</td></tr>
-      <tr><td>Dedicated threads</td><td>PipeWire loop, encoder, export/GIF jobs, OCR</td></tr>
+      <tr><td>Dedicated threads</td><td>PipeWire loop (WASAPI on Windows), encoder, export/GIF jobs, OCR, the freeze, the window list; the stitcher when 09 is built</td></tr>
     </table></div>
     <p>Results return to the GUI thread with cxx-qt's <code>CxxQtThread::queue</code>. No Qt object is touched off the GUI thread. Frames cross threads as <code>Arc&lt;Frame&gt;</code>, with no copies.</p>
   </section>
@@ -859,9 +974,11 @@
       <tr><th>Layer</th><th>How</th></tr>
       <tr><td>Logic crates</td><td><code>cargo test</code>, no Qt, no display. Behaviours from the FEATURES tables become test cases; <code>recap-annotate</code> asserts on draw calls via a recording <code>Painter</code> mock. Settings: validation rules, TOML round-trip, loading old or broken files. Tray: the menu built from settings and recording state, and each item's <code>Command</code>. History: pruning order (oldest unpinned first), limit changes, missing files.</td></tr>
       <tr><td>Tray</td><td>Unit tests for the menu, icon pixels and status. Integration test <code>recap-app/tests/tray.rs</code>: a real <code>recap daemon</code> (offscreen Qt, test backend, scratch HOME, cleared environment) on a private <code>dbus-daemon</code> with no service directory. The test plays the <code>StatusNotifierWatcher</code>: it receives the registration, reads the item and <code>/MenuBar</code>, restarts the watcher and expects a new registration, then clicks <b>Quit Recap</b> and expects the daemon to exit. Manual check on Plasma, waybar (Sway) and GNOME with the AppIndicator extension.</td></tr>
-      <tr><td>Media</td><td>Integration tests encode a synthetic stream and probe the result (ffmpeg from <code>shell.nix</code>).</td></tr>
+      <tr><td>Media</td><td>Tests in <code>recap-media</code> run the real <code>ffmpeg</code> from <code>shell.nix</code> on a synthetic clip and probe the result. In CI, the <code>trim2</code> and <code>gif</code> scenes (below) export MP4, WebM and GIF from an <code>ffmpeg</code> <code>testsrc2</code> clip.</td></tr>
       <tr><td>Packages</td><td><code>nix build</code> runs the workspace tests in its <code>checkPhase</code>. CI builds the Flatpak too, and runs one smoke test against each installed build: daemon up, a capture over D-Bus, quit, and the bundled ffmpeg and tesseract checked (§04 › Packaging).</td></tr>
-      <tr><td>Rendering</td><td>Golden-image tests in <code>recap-app</code> with <code>QT_QPA_PLATFORM=offscreen</code>.</td></tr>
+      <tr><td>Screens in CI</td><td><code>recap --grab FILE SCENE</code> (<code>qml/dev/GrabScene.qml</code>) renders one screen offscreen with the test backend and writes a PNG: menu, capture tool, annotation, Quick access, History, Editor, OCR, colour pick, recording, Trimmer exports, GIF, Settings, settings search, pins. CI checks that each file exists (and for exports, the exported files); there is no pixel comparison. The PNGs are for looking at; <code>docs/00-screenshots</code> comes from the real app.</td></tr>
+      <tr><td>Daemon</td><td>CI starts <code>recap daemon</code> on a private bus that starts no services: a second daemon is refused, <code>recap quit</code> ends it, and nothing is written to the config. On Windows, <code>recap-app/tests/instance.rs</code> does the same with a private instance name.</td></tr>
+      <tr><td>X11</td><td>The <code>x11_live</code> tests and the screenshot and record scenes under <code>Xvfb</code> (§04 › X11).</td></tr>
       <tr><td>Screens</td><td>Manual check against the matching mockup in <a href="../01-design/index.html">01-design</a>.</td></tr>
       <tr><td>Self-capture</td><td>Manual check per milestone: with an Editor and a Trimmer open, take a screenshot (both visible, both snappable, Quick access absent) and record a region over the playing Trimmer.</td></tr>
     </table></div>
@@ -870,7 +987,7 @@
   <!-- 09 -->
   <section id="build">
     <h2><span class="n">09</span>Build order</h2>
-    <p class="sub">Each milestone ends with something runnable.</p>
+    <p class="sub">Each milestone ends with something runnable. 1–14 are built; the Windows port has its own order (<a href="../03-windows/index.html">03-windows §11</a>).</p>
     <ol class="steps">
       <li><div><b>Skeleton</b><span>Workspace; <code>recap-app</code> opens a QML window with <code>Theme.qml</code>; <code>Settings</code> with in-memory defaults; CI runs <code>cargo test</code> + <code>clippy</code>.</span></div></li>
       <li><div><b>Freeze + screenshot</b><span>Backend <code>freeze</code>, Capture menu (01 without OCR/colour), region select (02) with Copy/Save.</span></div></li>
@@ -886,31 +1003,37 @@
       <li><div><b>Window snapping</b><span><code>WindowSource</code> with Sway and Hyprland IPC and the KWin script, mapped onto the frozen screens by <code>to_device</code>; parsers tested from recorded output, KWin checked live.</span></div></li>
       <li><div><b>Packaging</b><span><code>packaging/</code> (desktop files, D-Bus service, metainfo, icon); <code>nix/package.nix</code> with <code>default.nix</code> and <code>flake.nix</code>, <code>shell.nix</code> sharing its inputs; the Flatpak manifest with bundled ffmpeg, x264 and tesseract; <code>install.rs</code>, <code>RECAP_EXEC</code>, the Background portal for autostart and the unique-name tray in the sandbox; both built and smoke-tested in CI (§04 › Packaging).</span></div></li>
       <li><div><b>X11</b><span><code>X11Backend</code> (freeze, EWMH windows, screencast), override-redirect overlays with keyboard grab, <code>XGrabKey</code> shortcuts, Xvfb in CI.</span></div></li>
+      <li><div><b>Scrolling capture</b><span><code>recap-stitch</code> with its tests; casts without the cursor and with scroll input (<code>CastOptions</code>, <code>AutoScroll</code>: RemoteDesktop portal, XTest, <code>SendInput</code>) and the test backend's scrolling page; <code>OverlayState::Scroll</code> with <code>scrolling.rs</code>, the stitching thread, QML in <code>qml/scroll/</code>, the <code>--grab scroll</code> scenes; entry from the capture tool, <code>recap scroll</code>, the shortcut and the tray (§04 › <a href="#scrolling">Scrolling capture</a>).</span></div></li>
     </ol>
   </section>
 
   <!-- 10 -->
   <section id="open">
     <h2><span class="n">10</span>Open decisions</h2>
-    <p class="sub">Still open, then the ones settled since this page was written (checked against the code on 2026-12-05).</p>
+    <p class="sub">Still open, then the ones settled since this page was written (checked against the code on 2026-12-12).</p>
     <ol class="q">
-      <li><b>Target compositors.</b> Which desktops must work in v1 (KDE, GNOME, Sway, Hyprland)? So far it is portal-first: the only real capture backend is the portal (KDE, GNOME, Hyprland), and the wlroots backend is marked “comes later” (<code>recap-capture/src/lib.rs</code>). Sway only works for shortcuts, which are bound in the compositor (<code>shortcuts/</code>).</li>
+      <li><b>Target compositors.</b> Which desktops must work in v1 (KDE, GNOME, Sway, Hyprland)? Today: KDE freezes through KWin (the portal when KWin refuses), GNOME and Hyprland through the portal, X11 and Windows through their own backends. The wlroots backend is still marked “comes later” (<code>recap-capture/src/lib.rs</code>), so on Sway capture goes through xdg-desktop-portal-wlr; Recap binds Sway's shortcuts in the compositor (<code>shortcuts/</code>).</li>
       <li><b>Where the packages are published.</b> Flathub (needs the metainfo, screenshots and a review of the permissions above) or a self-hosted Flatpak repo first; nixpkgs or the flake only. Also: which OCR languages beyond English go into the Flatpak (bundled, or one extension per language). <span class="where">§04 › <a href="#packaging">Packaging</a></span></li>
     </ol>
 
     <h3>Decided</h3>
     <ol class="q done">
+      <li><b>Scrolling capture: the scroll area.</b> As proposed: hovering highlights the whole window, a drag is used as drawn, fixed rows are found once the page moves, and "Nothing scrolls there" comes after five seconds without movement (at once for a click on the bare desktop). Accessibility (AT-SPI, UI Automation) is not used. <span class="where">§04 › <a href="#scrolling">Scrolling capture</a></span></li>
+      <li><b>Scrolling capture: keys.</b> As proposed: the page keeps the keyboard; <kbd>Enter</kbd>, <kbd>Esc</kbd>, <kbd>Ctrl+C</kbd> / <kbd>S</kbd> / <kbd>E</kbd> reach Recap after a click on the toolbar, and the Scrolling capture shortcut (or <code>recap scroll</code>) pressed again while capturing does Done. FEATURES › 09 says so. <span class="where"><code>OverlayWindow.qml</code>, <code>Main.qml</code> › <code>run</code></span></li>
+      <li><b>Scrolling capture: header marker.</b> As proposed: nothing is drawn inside the region; ticks on both sides of the outline mark where the fixed header ends, and the size tag says "header kept once". <span class="where"><code>ScrollMode.qml</code></span></li>
+      <li><b>Scrolling capture: <kbd>Esc</kbd> at area select.</b> As proposed: the overlay closes and the screens freeze again for the Capture menu (<code>EscapeOutcome::Refreeze</code>, after a short delay so the overlay is off the screen first). <kbd>Esc</kbd> while capturing goes back to area select. <span class="where"><code>controller.rs</code> › <code>escape</code></span></li>
+      <li><b>Scrolling capture: Auto-scroll on Wayland.</b> The cast asks for the RemoteDesktop portal in the same session (one dialog), and falls back to a plain cast where it is missing or refused; Auto-scroll is then disabled. Scrolling by hand is detected as the page moving up. No default shortcut on Windows, where <kbd>Super+Shift+S</kbd> belongs to Snipping Tool. <span class="where"><code>recap-capture</code> › <code>portal_cast.rs</code></span></li>
       <li><b>Sway in the Flatpak.</b> Built as proposed in milestone 13: no window snapping and no key binding there, because the Sway socket cannot be granted. Settings › Shortcuts keeps the recorder and shows the <code>bindsym</code> lines for the chosen keys, with Copy. <code>--filesystem=xdg-run</code> was not taken: it shares the whole runtime directory, and <code>swaymsg</code> would still be missing. <span class="where">§04 › <a href="#packaging">Packaging</a></span></li>
       <li><b>Window snapping on Wayland.</b> Accepted as proposed: Sway and Hyprland IPC, a KWin script on KDE, EWMH on X11, and off elsewhere (stock GNOME). Built for Sway, Hyprland and KDE in milestone 12; EWMH with X11 in milestone 14. <span class="where">§04 › <a href="#snapping">Window snapping</a></span></li>
       <li><b>X11 support.</b> In scope: an X11 capture backend, override-redirect overlays, and <code>XGrabKey</code> shortcuts when there is no portal. Wayland stays first. Built in milestone 14, with a fallback for X11 without a compositing manager. <span class="where">§04 › <a href="#x11">X11</a></span></li>
-      <li><b>Layer shell on GNOME.</b> Fallback as proposed: without layer shell, overlays are plain full-screen windows, which may not cover the top bar. Quick access and pins open where GNOME places them (the middle of the screen), so on GNOME Wayland Quick access starts off (<code>DesktopDefaults</code>, decided at start-up before settings load; Settings can turn it on). A GNOME Shell extension that places Recap's windows is the real fix, not planned. <span class="where"><code>native.cpp</code> › <code>setup_layer_fullscreen</code></span></li>
+      <li><b>Layer shell on GNOME.</b> Fallback as proposed: without layer shell, overlays are plain full-screen windows, which may not cover the top bar. Quick access and pins open where GNOME places them (the middle of the screen), so on GNOME Wayland Quick access starts off (<code>DesktopDefaults</code>, decided at start-up before settings load; Settings can turn it on). A GNOME Shell extension that places Recap's windows is the real fix, not planned. <span class="where"><code>cpp/native_linux.cpp</code> › <code>setup_layer_fullscreen</code></span></li>
       <li><b>LayerShellQt.</b> In <code>shell.nix</code> (<code>kdePackages.layer-shell-qt</code>). Optional at build time: <code>build.rs</code> links it when <code>LAYER_SHELL_QT_*</code> are set, and otherwise warns and builds without it.</li>
       <li><b>ffmpeg in-process or CLI.</b> <b>CLI for everything</b>, including recording; no <code>ffmpeg-next</code>. Recording pipes raw frames to <code>ffmpeg</code>'s stdin and audio through FIFOs, on a clock that stops while paused. Exports are one process per job, so they run in parallel and cancel by being killed. <span class="where"><code>recap-media</code> › <code>recorder.rs</code>, <code>export.rs</code>, <code>probe.rs</code></span></li>
       <li><b>Selections across monitors.</b> Not supported: while one screen has a region, a press on another screen is ignored. <span class="where"><code>controller.rs</code> › <code>pointer_pressed</code></span></li>
       <li><b>Control bar inside the recorded region.</b> Accepted in the video. The bar goes below the area, otherwise above it, and inside it only when neither fits; it is then recorded. <span class="where"><code>RecordMode.qml</code> › <code>ControlBar</code></span></li>
       <li><b>Shortcut recorder or the portal.</b> Where the GlobalShortcuts portal manages the keys, Settings shows the keys the desktop assigned, read-only, with a note to change them in the desktop's settings. The recorder is used only where Recap binds its own keys (Sway, Hyprland without the portal). <span class="where"><code>SettingsWindow.qml</code>, <code>KeyRecorder.qml</code>, <code>shortcuts/</code></span></li>
       <li><b>External edits to <code>settings.toml</code>.</b> Read at start-up only; nothing watches the file. Edits made while the daemon runs take effect at the next start, and are overwritten if Recap saves first. <span class="where"><code>SettingsStore::open</code></span></li>
-      <li><b>Copied-only captures on disk.</b> Kept by default: <code>history.keep_copied</code> is on, and can be turned off in Settings › History. <span class="where"><code>recap-core</code> › <code>settings.rs</code></span></li>
+      <li><b>Copied-only captures on disk.</b> Kept by default: <code>history.keep_copied</code> is on, and can be turned off in Settings › History. <span class="where"><code>recap-core</code> › <code>settings/</code></span></li>
       <li><b>Tray on GNOME.</b> No icon without the AppIndicator extension, and no fallback. <span class="where">§02 › System tray icon</span></li>
       <li><b>Tray left click.</b> Opens the tray menu (<code>ItemIsMenu</code>); it never starts a capture. <span class="where">§02 › System tray icon</span></li>
     </ol>

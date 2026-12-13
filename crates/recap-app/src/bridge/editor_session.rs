@@ -9,6 +9,8 @@
 //! `paint` may run on Qt's render thread: everything it draws is prepared on the GUI thread
 //! into [`Scene`] first.
 
+use crate::bridge::Say;
+use crate::bridge::set;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -501,53 +503,12 @@ impl qobject::EditorSession {
             _ => CursorHint::Arrow,
         };
         let c = qt_cursor(hint);
-        if self.cursor_shape != c {
-            self.as_mut().rust_mut().cursor_shape = c;
-            self.as_mut().cursor_shape_changed();
-        }
+        set!(self, cursor_shape, c, cursor_shape_changed);
     }
 
     // ----- annotations: the shared controls (see `annotation_host`) ---------------------
 
-    fn set_tool(self: Pin<&mut Self>, tool: QString) {
-        annotation_host::set_tool(self, &tool);
-    }
-
-    fn tool_key(self: Pin<&mut Self>, key: QString) -> bool {
-        annotation_host::tool_key(self, &key)
-    }
-
-    fn set_colour(self: Pin<&mut Self>, colour: QString) {
-        annotation_host::set_colour(self, &colour);
-    }
-
-    fn set_stroke_size(self: Pin<&mut Self>, size: i32) {
-        annotation_host::set_stroke_size(self, size);
-    }
-
-    fn undo(self: Pin<&mut Self>) {
-        annotation_host::undo(self);
-    }
-
-    fn redo(self: Pin<&mut Self>) {
-        annotation_host::redo(self);
-    }
-
-    fn delete_selected(self: Pin<&mut Self>) -> bool {
-        annotation_host::delete_selected(self)
-    }
-
-    fn set_draft_text(self: Pin<&mut Self>, text: QString) {
-        annotation_host::set_draft_text(self, &text);
-    }
-
-    fn commit_text(self: Pin<&mut Self>) {
-        annotation_host::commit_text(self);
-    }
-
-    fn cancel_text(self: Pin<&mut Self>) {
-        annotation_host::cancel_text(self);
-    }
+    annotation_host::controls!();
 
     fn apply_crop(mut self: Pin<&mut Self>) -> bool {
         match self.as_mut().edit(|a| a.apply_crop()).flatten() {
@@ -745,10 +706,6 @@ impl qobject::EditorSession {
         self.say(captures::copy_image(&out).unwrap_or_else(|t| t));
     }
 
-    fn say(self: Pin<&mut Self>, t: Toast) {
-        self.toast(qs(&t.text), qs(t.icon), qs(t.tone));
-    }
-
     /// `~/Pictures/Recap/<name>-edited.<ext>` (not taken yet) and the extension.
     fn planned_path(&self) -> (PathBuf, &'static str) {
         let ext = if self.format.to_string() == "jpg" {
@@ -793,18 +750,12 @@ impl qobject::EditorSession {
     // ----- state → properties and scene ------------------------------------------------
 
     fn set_dirty(mut self: Pin<&mut Self>, v: bool) {
-        if self.dirty != v {
-            self.as_mut().rust_mut().dirty = v;
-            self.as_mut().dirty_changed();
-        }
+        set!(self, dirty, v, dirty_changed);
     }
 
     fn set_prop_name(mut self: Pin<&mut Self>, name: &str) {
         let v = qs(name);
-        if self.name != v {
-            self.as_mut().rust_mut().name = v;
-            self.as_mut().name_changed();
-        }
+        set!(self, name, v, name_changed);
     }
 
     /// Re-fit the view, rebuild what `paint` draws, update every property, redraw.
@@ -858,31 +809,24 @@ impl qobject::EditorSession {
             }
         }
 
-        // Properties.
-        macro_rules! set {
-            ($field:ident, $value:expr, $notify:ident) => {{
-                let value = $value;
-                if self.$field != value {
-                    self.as_mut().rust_mut().$field = value;
-                    self.as_mut().$notify();
-                }
-            }};
-        }
         let view = self.scene.view;
         let base_size = self.scene.base.as_ref().map(Frame::size);
-        set!(has_image, base_size.is_some(), has_image_changed);
+        set!(self, has_image, base_size.is_some(), has_image_changed);
         set!(
+            self,
             image_size,
             qs(&base_size.map(|s| s.label()).unwrap_or_default()),
             image_size_changed
         );
         set!(
+            self,
             zoom,
             view.map_or(100, |v| (v.s * 100.0).round() as i32),
             zoom_changed
         );
         let scale = self.export_scale as u32;
         set!(
+            self,
             output_size,
             qs(&view.map_or(String::new(), |v| {
                 format!(
@@ -895,15 +839,20 @@ impl qobject::EditorSession {
         );
 
         let b = self.b.clone();
-        set!(beautify, b.enabled, beautify_changed);
-        set!(colour1, qs(&b.colours[0]), colour1_changed);
-        set!(colour2, qs(&b.colours[1]), colour2_changed);
-        set!(preset, b.preset().map_or(-1, |p| p as i32), preset_changed);
-        set!(angle, b.angle, angle_changed);
-        set!(padding, b.padding, padding_changed);
-        set!(corner_radius, b.radius, corner_radius_changed);
-        set!(shadow, b.shadow, shadow_changed);
-        set!(aspect, qs(b.aspect.id()), aspect_changed);
+        set!(self, beautify, b.enabled, beautify_changed);
+        set!(self, colour1, qs(&b.colours[0]), colour1_changed);
+        set!(self, colour2, qs(&b.colours[1]), colour2_changed);
+        set!(
+            self,
+            preset,
+            b.preset().map_or(-1, |p| p as i32),
+            preset_changed
+        );
+        set!(self, angle, b.angle, angle_changed);
+        set!(self, padding, b.padding, padding_changed);
+        set!(self, corner_radius, b.radius, corner_radius_changed);
+        set!(self, shadow, b.shadow, shadow_changed);
+        set!(self, aspect, qs(b.aspect.id()), aspect_changed);
 
         struct A {
             style: Style,
@@ -930,20 +879,21 @@ impl qobject::EditorSession {
         if let Some(a) = a {
             self.as_mut().rust_mut().style = a.style;
             annotation_host::remember_style(a.style);
-            set!(tool, qs(a.style.tool.id()), tool_changed);
-            set!(colour, qs(&a.style.colour.to_hex()), colour_changed);
-            set!(stroke_size, a.style.size as i32, stroke_size_changed);
-            set!(can_undo, a.can_undo, can_undo_changed);
-            set!(can_redo, a.can_redo, can_redo_changed);
-            set!(shape_selected, a.selected, shape_selected_changed);
+            set!(self, tool, qs(a.style.tool.id()), tool_changed);
+            set!(self, colour, qs(&a.style.colour.to_hex()), colour_changed);
+            set!(self, stroke_size, a.style.size as i32, stroke_size_changed);
+            set!(self, can_undo, a.can_undo, can_undo_changed);
+            set!(self, can_redo, a.can_redo, can_redo_changed);
+            set!(self, shape_selected, a.selected, shape_selected_changed);
             if let Some((pos, px, colour)) = &a.text {
-                set!(text_pos, pos.clone(), text_pos_changed);
-                set!(text_font_px, *px, text_font_px_changed);
-                set!(text_colour, qs(colour), text_colour_changed);
+                set!(self, text_pos, pos.clone(), text_pos_changed);
+                set!(self, text_font_px, *px, text_font_px_changed);
+                set!(self, text_colour, qs(colour), text_colour_changed);
             }
-            set!(text_editing, a.text.is_some(), text_editing_changed);
-            set!(cropping, a.crop.is_some(), cropping_changed);
+            set!(self, text_editing, a.text.is_some(), text_editing_changed);
+            set!(self, cropping, a.crop.is_some(), cropping_changed);
             set!(
+                self,
                 crop_label,
                 qs(&a.crop.unwrap_or_default()),
                 crop_label_changed

@@ -47,8 +47,10 @@ QtObject {
 
     function run(name, arg) {
         if (name === "capture") {
-            // A shortcut while the overlay is up does nothing.
+            // A shortcut while the overlay is up does nothing, except Scrolling capture
+            // while capturing: that is Done.
             if (Overlay.state === "idle") Overlay.start(arg)
+            else if (arg === "scroll" && Overlay.scrollPhase === "capturing") Overlay.confirm()
         } else if (name === "history") {
             if (Overlay.state === "idle") History.show()
         } else if (name === "edit") {

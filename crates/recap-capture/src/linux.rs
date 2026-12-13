@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use crate::{CaptureBackend, QtPlatform, kwin, portal, qt_platform, windows, x11};
+use crate::session::{self, Desktop, QtPlatform, qt_platform};
+use crate::{CaptureBackend, kwin, portal, x11};
 
 /// What Qt tries, in order, when `QT_QPA_PLATFORM` is unset.
 pub const DEFAULT_PLATFORMS: &[&str] = &["wayland", "xcb"];
@@ -21,7 +22,7 @@ pub fn session_backend(
             Arc::new(portal::PortalBackend::new(runtime))
         }
         None if qt_platform() == QtPlatform::X11 => x11_or_portal(runtime),
-        None if windows::detect() == Some(windows::Desktop::Kde) => {
+        None if session::desktop() == Some(Desktop::Kde) => {
             Arc::new(kwin::KwinBackend::new(runtime))
         }
         None => Arc::new(portal::PortalBackend::new(runtime)),
