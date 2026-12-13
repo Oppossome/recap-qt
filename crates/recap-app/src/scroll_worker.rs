@@ -22,6 +22,10 @@ const REPORT_EVERY: Duration = Duration::from_millis(100);
 const PREVIEW_MAX: PxSize = PxSize::new(360, 1600);
 /// No movement for this long after the start: "Nothing scrolls there".
 const STILL_FOR: Duration = Duration::from_secs(5);
+/// No frame is taken for this long after the start, so the screen can settle first (the
+/// selection overlay going away, the cast catching up). The first frame is the top of the
+/// image.
+const SETTLE: Duration = Duration::from_millis(250);
 
 /// What to do with the image once it is put together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,6 +145,9 @@ fn run(
             Err(RecvTimeoutError::Disconnected) => return,
         }
         let now = Instant::now();
+        if now - began < SETTLE {
+            continue;
+        }
         // Take the newest frame; the same one twice changes nothing.
         if let Some(frame) = latest()
             && !last.as_ref().is_some_and(|l| Arc::ptr_eq(l, &frame))
@@ -237,6 +244,24 @@ mod tests {
             *s = (*s as i64 + steps as i64 * 20).clamp(0, self.end as i64) as usize;
             Ok(())
         }
+    }
+
+    #[test]
+    fn no_frame_is_taken_until_the_screen_settles() {
+        let first: Arc<Mutex<Option<Instant>>> = Arc::default();
+        let seen = first.clone();
+        let latest = move || {
+            seen.lock().unwrap().get_or_insert_with(Instant::now);
+            Some(view(0))
+        };
+        let (tx, rx) = mpsc::channel();
+        let began = Instant::now();
+        let worker = std::thread::spawn(move || run(&latest, None, rx, &|_| {}));
+        std::thread::sleep(SETTLE * 2);
+        tx.send(Cmd::Finish(Finish::Editor)).unwrap();
+        worker.join().unwrap();
+        let first = first.lock().unwrap().expect("a frame was taken after settling");
+        assert!(first - began >= SETTLE, "{:?}", first - began);
     }
 
     #[test]

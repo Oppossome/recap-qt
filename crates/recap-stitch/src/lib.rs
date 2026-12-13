@@ -20,17 +20,26 @@
 //!   worst fifth (a caret, a hover highlight). Rows without detail on both sides do not
 //!   count, so blank margins never cause a match. A shift is taken only when it is close
 //!   and no other place fits almost as well; between equals, the last position wins.
+//! - **Away from the last position** (another part, a join, a jump past the frame) a fit
+//!   must clear more: a lower score, a wider margin over any other place, an eighth of the
+//!   frame of overlap with [`MIN_OVERLAP`] rows of detail, and a second check of
+//!   [`FINE_BANDS`] profiles, which tell unrelated lines of text apart where 32 bands do
+//!   not. Joining late is safe; joining wrong is silent.
+//! - **Contrast.** The thresholds are for ordinary pages. On dim text they shrink with the
+//!   contrast measured in the first frame, never below a multiple of its noise (see
+//!   [`Tune`]).
 //! - **Extending.** Rows outside the image are added above or below; rows already there are
 //!   kept as first seen, so content that changes in place does not churn the image.
 //! - **Gaps.** A frame that matches nowhere starts a new segment, placed in the direction of
-//!   the last scroll. Segments merge when a frame overlaps two of them. [`Stitcher::finish`]
-//!   keeps the segment the capture started in.
+//!   the last scroll. Segments merge when a frame at the end of one overlaps another. At
+//!   most [`MAX_PARTS`] are kept. [`Stitcher::finish`] keeps the segment the capture started
+//!   in.
 //!
 //! No I/O and no threads: the app feeds frames from a thread of its own.
 
 use std::collections::VecDeque;
 
-use recap_core::{Frame, PixelFormat, PxSize, VideoFrame};
+use recap_core::{Frame, PxSize, VideoFrame};
 
 /// Stitching stops at this many device pixels (FEATURES › 09 › Limit).
 pub const LIMIT: u32 = 20_000;
@@ -61,6 +70,28 @@ const EDGE: u32 = 24;
 const CANDIDATES: usize = 6;
 /// About this many blocks of rows per frame in the coarse search.
 const BLOCKS: usize = 128;
+/// A match away from the last position (another part, a join, a jump) must clear more:
+/// a score of at most this, no other place within `best × STRICT_NEAR + NEAR_ABS`, an
+/// overlap of an eighth of the frame (at least [`MIN_OVERLAP`] rows) with
+/// [`MIN_OVERLAP`] rows of detail, and a check at [`FINE_BANDS`] under [`FINE_ACCEPT`].
+const STRICT_ACCEPT: f32 = 5.0;
+const STRICT_NEAR: f32 = 2.0;
+/// Luminance averages per row for the check of a match away from the last position: 32
+/// bands blur unrelated lines of text into near matches, 128 do not.
+const FINE_BANDS: usize = 128;
+const FINE_ACCEPT: f32 = 4.0;
+/// Rows compared by that check, at most.
+const FINE_ROWS: usize = 96;
+/// Distance between unrelated rows below which a page counts as low contrast (ordinary
+/// text measures 35–50). Such pages get thresholds scaled down by the ratio (see
+/// [`Tune`]).
+const CONTRAST_REF: f32 = 20.0;
+/// Noise between two frames of the same rows, per band, when the first frame has no blank
+/// rows to measure it on.
+const NOISE_DEFAULT: f32 = 0.5;
+/// Parts kept at most; past that a gap drops the oldest part that is neither kept nor
+/// current.
+const MAX_PARTS: usize = 8;
 
 /// What [`Stitcher::push`] did with a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,17 +144,7 @@ struct Sig {
 impl Sig {
     /// Mean luminance difference per band.
     fn dist(&self, other: &Sig) -> f32 {
-        let sum: u32 = self
-            .bands
-            .iter()
-            .zip(&other.bands)
-            .map(|(a, b)| a.abs_diff(*b) as u32)
-            .sum();
-        sum as f32 / BANDS as f32
-    }
-
-    fn same(&self, other: &Sig) -> bool {
-        self.dist(other) <= SAME
+        band_dist(&self.bands, &other.bands)
     }
 
     fn coarse(&self) -> [f32; COARSE] {
@@ -138,39 +159,62 @@ impl Sig {
     }
 }
 
+fn band_dist(a: &[u8], b: &[u8]) -> f32 {
+    let sum: u32 = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as u32).sum();
+    sum as f32 / a.len().max(1) as f32
+}
+
+/// The mean of `d` leaving out the worst [`TRIM`] (a caret, a hover highlight); `None`
+/// with fewer than [`MIN_HITS`] values to say anything.
+fn trimmed_mean(d: &mut [f32]) -> Option<f32> {
+    if d.len() < MIN_HITS {
+        return None;
+    }
+    let keep = ((d.len() as f32 * (1.0 - TRIM)).ceil() as usize).clamp(MIN_HITS, d.len());
+    if keep < d.len() {
+        d.select_nth_unstable_by(keep - 1, f32::total_cmp);
+    }
+    Some(d[..keep].iter().sum::<f32>() / keep as f32)
+}
+
+/// Pixels of a row that go into its profile: all but the right edge (scroll bars).
+fn profiled(width: u32) -> usize {
+    (width - EDGE.min(width / 8)) as usize
+}
+
 /// Rows `rows` of `frame` as profiles, ignoring the right edge and the alpha / padding
 /// byte.
 fn signatures(frame: &VideoFrame, rows: std::ops::Range<usize>) -> Vec<Sig> {
     let w = frame.size.width as usize;
-    let used = w - EDGE.min(frame.size.width / 8) as usize;
-    // Byte offsets of red, green and blue, worked out once rather than per pixel.
-    let [r, g, b] = match frame.format {
-        PixelFormat::Bgrx | PixelFormat::Bgra => [2, 1, 0],
-        PixelFormat::Rgbx | PixelFormat::Rgba => [0, 1, 2],
-    };
+    let used = profiled(frame.size.width);
+    let rgb = frame.format.rgb_offsets();
     frame
         .data
         .chunks_exact((w * 4).max(4))
         .take(rows.end)
         .skip(rows.start)
-        .map(|row| signature(&row[..used * 4], [r, g, b]))
+        .map(|row| {
+            let (bands, flat) = profile::<BANDS>(&row[..used * 4], rgb);
+            Sig { bands, flat }
+        })
         .collect()
 }
 
 /// Every other column is enough for band averages, and halves the cost.
 const SAMPLE: usize = 2;
 
-fn signature(row: &[u8], [ri, gi, bi]: [usize; 3]) -> Sig {
+/// `N` luminance averages across `row`, and whether it has no detail.
+fn profile<const N: usize>(row: &[u8], [ri, gi, bi]: [usize; 3]) -> ([u8; N], bool) {
     let px = row.as_chunks::<4>().0;
     let n = px.len();
-    let mut bands = [0u8; BANDS];
+    let mut bands = [0u8; N];
     if n == 0 {
-        return Sig { bands, flat: true };
+        return (bands, true);
     }
     let (mut lo, mut hi) = (u8::MAX, 0u8);
     for (k, out) in bands.iter_mut().enumerate() {
-        let from = (k * n / BANDS).min(n - 1);
-        let to = ((k + 1) * n / BANDS).clamp(from + 1, n);
+        let from = (k * n / N).min(n - 1);
+        let to = ((k + 1) * n / N).clamp(from + 1, n);
         let (mut sum, mut count) = (0u32, 0u32);
         for p in px[from..to].iter().step_by(SAMPLE) {
             let l = ((p[ri] as u32 * 77 + p[gi] as u32 * 150 + p[bi] as u32 * 29) >> 8) as u8;
@@ -181,9 +225,67 @@ fn signature(row: &[u8], [ri, gi, bi]: [usize; 3]) -> Sig {
         }
         *out = (sum / count.max(1)) as u8;
     }
-    Sig {
-        bands,
-        flat: hi - lo <= FLAT_RANGE,
+    (bands, hi - lo <= FLAT_RANGE)
+}
+
+/// The thresholds of one capture. Distances between rows scale with the page's contrast:
+/// on dim text on a dark background unrelated lines are only a grey level or two apart,
+/// and the constants above would call them the same row. So each threshold shrinks with
+/// the measured contrast, but not below a multiple of the measured noise, or noise alone
+/// would look like movement. It never grows past its constant: on a stream so noisy that
+/// the floor would, the thresholds stay as they are for ordinary pages.
+#[derive(Debug, Clone, Copy)]
+struct Tune {
+    same: f32,
+    accept: f32,
+    strict: f32,
+    near_abs: f32,
+    fine: f32,
+}
+
+impl Tune {
+    /// From the first frame's profiles. Contrast is the median distance between rows a
+    /// third of the frame apart; noise is the jitter between neighbouring bands of blank
+    /// rows, which is what two frames of the same row differ by.
+    fn measure(sigs: &[Sig]) -> Self {
+        let h = sigs.len();
+        let k = h / 3;
+        let mut d: Vec<f32> = (0..h.saturating_sub(k))
+            .filter(|&i| k > 0 && !(sigs[i].flat && sigs[i + k].flat))
+            .map(|i| sigs[i].dist(&sigs[i + k]))
+            .collect();
+        let contrast = if d.len() < MIN_OVERLAP as usize {
+            CONTRAST_REF
+        } else {
+            let mid = d.len() / 2;
+            *d.select_nth_unstable_by(mid, f32::total_cmp).1
+        };
+        let blank: Vec<f32> = sigs
+            .iter()
+            .filter(|s| s.flat)
+            .map(|s| {
+                let j: u32 = s.bands.windows(2).map(|w| w[0].abs_diff(w[1]) as u32).sum();
+                j as f32 / (BANDS - 1) as f32
+            })
+            .collect();
+        let noise = if blank.len() < 8 {
+            NOISE_DEFAULT
+        } else {
+            blank.iter().sum::<f32>() / blank.len() as f32
+        };
+        Self::new(contrast, noise)
+    }
+
+    fn new(contrast: f32, noise: f32) -> Self {
+        let scale = (contrast / CONTRAST_REF).clamp(0.0, 1.0);
+        let at = |base: f32, floor: f32| (base * scale).max(floor * noise).min(base);
+        Self {
+            same: at(SAME, 2.5),
+            accept: at(ACCEPT, 4.0),
+            strict: at(STRICT_ACCEPT, 3.0),
+            near_abs: at(NEAR_ABS, 1.0),
+            fine: at(FINE_ACCEPT, 4.0),
+        }
     }
 }
 
@@ -240,13 +342,17 @@ impl Segment {
         self.sigs.push_front(sig);
     }
 
+    /// Rows `lo..hi` of a band of `n` rows that lie on this segment when its row 0 sits at
+    /// page coordinate `d`.
+    fn overlap(&self, n: i64, d: i64) -> (i64, i64) {
+        ((self.top - d).clamp(0, n), (self.bottom() - d).clamp(0, n))
+    }
+
     /// How badly `band` fits when its row 0 sits at page coordinate `d`: the mean profile
     /// distance of the rows it lines up, leaving out the worst [`TRIM`]. `None` when the
     /// overlap is too short or has too little detail to say.
     fn score(&self, band: &[Sig], d: i64, buf: &mut Vec<f32>) -> Option<f32> {
-        let n = band.len() as i64;
-        let lo = (self.top - d).clamp(0, n);
-        let hi = (self.bottom() - d).clamp(0, n);
+        let (lo, hi) = self.overlap(band.len() as i64, d);
         if hi - lo < MIN_OVERLAP as i64 {
             return None;
         }
@@ -258,14 +364,7 @@ impl Segment {
                 buf.push(a.dist(b));
             }
         }
-        if buf.len() < MIN_HITS {
-            return None;
-        }
-        let keep = ((buf.len() as f32 * (1.0 - TRIM)).ceil() as usize).clamp(MIN_HITS, buf.len());
-        if keep < buf.len() {
-            buf.select_nth_unstable_by(keep - 1, f32::total_cmp);
-        }
-        Some(buf[..keep].iter().sum::<f32>() / keep as f32)
+        trimmed_mean(buf)
     }
 
     /// Shifts in `from..=to` worth checking in full: peaks of the normalized
@@ -343,33 +442,36 @@ impl Segment {
         peaks.into_iter().map(|(d, _)| d).collect()
     }
 
-    /// Where `band` fits on this segment, if exactly one place fits clearly. `hint` is
-    /// where the last frame was: the shifts around it are searched first, and it wins a
-    /// tie.
-    fn find(&self, band: &[Sig], hint: Option<i64>) -> Option<i64> {
-        let n = band.len() as i64;
+    /// Shifts at which a band of `n` rows shares at least [`MIN_OVERLAP`] rows with this
+    /// segment.
+    fn valid(&self, n: i64) -> Option<(i64, i64)> {
         let valid = (
             self.top - n + MIN_OVERLAP as i64,
             self.bottom() - MIN_OVERLAP as i64,
         );
-        if valid.0 > valid.1 {
-            return None;
-        }
-        if let Some(h) = hint {
-            let local = ((h - n).max(valid.0), (h + n).min(valid.1));
-            if local.0 <= local.1 {
-                if let Some(d) = self.search(band, local, hint) {
-                    return Some(d);
-                }
-                if local == valid {
-                    return None;
-                }
-            }
-        }
-        self.search(band, valid, hint)
+        (valid.0 <= valid.1).then_some(valid)
     }
 
-    fn search(&self, band: &[Sig], range: (i64, i64), hint: Option<i64>) -> Option<i64> {
+    /// Rows of `band` at `d` that have detail on this segment or in the band.
+    fn detail(&self, band: &[Sig], d: i64) -> usize {
+        let (lo, hi) = self.overlap(band.len() as i64, d);
+        (lo..hi)
+            .filter(|&i| !(band[i as usize].flat && self.sigs[(d + i - self.top) as usize].flat))
+            .count()
+    }
+
+    /// The best place in `range` scoring at most `accept`, with no other place within
+    /// `best × near + near_abs`. `hint` (the last position) wins a tie, and settles which
+    /// of several close places it is (repeated content), as long as that place itself
+    /// scores at most `accept`.
+    fn search(
+        &self,
+        band: &[Sig],
+        range: (i64, i64),
+        hint: Option<i64>,
+        accept: f32,
+        (near, near_abs): (f32, f32),
+    ) -> Option<i64> {
         let step = band.len().div_ceil(BLOCKS).max(1) as i64;
         let mut candidates = self.coarse(band, range, step, hint.unwrap_or(range.0));
         if let Some(h) = hint
@@ -382,8 +484,8 @@ impl Segment {
         let mut fits: Vec<(i64, f32)> = Vec::new();
         for c in candidates {
             // The coarse search only saw every `step`th shift.
-            let near = (c - step + 1).max(range.0)..=(c + step - 1).min(range.1);
-            let best = near
+            let around = (c - step + 1).max(range.0)..=(c + step - 1).min(range.1);
+            let best = around
                 .filter_map(|d| Some((d, self.score(band, d, &mut buf)?)))
                 .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
             if let Some(f) = best
@@ -397,17 +499,17 @@ impl Segment {
             a.1.total_cmp(&b.1)
                 .then(near_hint(b.0).cmp(&near_hint(a.0)))
         })?;
-        if best.1 > ACCEPT {
+        if best.1 > accept {
             return None;
         }
-        let close = |f: &(i64, f32)| f.1 <= best.1 * NEAR + NEAR_ABS;
+        let close = |f: &(i64, f32)| f.1 <= best.1 * near + near_abs;
         let rivals = fits.iter().any(|f| (f.0 - best.0).abs() > PEAK && close(f));
         if !rivals {
             return Some(best.0);
         }
         // Several places fit (repeated content): only the last position settles it.
         fits.iter()
-            .filter(|f| near_hint(f.0) && close(f))
+            .filter(|f| near_hint(f.0) && close(f) && f.1 <= accept)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|f| f.0)
     }
@@ -433,17 +535,20 @@ pub struct Stitcher {
     dir: i64,
     next_id: u32,
     limited: bool,
+    tune: Tune,
 }
 
 impl Stitcher {
     /// Start from `first`. `limit` caps the height of the image (device px).
     pub fn new(first: &VideoFrame, limit: u32) -> Self {
         let h = first.size.height as usize;
+        let first_sigs = signatures(first, 0..h);
         Self {
             size: first.size,
             limit,
             first: (0..h).map(|y| rgba_row(first, y)).collect(),
-            first_sigs: signatures(first, 0..h),
+            tune: Tune::measure(&first_sigs),
+            first_sigs,
             fixed: None,
             segments: Vec::new(),
             start: 0,
@@ -479,19 +584,20 @@ impl Stitcher {
     fn first_move(&mut self, frame: &VideoFrame, sigs: &[Sig]) -> Push {
         let h = sigs.len();
         let first = &self.first_sigs;
-        if sigs.iter().zip(first).all(|(a, b)| a.same(b)) {
+        let tune = self.tune;
+        if sigs.iter().zip(first).all(|(a, b)| a.dist(b) <= tune.same) {
             return Push::Same;
         }
         let mut top = sigs
             .iter()
             .zip(first)
-            .take_while(|(a, b)| a.same(b))
+            .take_while(|(a, b)| a.dist(b) <= tune.same)
             .count();
         let mut bottom = sigs
             .iter()
             .rev()
             .zip(first.iter().rev())
-            .take_while(|(a, b)| a.same(b))
+            .take_while(|(a, b)| a.dist(b) <= tune.same)
             .count();
         // Blank rows next to the moving part are page margin as likely as not.
         while top > 0 && first[top - 1].flat {
@@ -507,7 +613,10 @@ impl Stitcher {
         // The profiles decide; the rows are only copied once the move is taken.
         let mut seg = Segment::new(0);
         seg.sigs = first[top..h - bottom].iter().copied().collect();
-        let at = seg.find(band, Some(0));
+        // Every shift with enough overlap is within a frame of 0: a near search.
+        let at = seg
+            .valid(band.len() as i64)
+            .and_then(|valid| seg.search(band, valid, Some(0), tune.accept, (NEAR, tune.near_abs)));
         if at == Some(0) || (at.is_none() && !informative(band)) {
             // Something changed in place (a caret, an animation), or the frame says nothing.
             return Push::Same;
@@ -534,14 +643,14 @@ impl Stitcher {
 
     fn place_frame(&mut self, frame: &VideoFrame, band: &[Sig], from: usize) -> Push {
         let cur = self.index_of(self.current);
-        if let Some(d) = self.segments[cur].find(band, Some(self.offset)) {
+        if let Some(d) = self.locate(cur, frame, band, from, Some(self.offset)) {
             return self.place(cur, d, frame, band, from);
         }
         // Then the other parts, nearest first.
         let mut others: Vec<usize> = (0..self.segments.len()).filter(|&i| i != cur).collect();
         others.sort_by_key(|&i| i.abs_diff(cur));
         for i in others {
-            if let Some(d) = self.segments[i].find(band, None) {
+            if let Some(d) = self.locate(i, frame, band, from, None) {
                 return self.place(i, d, frame, band, from);
             }
         }
@@ -549,6 +658,69 @@ impl Stitcher {
             return Push::Same;
         }
         self.gap(frame, band, from)
+    }
+
+    /// Where `band` (rows `from..` of `frame`) fits on segment `i`, if exactly one place
+    /// fits clearly. Near: the shifts within a frame of `hint` (where the last frame was).
+    /// Only when nothing fits there, far: the whole segment, without the hint, since the
+    /// last position says nothing about where a jump lands. A far match is more likely
+    /// chance than the page, so it must score at most [`STRICT_ACCEPT`] with a wider
+    /// margin, overlap by an eighth of the frame with [`MIN_OVERLAP`] rows of detail, and
+    /// hold at [`FINE_BANDS`].
+    fn locate(
+        &self,
+        i: usize,
+        frame: &VideoFrame,
+        band: &[Sig],
+        from: usize,
+        hint: Option<i64>,
+    ) -> Option<i64> {
+        let seg = &self.segments[i];
+        let tune = &self.tune;
+        let n = band.len() as i64;
+        let valid = seg.valid(n)?;
+        if let Some(h) = hint {
+            let window = ((h - n).max(valid.0), (h + n).min(valid.1));
+            if window.0 <= window.1 {
+                let near = (NEAR, tune.near_abs);
+                if let Some(d) = seg.search(band, window, hint, tune.accept, near) {
+                    return Some(d);
+                }
+                if window == valid {
+                    return None;
+                }
+            }
+        }
+        let far = (STRICT_NEAR, tune.near_abs);
+        let d = seg.search(band, valid, None, tune.strict, far)?;
+        let (lo, hi) = seg.overlap(n, d);
+        let far_ok = hi - lo >= (n / 8).max(MIN_OVERLAP as i64)
+            && seg.detail(band, d) >= MIN_OVERLAP as usize
+            && self.fine_fit(seg, frame, from, n, d);
+        far_ok.then_some(d)
+    }
+
+    /// Whether the band of `n` rows (rows `from..` of `frame`) really shows the same page
+    /// as `seg` when placed at `d`, compared at [`FINE_BANDS`] on up to [`FINE_ROWS`] rows
+    /// of the overlap.
+    fn fine_fit(&self, seg: &Segment, frame: &VideoFrame, from: usize, n: i64, d: i64) -> bool {
+        let (lo, hi) = seg.overlap(n, d);
+        let span = (hi - lo).max(0) as usize;
+        let w = frame.size.width as usize * 4;
+        let used = profiled(frame.size.width) * 4;
+        let rgb = frame.format.rgb_offsets();
+        let step = span.div_ceil(FINE_ROWS).max(1);
+        let mut dists = Vec::with_capacity(FINE_ROWS);
+        for i in (lo as usize..hi as usize).step_by(step) {
+            let y = from + i;
+            let (a, a_flat) = profile::<FINE_BANDS>(&frame.data[y * w..y * w + used], rgb);
+            let row = &seg.rows[(d + i as i64 - seg.top) as usize];
+            let (b, b_flat) = profile::<FINE_BANDS>(&row[..used], [0, 1, 2]);
+            if !(a_flat && b_flat) {
+                dists.push(band_dist(&a, &b));
+            }
+        }
+        trimmed_mean(&mut dists).is_some_and(|m| m <= self.tune.fine)
     }
 
     /// Rows a segment of `len` rows may still grow by.
@@ -586,8 +758,13 @@ impl Stitcher {
         }
         self.current = seg.id;
         self.offset = d;
+        // Another part is looked for only when the frame reaches an end of this one. A
+        // frame inside it shows rows that were compared with the other parts when they
+        // were added; it could differ from them now (an image that has loaded since), but
+        // searching every frame would cost a full search per part while scrolling back.
+        let at_end = d <= seg.top || d + n >= seg.bottom();
         let clipped = take_above < need_above || take_below < need_below;
-        let merged = self.merge(band, d);
+        let merged = at_end && self.merge(frame, band, from, d);
         if clipped {
             self.limited = true;
             Push::Limit
@@ -599,12 +776,16 @@ impl Stitcher {
     }
 
     /// Join every other segment that the frame at `d` in the current one also overlaps.
-    fn merge(&mut self, band: &[Sig], d: i64) -> bool {
-        let found: Vec<(u32, i64)> = self
-            .segments
-            .iter()
-            .filter(|s| s.id != self.current)
-            .filter_map(|s| Some((s.id, d - s.find(band, None)?)))
+    /// Every other part is tried, not only those on one side: a gap left by a refused
+    /// match (content that loaded in place) overlaps the part before it.
+    fn merge(&mut self, frame: &VideoFrame, band: &[Sig], from: usize, d: i64) -> bool {
+        let cur = self.index_of(self.current);
+        let found: Vec<(u32, i64)> = (0..self.segments.len())
+            .filter(|&i| i != cur)
+            .filter_map(|i| {
+                let at = self.locate(i, frame, band, from, None)?;
+                Some((self.segments[i].id, d - at))
+            })
             .collect();
         for &(id, delta) in &found {
             let other = self.segments.remove(self.index_of(id));
@@ -638,6 +819,16 @@ impl Stitcher {
     /// A frame that fits nowhere: a part of its own, after the current one in the
     /// direction of the last scroll.
     fn gap(&mut self, frame: &VideoFrame, band: &[Sig], from: usize) -> Push {
+        if self.segments.len() >= MAX_PARTS
+            && let Some(old) = self
+                .segments
+                .iter()
+                .filter(|s| s.id != self.start && s.id != self.current)
+                .map(|s| s.id)
+                .min()
+        {
+            self.segments.remove(self.index_of(old));
+        }
         let mut seg = Segment::new(self.next_id);
         self.next_id += 1;
         for (k, s) in band.iter().enumerate() {
@@ -899,6 +1090,8 @@ impl Canvas<'_> {
 
 #[cfg(test)]
 mod tests {
+    use recap_core::PixelFormat;
+
     use super::*;
 
     const W: u32 = 120;
@@ -1134,8 +1327,13 @@ mod tests {
     #[test]
     fn a_gap_upwards_goes_above() {
         let shot = Shot::PLAIN;
-        let (s, _) = run(&shot, &[400, 380, 0, 40, 80, 120, 160, 200, 240, 280, 320]);
-        assert_eq!(s.status().gaps, 0);
+        // At 320 the frame shares 40 rows with the first part, half of them blank margin:
+        // too little to join on away from the last position. At 360 it shares 80.
+        let (s, pushes) = run(
+            &shot,
+            &[400, 380, 0, 40, 80, 120, 160, 200, 240, 280, 320, 360],
+        );
+        assert_eq!(s.status().gaps, 0, "{pushes:?}");
         assert_image(&s, &shot, 0, 500);
     }
 
@@ -1232,50 +1430,83 @@ mod tests {
         v.wrapping_mul(0xbf58_476d_1ce4_e5b9)
     }
 
-    /// Luminance of a text page at integer row `y`: 20-row lines of word-like glyph blocks,
-    /// a picture every 15 lines.
-    fn text_px(x: u32, y: i64) -> f64 {
-        let line = y.div_euclid(20);
-        let r = y.rem_euclid(20);
-        if line.rem_euclid(15) == 7 {
-            // A picture: a smooth gradient with a pattern.
-            return 60.0 + ((x as f64 / 9.0).sin() * 40.0) + (y as f64 / 7.0).cos() * 40.0;
+    /// A text page `width` wide, glyphs `fg` on `bg`: 20-row lines of word-like glyph
+    /// blocks, a picture every 15 lines.
+    #[derive(Clone, Copy)]
+    struct Page {
+        width: u32,
+        fg: f64,
+        bg: f64,
+    }
+
+    impl Page {
+        const DEFAULT: Page = Page {
+            width: TW,
+            fg: 40.0,
+            bg: 246.0,
+        };
+
+        fn px(&self, x: u32, y: i64) -> f64 {
+            let line = y.div_euclid(20);
+            let r = y.rem_euclid(20);
+            if line.rem_euclid(15) == 7 {
+                // A picture: a smooth gradient with a pattern.
+                return 60.0 + ((x as f64 / 9.0).sin() * 40.0) + (y as f64 / 7.0).cos() * 40.0;
+            }
+            if !(4..16).contains(&r) {
+                return self.bg;
+            }
+            let h = mix(line as u64);
+            let words = 3 + (h % 8) as u32;
+            let len = 40 + (h >> 8) % ((self.width as u64 - 80) / 2);
+            if x as u64 >= len * 2 || (x / (self.width / words)) % 5 == 4 {
+                return self.bg;
+            }
+            let glyph = mix(h ^ ((x / 4) as u64) << 20 ^ ((r / 3) as u64) << 40);
+            if glyph.is_multiple_of(3) {
+                self.fg
+            } else {
+                self.bg
+            }
         }
-        if !(4..16).contains(&r) {
-            return 246.0;
+
+        /// The page seen at a fractional scroll through a region `height` rows tall, as
+        /// the compositor would resample it, with per-frame noise and a hover highlight at
+        /// frame rows `hover`.
+        fn frame(
+            &self,
+            height: u32,
+            scroll: f64,
+            seed: u64,
+            hover: Option<std::ops::Range<u32>>,
+        ) -> VideoFrame {
+            let w = self.width;
+            let mut data = Vec::with_capacity((w * height * 4) as usize);
+            for r in 0..height {
+                let y = scroll + r as f64;
+                let (y0, t) = (y.floor() as i64, y - y.floor());
+                for x in 0..w {
+                    let mut v = self.px(x, y0) * (1.0 - t) + self.px(x, y0 + 1) * t;
+                    if hover.as_ref().is_some_and(|h| h.contains(&r)) && (80..320).contains(&x) {
+                        v = v * 0.85 + 20.0;
+                    }
+                    let noise = (mix(seed ^ ((r as u64) << 32) ^ x as u64) % 5) as f64 - 2.0;
+                    let v = (v + noise).clamp(0.0, 255.0) as u8;
+                    data.extend([v, v, v, 255]);
+                }
+            }
+            VideoFrame {
+                size: PxSize::new(w, height),
+                format: PixelFormat::Rgbx,
+                data,
+            }
         }
-        let h = mix(line as u64);
-        let words = 3 + (h % 8) as u32;
-        let len = 40 + (h >> 8) % ((TW as u64 - 80) / 2);
-        if x as u64 >= len * 2 || (x / (TW / words)) % 5 == 4 {
-            return 246.0;
-        }
-        let glyph = mix(h ^ ((x / 4) as u64) << 20 ^ ((r / 3) as u64) << 40);
-        if glyph.is_multiple_of(3) { 40.0 } else { 246.0 }
     }
 
     /// The page seen at a fractional scroll, as the compositor would resample it, with
     /// per-frame noise and a hover highlight at frame rows `hover`.
     fn real_frame(scroll: f64, seed: u64, hover: Option<std::ops::Range<u32>>) -> VideoFrame {
-        let mut data = Vec::with_capacity((TW * TH * 4) as usize);
-        for r in 0..TH {
-            let y = scroll + r as f64;
-            let (y0, t) = (y.floor() as i64, y - y.floor());
-            for x in 0..TW {
-                let mut v = text_px(x, y0) * (1.0 - t) + text_px(x, y0 + 1) * t;
-                if hover.as_ref().is_some_and(|h| h.contains(&r)) && (80..320).contains(&x) {
-                    v = v * 0.85 + 20.0;
-                }
-                let noise = (mix(seed ^ ((r as u64) << 32) ^ x as u64) % 5) as f64 - 2.0;
-                let v = (v + noise).clamp(0.0, 255.0) as u8;
-                data.extend([v, v, v, 255]);
-            }
-        }
-        VideoFrame {
-            size: PxSize::new(TW, TH),
-            format: PixelFormat::Rgbx,
-            data,
-        }
+        Page::DEFAULT.frame(TH, scroll, seed, hover)
     }
 
     /// For each 50-row chunk of the image, the shift (within ±6) at which it best matches
@@ -1289,7 +1520,7 @@ mod tests {
                         let mut e = 0.0;
                         for y in c * 50..c * 50 + 50 {
                             for x in (0..TW - 30).step_by(3) {
-                                e += (lum(y, x) - text_px(x, from + y as i64 + k)).abs();
+                                e += (lum(y, x) - Page::DEFAULT.px(x, from + y as i64 + k)).abs();
                             }
                         }
                         e as i64
@@ -1371,5 +1602,110 @@ mod tests {
         assert_eq!(s.push(&real_frame(1500.0, 3, None)), Push::Gap);
         assert_eq!(s.status().gaps, 1);
         assert_eq!(s.finish().height(), TH + 100);
+    }
+
+    #[test]
+    fn a_part_after_a_jump_never_joins_unrelated_rows() {
+        // Wide bands blur lines of text into much the same profile; a join that is not
+        // near the last position must not take one stretch of text for another.
+        let page = Page {
+            width: 1200,
+            ..Page::DEFAULT
+        };
+        let h = 300;
+        let mut s = Stitcher::new(&page.frame(h, 0.0, 1, None), LIMIT);
+        let mut seed = 2;
+        for i in 1..=30 {
+            s.push(&page.frame(h, i as f64 * 100.0, seed, None));
+            seed += 1;
+        }
+        for i in 0..40 {
+            s.push(&page.frame(h, 20_000.0 + i as f64 * 100.0, seed, None));
+            seed += 1;
+        }
+        let st = s.status();
+        assert_eq!(st.gaps, 1);
+        assert!(!st.in_start);
+        assert_eq!(s.finish().height(), h + 3000);
+    }
+
+    #[test]
+    fn low_contrast_text_is_never_stitched_wrong_in_silence() {
+        for (fg, bg, readable) in [(70.0, 40.0, true), (55.0, 40.0, true), (48.0, 40.0, false)] {
+            let page = Page {
+                fg,
+                bg,
+                ..Page::DEFAULT
+            };
+            let mut s = Stitcher::new(&page.frame(TH, 0.0, 1, None), LIMIT);
+            for i in 1..=40 {
+                s.push(&page.frame(TH, i as f64 * 37.5, i + 1, None));
+            }
+            let st = s.status();
+            let height = s.finish().height();
+            let right = height == TH + 1500 && st.gaps == 0;
+            if readable {
+                assert!(right, "{fg} on {bg}: {height} px, {} gaps", st.gaps);
+            } else {
+                // Two grey levels of glyph per band are as much as the noise: matching
+                // may fail, but then it says so.
+                assert!(right || st.gaps > 0, "{fg} on {bg}: {height} px, no gap");
+            }
+        }
+    }
+
+    #[test]
+    fn the_last_position_never_wins_with_a_fit_that_fails() {
+        // A band of 100 rows of varying grey. The segment holds it 9 grey levels lighter at
+        // 0 (fits: 9 is within ACCEPT), other rows, then 14 lighter at 300 (fails, but
+        // within 9 × NEAR + NEAR_ABS of the best). Several places come close, and the
+        // last position is 300: it must not be taken for being there.
+        let row = |v: u32| Sig {
+            bands: [v as u8; BANDS],
+            flat: false,
+        };
+        let band: Vec<Sig> = (0..100).map(|i| row(50 + (mix(i) % 100) as u32)).collect();
+        let mut seg = Segment::new(0);
+        seg.sigs.extend((0..100).map(|i| row(59 + (mix(i) % 100) as u32)));
+        seg.sigs.extend((0..200).map(|i| row(200 - (mix(i + 1000) % 120) as u32)));
+        seg.sigs.extend((0..100).map(|i| row(64 + (mix(i) % 100) as u32)));
+        let valid = seg.valid(100).unwrap();
+        let rules = (NEAR, NEAR_ABS);
+        assert_eq!(seg.search(&band, valid, Some(300), ACCEPT, rules), None);
+        // Within ACCEPT, the last position does settle it.
+        assert_eq!(seg.search(&band, valid, Some(300), 15.0, rules), Some(300));
+    }
+
+    #[test]
+    fn thresholds_follow_the_page_contrast() {
+        let ordinary = Tune::measure(&signatures(&real_frame(0.0, 1, None), 0..TH as usize));
+        assert_eq!(
+            (ordinary.same, ordinary.accept, ordinary.strict),
+            (SAME, ACCEPT, STRICT_ACCEPT)
+        );
+        let dim = Page {
+            fg: 70.0,
+            bg: 40.0,
+            ..Page::DEFAULT
+        };
+        let dim = Tune::measure(&signatures(&dim.frame(TH, 0.0, 1, None), 0..TH as usize));
+        assert!(dim.same < SAME && dim.accept < ACCEPT, "{dim:?}");
+        // Never below the noise: the frames carry ±2 grey levels.
+        assert!(dim.same >= 1.0, "{dim:?}");
+    }
+
+    #[test]
+    fn parts_are_capped() {
+        let mut s = Stitcher::new(&real_frame(0.0, 1, None), LIMIT);
+        assert_eq!(s.push(&real_frame(100.0, 2, None)), Push::Extended);
+        for i in 0..20 {
+            let far = 5000.0 + i as f64 * 3000.0;
+            assert_eq!(s.push(&real_frame(far, i + 3, None)), Push::Gap);
+        }
+        let st = s.status();
+        assert_eq!(st.gaps, MAX_PARTS - 1);
+        // The part the capture started in is never the one dropped.
+        assert_eq!(s.finish().height(), TH + 100);
+        assert!(alignment(&s.finish(), 0).iter().all(|k| k.abs() <= 1));
     }
 }
