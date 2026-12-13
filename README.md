@@ -1,8 +1,8 @@
 # Recap
 
-A screenshot, screen recording and annotation tool for Linux, built with Rust and Qt 6 (QML).
+A screenshot, screen recording and annotation tool for Linux and Windows, built with Rust and Qt 6 (QML).
 
-![Capture menu](docs/00-screenshots/capture-menu.png)
+![Recap: screenshots, recordings & annotation for Linux & Windows](docs/00-screenshots/social-preview.png)
 
 ## Features
 
@@ -24,12 +24,12 @@ A screenshot, screen recording and annotation tool for Linux, built with Rust an
 | ![Video trimmer](docs/00-screenshots/trimmer.png) | ![Grab text (OCR)](docs/00-screenshots/grab-text.png) |
 | **Pick colour** | **History** |
 | ![Colour picker](docs/00-screenshots/pick-colour.png) | ![History](docs/00-screenshots/history.png) |
-| **Settings** | |
-| ![Settings](docs/00-screenshots/settings.png) | |
+| **Settings** | **Capture menu** |
+| ![Settings](docs/00-screenshots/settings.png) | ![Capture menu](docs/00-screenshots/capture-menu.png) |
 
 ## Installing
 
-Recap targets Wayland desktops first. It captures the screen through xdg-desktop-portal and PipeWire.
+On Linux, Recap targets Wayland desktops first. It captures the screen through xdg-desktop-portal and PipeWire.
 
 It also runs in X11 sessions (Xorg: i3, XFCE, Openbox, Plasma or GNOME on Xorg…). There it reads the X server directly, with no permission dialogs, snaps to windows through EWMH and binds its shortcuts with key grabs unless the desktop offers the GlobalShortcuts portal. If another app already owns a key, Settings › Shortcuts says so. Without a compositing manager (bare i3 or Openbox) the recording area is chosen on the frozen screen, and History shows without its dim.
 
