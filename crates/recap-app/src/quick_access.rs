@@ -8,9 +8,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use crate::capture::{Capture, format_bytes};
-use crate::frame::Frame;
-use crate::geometry::PxSize;
+use recap_core::Frame;
+use recap_core::PxSize;
+use recap_core::capture::{Capture, format_bytes};
 
 pub type CardId = u64;
 
@@ -38,7 +38,7 @@ pub struct Card {
     pub temp_file: Option<PathBuf>,
     pub thumb: Option<Arc<Frame>>,
     /// The History entry made for this capture, once it is written.
-    pub history_id: Option<crate::history::EntryId>,
+    pub history_id: Option<recap_core::history::EntryId>,
 }
 
 impl Card {
@@ -97,10 +97,12 @@ impl QuickAccessList {
         &self.cards
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.cards.len()
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.cards.is_empty()
     }
@@ -193,17 +195,12 @@ impl QuickAccessList {
     }
 
     /// The capture got its History entry.
-    pub fn set_history_id(&mut self, id: CardId, entry: crate::history::EntryId) -> bool {
+    pub fn set_history_id(&mut self, id: CardId, entry: recap_core::history::EntryId) -> bool {
         let Some(c) = self.get_mut(id) else {
             return false;
         };
         c.history_id = Some(entry);
         true
-    }
-
-    /// Remove every card (the process is ending).
-    pub fn clear(&mut self) -> Vec<Card> {
-        std::mem::take(&mut self.cards)
     }
 }
 

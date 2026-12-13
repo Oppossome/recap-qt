@@ -276,7 +276,7 @@
 │       │   ├── scroll_worker.rs <span class="c"># the stitching thread: frames in, status and preview out</span>
 │       │   ├── live_select.rs <span class="c"># choosing an area on the live screens (recording and scrolling capture)</span>
 │       │   ├── shortcuts/     <span class="c"># binds global shortcuts from settings (portal, compositor, X11; win32.rs)</span>
-│       │   ├── x11_keys.rs    <span class="c"># X11 without the portal: XGrabKey on the root window</span>
+│       │   │   └── x11_keys.rs    <span class="c"># X11 without the portal: XGrabKey on the root window</span>
 │       │   ├── autostart.rs   <span class="c"># writes/removes the autostart entry (Background portal in a Flatpak)</span>
 │       │   ├── install.rs     <span class="c"># how Recap was installed: Flatpak, packaged, dev</span>
 │       │   ├── tray/          <span class="c"># StatusNotifierItem + dbusmenu on the daemon's zbus connection (win32.rs: Windows)</span>
@@ -355,7 +355,7 @@
       <tr><td><a href="../01-design/01-capture-menu.html">01-capture-menu</a></td><td><code>qml/capture/</code></td><td><code>bridge/overlay.rs</code> · <code>Overlay</code> singleton</td><td>capture, ocr, core::settings</td></tr>
       <tr><td><a href="../01-design/02-capture-tool.html">02-capture-tool</a></td><td><code>qml/screenshot/</code></td><td><code>bridge/overlay.rs</code></td><td>annotate, capture (window list)</td></tr>
       <tr><td><a href="../01-design/03-image-editor.html">03-image-editor</a></td><td><code>qml/editor/</code></td><td><code>bridge/editor_session.rs</code> · <code>EditorSession</code>, one per window</td><td>annotate, beautify</td></tr>
-      <tr><td><a href="../01-design/04-recording.html">04-recording</a></td><td><code>qml/recording/</code></td><td><code>bridge/overlay.rs</code> (recording phases in <code>recording.rs</code>)</td><td>capture (screencast), media</td></tr>
+      <tr><td><a href="../01-design/04-recording.html">04-recording</a></td><td><code>qml/recording/</code></td><td><code>bridge/overlay.rs</code> + <code>overlay_record.rs</code> (recording phases in <code>recording.rs</code>)</td><td>capture (screencast), media</td></tr>
       <tr><td><a href="../01-design/05-quick-access.html">05-quick-access</a></td><td><code>qml/quickaccess/</code> + <code>components/CaptureCard</code></td><td><code>bridge/quick_access.rs</code></td><td>media (GIF), core</td></tr>
       <tr><td><a href="../01-design/06-video-trimmer.html">06-video-trimmer</a></td><td><code>qml/trimmer/</code></td><td><code>bridge/trimmer.rs</code> · <code>TrimmerSession</code>, one per window</td><td>media</td></tr>
       <tr><td><a href="../01-design/07-settings.html">07-settings</a></td><td><code>qml/settings/</code></td><td><code>bridge/settings.rs</code> · <code>AppSettings</code> singleton</td><td>core::settings, media (mic list), ocr (languages)</td></tr>
@@ -485,7 +485,7 @@
 
     <h3 id="snapping">Window snapping</h3>
     <p>Wayland has no generic way to list windows, so each desktop gets its own <b>window source</b>. Where there is none (stock GNOME), snapping stays off. Decided in §10; Sway, Hyprland and KWin were built in milestone 12, EWMH with X11 in milestone 14.</p>
-<pre><span class="c">// recap-capture/src/windows/: separate from CaptureBackend, because the capture and the</span>
+<pre><span class="c">// recap-capture/src/window_list/: separate from CaptureBackend, because the capture and the</span>
 <span class="c">// window list come from different places (the portal captures on KDE, KWin lists windows).</span>
 <span class="k">pub trait</span> <span class="t">WindowSource</span>: <span class="t">Send</span> + <span class="t">Sync</span> {
     <span class="k">fn</span> name(&amp;self) -&gt; &amp;<span class="k">'static</span> <span class="t">str</span>;
@@ -503,7 +503,7 @@
       <tr><td>GNOME, others</td><td>none of the above</td><td>none: snapping off</td><td></td></tr>
     </table></div>
     <ul>
-      <li><b>One place for detection.</b> <code>recap_capture::windows::detect()</code> names the desktop; <code>shortcuts/</code> uses it too, to decide whether to bind keys in Sway or Hyprland.</li>
+      <li><b>One place for detection.</b> <code>recap_capture::session::desktop()</code> names the desktop; <code>shortcuts/</code> uses it too, to decide whether to bind keys in Sway or Hyprland.</li>
       <li><b>Sockets, not CLIs.</b> The list is read on every freeze, so Recap speaks the Sway and Hyprland IPC protocols itself instead of spawning <code>swaymsg</code> or <code>hyprctl</code>. <code>shortcuts/</code> keeps spawning them, because binding is rare.</li>
       <li><b>KWin script.</b> KWin has no window-list call, but it runs scripts. On each freeze the source:
         <ol>
@@ -530,7 +530,7 @@
     <h3 id="x11">X11</h3>
     <p>Wayland stays first, but Recap also runs in an X11 session (decided in §10; built in milestone 14). X11 has its own capture backend, with no portal and no permission dialogs, and native fallbacks wherever the app uses layer shell or the portal on Wayland.</p>
     <ul>
-      <li><b>Detection.</b> <code>recap_capture::x11::is_session</code>: Qt runs on the <code>xcb</code> platform, i.e. <code>DISPLAY</code> is set and either <code>QT_QPA_PLATFORM=xcb</code>, or no platform is asked for and <code>WAYLAND_DISPLAY</code> is unset. Any other <code>QT_QPA_PLATFORM</code> (offscreen tests) never touches the X server, and Xwayland is never used for capture. <code>probe</code> then picks <code>X11Backend</code> (the portal if the display cannot be opened); <code>RECAP_BACKEND=x11</code> forces it.</li>
+      <li><b>Detection.</b> <code>recap_capture::qt_platform()</code> is <code>QtPlatform::X11</code>: Qt runs on the <code>xcb</code> platform, i.e. <code>DISPLAY</code> is set and either <code>QT_QPA_PLATFORM=xcb</code>, or no platform is asked for and <code>WAYLAND_DISPLAY</code> is unset. Any other <code>QT_QPA_PLATFORM</code> (offscreen tests) never touches the X server, and Xwayland is never used for capture. <code>probe</code> then picks <code>X11Backend</code> (the portal if the display cannot be opened); <code>RECAP_BACKEND=x11</code> forces it.</li>
       <li><b>Library.</b> <code>x11rb</code> (pure Rust, features <code>shm</code>, <code>randr</code>, <code>xfixes</code>, <code>shape</code>) in <code>recap-capture</code>, and plain <code>x11rb</code> in <code>recap-app</code> for the key grabs. No C libraries are added. Qt 6.5+'s <code>xcb</code> plugin needs <code>xcb-util-cursor</code>; nixpkgs' <code>qtbase</code> and the KDE Flatpak runtime already bring it.</li>
       <li><b>Freeze.</b> One MIT-SHM <code>GetImage</code> of the root window (a SysV segment, kept for the session; plain <code>GetImage</code> when SHM is missing, e.g. over SSH or without <code>--share=ipc</code>), converted from BGRx to RGBA and cut per screen at the RandR 1.5 monitor of the same name (Qt names its screens after them; otherwise Qt's own placement: native origin, size × scale). Device pixels are X pixels. Recap needs 32-bit little-endian pixels, which every desktop has today; anything else falls back to the portal.</li>
       <li><b>Windows.</b> EWMH, so snapping works under any modern window manager (i3, XFCE, KWin on X11, Openbox…). The backend lists them itself during the freeze (<code>lists_windows</code>), already in root (device) pixels, so no <code>WindowSource</code> or <code>to_device</code> is involved:
@@ -1033,7 +1033,7 @@
       <li><b>Control bar inside the recorded region.</b> Accepted in the video. The bar goes below the area, otherwise above it, and inside it only when neither fits; it is then recorded. <span class="where"><code>RecordMode.qml</code> › <code>ControlBar</code></span></li>
       <li><b>Shortcut recorder or the portal.</b> Where the GlobalShortcuts portal manages the keys, Settings shows the keys the desktop assigned, read-only, with a note to change them in the desktop's settings. The recorder is used only where Recap binds its own keys (Sway, Hyprland without the portal). <span class="where"><code>SettingsWindow.qml</code>, <code>KeyRecorder.qml</code>, <code>shortcuts/</code></span></li>
       <li><b>External edits to <code>settings.toml</code>.</b> Read at start-up only; nothing watches the file. Edits made while the daemon runs take effect at the next start, and are overwritten if Recap saves first. <span class="where"><code>SettingsStore::open</code></span></li>
-      <li><b>Copied-only captures on disk.</b> Kept by default: <code>history.keep_copied</code> is on, and can be turned off in Settings › History. <span class="where"><code>recap-core</code> › <code>settings.rs</code></span></li>
+      <li><b>Copied-only captures on disk.</b> Kept by default: <code>history.keep_copied</code> is on, and can be turned off in Settings › History. <span class="where"><code>recap-core</code> › <code>settings/</code></span></li>
       <li><b>Tray on GNOME.</b> No icon without the AppIndicator extension, and no fallback. <span class="where">§02 › System tray icon</span></li>
       <li><b>Tray left click.</b> Opens the tray menu (<code>ItemIsMenu</code>); it never starts a capture. <span class="where">§02 › System tray icon</span></li>
     </ol>

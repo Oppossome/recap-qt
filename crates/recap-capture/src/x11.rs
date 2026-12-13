@@ -35,12 +35,6 @@ use crate::screencast::{
 use crate::{CaptureBackend, CaptureError, Frozen, ScreenLayout, WindowInfo};
 use recap_core::sync::MutexExt;
 
-/// Whether Qt runs on X11 here ([`crate::qt_platform`]). Xwayland is never used for
-/// capture, and an offscreen run (tests) never touches the X server.
-pub fn is_session() -> bool {
-    crate::qt_platform() == crate::QtPlatform::X11
-}
-
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
         _NET_CLIENT_LIST_STACKING,

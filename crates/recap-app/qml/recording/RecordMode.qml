@@ -22,7 +22,7 @@ Item {
     readonly property bool hovering: choosing && pointerHere && Overlay.hoverLabel !== "" && !mine
     readonly property rect sel: Overlay.selection
     readonly property rect hole: mine ? sel : hovering ? Overlay.hoverRect : Qt.rect(0, 0, 0, 0)
-    readonly property color red: "#ff4d5e"
+    readonly property color red: Theme.red
     readonly property color tint: Theme.modes.record.tint
     readonly property color dim: Theme.overlayDim(0.45)
 
@@ -244,7 +244,7 @@ Item {
     // the apps being recorded.
     readonly property rect inputRegion: mode.mine && mode.recording && bar.visible
         ? Qt.rect(bar.x, bar.y, bar.width, bar.height) : Qt.rect(0, 0, 0, 0)
-    onInputRegionChanged: Overlay.setInputRegion(windowName, inputRegion.x, inputRegion.y,
+    onInputRegionChanged: Windows.setInputRegion(windowName, inputRegion.x, inputRegion.y,
                                                  inputRegion.width, inputRegion.height)
 
     // What the window draws while recording: the border line, its corner brackets (round caps)
@@ -268,7 +268,7 @@ Item {
         if (bar.visible) out.push([bar.x, bar.y, bar.width, bar.height])
         return out
     }
-    onShapeRectsChanged: Overlay.setShape(windowName, JSON.stringify(shapeRects))
+    onShapeRectsChanged: Windows.setShape(windowName, JSON.stringify(shapeRects))
 
     // The timer, size and meters.
     Timer {

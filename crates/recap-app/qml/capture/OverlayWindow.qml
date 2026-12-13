@@ -66,8 +66,8 @@ ApplicationWindow {
         if (layered) {
             // While recording, typing goes to the apps; the control bar takes the keyboard
             // only once clicked.
-            if (passThrough) Overlay.setKeyboardMode(objectName, focused ? 2 : 0)
-            else Overlay.setKeyboard(objectName, focused)
+            if (passThrough) Windows.setKeyboardMode(objectName, focused ? 2 : 0)
+            else Windows.setKeyboard(objectName, focused)
         } else if (focused && !passThrough && Qt.platform.pluginName !== "offscreen") {
             raise()
             requestActivate()

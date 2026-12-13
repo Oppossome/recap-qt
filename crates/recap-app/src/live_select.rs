@@ -89,7 +89,17 @@ impl LiveSelect {
             .position(|s| s.as_ref().is_some_and(|s| s.is_dragging()))
     }
 
-    pub fn press(&mut self, screen: usize, p: PxPoint) {
+    /// Whether input on `screen` counts: not while the area (`region`, or a drag) is on
+    /// another screen.
+    fn takes(&self, screen: usize, region: Option<(usize, PxRect)>) -> bool {
+        self.active_screen(region).is_none_or(|a| a == screen)
+    }
+
+    /// A press on `screen`; `region` is the area already chosen, if any.
+    pub fn press(&mut self, screen: usize, p: PxPoint, region: Option<(usize, PxRect)>) {
+        if !self.takes(screen, region) {
+            return;
+        }
         let window = self.select_mut(screen).and_then(|s| {
             // Without a drag this only moves the pointer, so the hovered window is current.
             s.motion(p);
@@ -101,7 +111,11 @@ impl LiveSelect {
         }
     }
 
-    pub fn motion(&mut self, screen: usize, p: PxPoint) {
+    /// The pointer moved on `screen`; `region` as for [`Self::press`].
+    pub fn motion(&mut self, screen: usize, p: PxPoint, region: Option<(usize, PxRect)>) {
+        if !self.takes(screen, region) {
+            return;
+        }
         if let Some(s) = self.select_mut(screen) {
             s.motion(p);
         }

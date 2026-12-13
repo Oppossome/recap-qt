@@ -91,28 +91,15 @@ impl RecordSession {
         &self.live
     }
 
-    /// The screen with the area (chosen, or being dragged).
-    pub fn active_screen(&self) -> Option<usize> {
-        self.live.active_screen(self.region)
-    }
-
     pub fn press(&mut self, screen: usize, p: PxPoint) {
-        if self.phase != RecPhase::Select {
-            return;
+        if self.phase == RecPhase::Select {
+            self.live.press(screen, p, self.region);
         }
-        if self.active_screen().is_some_and(|a| a != screen) {
-            return;
-        }
-        self.live.press(screen, p);
     }
 
     pub fn motion(&mut self, screen: usize, p: PxPoint) {
-        if self.phase != RecPhase::Select {
-            return;
-        }
-        match self.active_screen() {
-            Some(a) if a != screen => {}
-            _ => self.live.motion(screen, p),
+        if self.phase == RecPhase::Select {
+            self.live.motion(screen, p, self.region);
         }
     }
 
@@ -225,7 +212,7 @@ mod tests {
         assert_eq!(r.region.unwrap().1, PxRect::new(0, 0, 1920, 1080));
         r.reselect();
         assert_eq!(r.phase, RecPhase::Select);
-        assert!(r.region.is_none() && r.active_screen().is_none());
+        assert!(r.region.is_none() && r.live().active_screen(r.region).is_none());
     }
 
     #[test]

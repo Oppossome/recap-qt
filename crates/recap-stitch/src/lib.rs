@@ -39,7 +39,7 @@
 
 use std::collections::VecDeque;
 
-use recap_core::{Frame, PxSize, VideoFrame};
+use recap_core::{Frame, PixelFormat, PxSize, VideoFrame};
 
 /// Stitching stops at this many device pixels (FEATURES › 09 › Limit).
 pub const LIMIT: u32 = 20_000;
@@ -133,387 +133,12 @@ pub struct Status {
     pub position: Position,
 }
 
-/// A row's profile: luminance averages across its width.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Sig {
-    bands: [u8; BANDS],
-    /// No detail: blank margin, a rule of one colour.
-    flat: bool,
-}
+mod preview;
+mod segment;
+mod sig;
 
-impl Sig {
-    /// Mean luminance difference per band.
-    fn dist(&self, other: &Sig) -> f32 {
-        band_dist(&self.bands, &other.bands)
-    }
-
-    fn coarse(&self) -> [f32; COARSE] {
-        let per = BANDS / COARSE;
-        std::array::from_fn(|c| {
-            self.bands[c * per..(c + 1) * per]
-                .iter()
-                .map(|&v| v as f32)
-                .sum::<f32>()
-                / per as f32
-        })
-    }
-}
-
-fn band_dist(a: &[u8], b: &[u8]) -> f32 {
-    let sum: u32 = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as u32).sum();
-    sum as f32 / a.len().max(1) as f32
-}
-
-/// The mean of `d` leaving out the worst [`TRIM`] (a caret, a hover highlight); `None`
-/// with fewer than [`MIN_HITS`] values to say anything.
-fn trimmed_mean(d: &mut [f32]) -> Option<f32> {
-    if d.len() < MIN_HITS {
-        return None;
-    }
-    let keep = ((d.len() as f32 * (1.0 - TRIM)).ceil() as usize).clamp(MIN_HITS, d.len());
-    if keep < d.len() {
-        d.select_nth_unstable_by(keep - 1, f32::total_cmp);
-    }
-    Some(d[..keep].iter().sum::<f32>() / keep as f32)
-}
-
-/// Pixels of a row that go into its profile: all but the right edge (scroll bars).
-fn profiled(width: u32) -> usize {
-    (width - EDGE.min(width / 8)) as usize
-}
-
-/// Rows `rows` of `frame` as profiles, ignoring the right edge and the alpha / padding
-/// byte.
-fn signatures(frame: &VideoFrame, rows: std::ops::Range<usize>) -> Vec<Sig> {
-    let w = frame.size.width as usize;
-    let used = profiled(frame.size.width);
-    let rgb = frame.format.rgb_offsets();
-    frame
-        .data
-        .chunks_exact((w * 4).max(4))
-        .take(rows.end)
-        .skip(rows.start)
-        .map(|row| {
-            let (bands, flat) = profile::<BANDS>(&row[..used * 4], rgb);
-            Sig { bands, flat }
-        })
-        .collect()
-}
-
-/// Every other column is enough for band averages, and halves the cost.
-const SAMPLE: usize = 2;
-
-/// `N` luminance averages across `row`, and whether it has no detail.
-fn profile<const N: usize>(row: &[u8], [ri, gi, bi]: [usize; 3]) -> ([u8; N], bool) {
-    let px = row.as_chunks::<4>().0;
-    let n = px.len();
-    let mut bands = [0u8; N];
-    if n == 0 {
-        return (bands, true);
-    }
-    let (mut lo, mut hi) = (u8::MAX, 0u8);
-    for (k, out) in bands.iter_mut().enumerate() {
-        let from = (k * n / N).min(n - 1);
-        let to = ((k + 1) * n / N).clamp(from + 1, n);
-        let (mut sum, mut count) = (0u32, 0u32);
-        for p in px[from..to].iter().step_by(SAMPLE) {
-            let l = ((p[ri] as u32 * 77 + p[gi] as u32 * 150 + p[bi] as u32 * 29) >> 8) as u8;
-            lo = lo.min(l);
-            hi = hi.max(l);
-            sum += l as u32;
-            count += 1;
-        }
-        *out = (sum / count.max(1)) as u8;
-    }
-    (bands, hi - lo <= FLAT_RANGE)
-}
-
-/// The thresholds of one capture. Distances between rows scale with the page's contrast:
-/// on dim text on a dark background unrelated lines are only a grey level or two apart,
-/// and the constants above would call them the same row. So each threshold shrinks with
-/// the measured contrast, but not below a multiple of the measured noise, or noise alone
-/// would look like movement. It never grows past its constant: on a stream so noisy that
-/// the floor would, the thresholds stay as they are for ordinary pages.
-#[derive(Debug, Clone, Copy)]
-struct Tune {
-    same: f32,
-    accept: f32,
-    strict: f32,
-    near_abs: f32,
-    fine: f32,
-}
-
-impl Tune {
-    /// From the first frame's profiles. Contrast is the median distance between rows a
-    /// third of the frame apart; noise is the jitter between neighbouring bands of blank
-    /// rows, which is what two frames of the same row differ by.
-    fn measure(sigs: &[Sig]) -> Self {
-        let h = sigs.len();
-        let k = h / 3;
-        let mut d: Vec<f32> = (0..h.saturating_sub(k))
-            .filter(|&i| k > 0 && !(sigs[i].flat && sigs[i + k].flat))
-            .map(|i| sigs[i].dist(&sigs[i + k]))
-            .collect();
-        let contrast = if d.len() < MIN_OVERLAP as usize {
-            CONTRAST_REF
-        } else {
-            let mid = d.len() / 2;
-            *d.select_nth_unstable_by(mid, f32::total_cmp).1
-        };
-        let blank: Vec<f32> = sigs
-            .iter()
-            .filter(|s| s.flat)
-            .map(|s| {
-                let j: u32 = s.bands.windows(2).map(|w| w[0].abs_diff(w[1]) as u32).sum();
-                j as f32 / (BANDS - 1) as f32
-            })
-            .collect();
-        let noise = if blank.len() < 8 {
-            NOISE_DEFAULT
-        } else {
-            blank.iter().sum::<f32>() / blank.len() as f32
-        };
-        Self::new(contrast, noise)
-    }
-
-    fn new(contrast: f32, noise: f32) -> Self {
-        let scale = (contrast / CONTRAST_REF).clamp(0.0, 1.0);
-        let at = |base: f32, floor: f32| (base * scale).max(floor * noise).min(base);
-        Self {
-            same: at(SAME, 2.5),
-            accept: at(ACCEPT, 4.0),
-            strict: at(STRICT_ACCEPT, 3.0),
-            near_abs: at(NEAR_ABS, 1.0),
-            fine: at(FINE_ACCEPT, 4.0),
-        }
-    }
-}
-
-/// Row `y` of `frame` as RGBA.
-fn rgba_row(frame: &VideoFrame, y: usize) -> Box<[u8]> {
-    let w = frame.size.width as usize * 4;
-    frame.data[y * w..(y + 1) * w]
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .flat_map(|p| {
-            let [r, g, b] = frame.format.rgb(p);
-            [r, g, b, 255]
-        })
-        .collect()
-}
-
-/// A connected run of page rows.
-struct Segment {
-    /// Stable while segments come and go, so a [`Position`] stays meaningful.
-    id: u32,
-    /// Page coordinate of `rows[0]`; drops as rows are added above.
-    top: i64,
-    rows: VecDeque<Box<[u8]>>,
-    sigs: VecDeque<Sig>,
-}
-
-impl Segment {
-    fn new(id: u32) -> Self {
-        Self {
-            id,
-            top: 0,
-            rows: VecDeque::new(),
-            sigs: VecDeque::new(),
-        }
-    }
-
-    fn len(&self) -> u32 {
-        self.sigs.len() as u32
-    }
-
-    fn bottom(&self) -> i64 {
-        self.top + self.sigs.len() as i64
-    }
-
-    fn push_back(&mut self, row: Box<[u8]>, sig: Sig) {
-        self.rows.push_back(row);
-        self.sigs.push_back(sig);
-    }
-
-    fn push_front(&mut self, row: Box<[u8]>, sig: Sig) {
-        self.top -= 1;
-        self.rows.push_front(row);
-        self.sigs.push_front(sig);
-    }
-
-    /// Rows `lo..hi` of a band of `n` rows that lie on this segment when its row 0 sits at
-    /// page coordinate `d`.
-    fn overlap(&self, n: i64, d: i64) -> (i64, i64) {
-        ((self.top - d).clamp(0, n), (self.bottom() - d).clamp(0, n))
-    }
-
-    /// How badly `band` fits when its row 0 sits at page coordinate `d`: the mean profile
-    /// distance of the rows it lines up, leaving out the worst [`TRIM`]. `None` when the
-    /// overlap is too short or has too little detail to say.
-    fn score(&self, band: &[Sig], d: i64, buf: &mut Vec<f32>) -> Option<f32> {
-        let (lo, hi) = self.overlap(band.len() as i64, d);
-        if hi - lo < MIN_OVERLAP as i64 {
-            return None;
-        }
-        buf.clear();
-        for i in lo..hi {
-            let a = &band[i as usize];
-            let b = &self.sigs[(d + i - self.top) as usize];
-            if !(a.flat && b.flat) {
-                buf.push(a.dist(b));
-            }
-        }
-        trimmed_mean(buf)
-    }
-
-    /// Shifts in `from..=to` worth checking in full: peaks of the normalized
-    /// cross-correlation between `band` and this segment, both averaged over blocks of
-    /// `step` rows, tried every `step` rows (in line with `align`). Best first.
-    fn coarse(&self, band: &[Sig], (from, to): (i64, i64), step: i64, align: i64) -> Vec<i64> {
-        let n = band.len() as i64;
-        // Prefix sums of the coarse profiles: the band, and the segment rows in reach.
-        let prefix = |sigs: &mut dyn Iterator<Item = &Sig>| {
-            let mut out = vec![[0f64; COARSE]];
-            for s in sigs {
-                let c = s.coarse();
-                let last = *out.last().expect("starts with a zero row");
-                out.push(std::array::from_fn(|k| last[k] + c[k] as f64));
-            }
-            out
-        };
-        let bp = prefix(&mut band.iter());
-        let r0 = (from.max(self.top - n).max(self.top) - self.top) as usize;
-        let r1 = ((to + n).min(self.bottom()) - self.top).max(0) as usize;
-        let sp = prefix(&mut self.sigs.range(r0.min(r1)..r1));
-        let seg_at = |coord: i64| (coord - self.top) as usize - r0;
-
-        let first = from + (align - from).rem_euclid(step);
-        let mut scored: Vec<(i64, f64)> = Vec::new();
-        let mut d = first;
-        while d <= to {
-            let lo = (self.top - d).clamp(0, n);
-            let hi = (self.bottom() - d).clamp(0, n);
-            let blocks = (hi - lo) / step;
-            if hi - lo >= MIN_OVERLAP as i64 && blocks >= 3 {
-                let mut total = 0.0;
-                let mut used = 0;
-                for k in 0..COARSE {
-                    let (mut sx, mut sy, mut sxx, mut syy, mut sxy) = (0.0, 0.0, 0.0, 0.0, 0.0);
-                    for j in 0..blocks {
-                        let i = (lo + j * step) as usize;
-                        let x = bp[i + step as usize][k] - bp[i][k];
-                        let r = seg_at(d + i as i64);
-                        let y = sp[r + step as usize][k] - sp[r][k];
-                        sx += x;
-                        sy += y;
-                        sxx += x * x;
-                        syy += y * y;
-                        sxy += x * y;
-                    }
-                    let m = blocks as f64;
-                    let vx = sxx - sx * sx / m;
-                    let vy = syy - sy * sy / m;
-                    // Less than about half a grey level of variation: nothing to correlate.
-                    let floor = 0.25 * m * (step * step) as f64;
-                    if vx > floor && vy > floor {
-                        total += (sxy - sx * sy / m) / (vx * vy).sqrt();
-                        used += 1;
-                    }
-                }
-                if used > 0 {
-                    scored.push((d, total / used as f64));
-                }
-            }
-            d += step;
-        }
-        let mut peaks: Vec<(i64, f64)> = scored
-            .iter()
-            .enumerate()
-            .filter(|&(i, &(_, v))| {
-                v > 0.0
-                    && (i == 0 || scored[i - 1].1 <= v)
-                    && scored.get(i + 1).is_none_or(|next| next.1 <= v)
-            })
-            .map(|(_, &p)| p)
-            .collect();
-        peaks.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-        peaks.truncate(CANDIDATES);
-        peaks.into_iter().map(|(d, _)| d).collect()
-    }
-
-    /// Shifts at which a band of `n` rows shares at least [`MIN_OVERLAP`] rows with this
-    /// segment.
-    fn valid(&self, n: i64) -> Option<(i64, i64)> {
-        let valid = (
-            self.top - n + MIN_OVERLAP as i64,
-            self.bottom() - MIN_OVERLAP as i64,
-        );
-        (valid.0 <= valid.1).then_some(valid)
-    }
-
-    /// Rows of `band` at `d` that have detail on this segment or in the band.
-    fn detail(&self, band: &[Sig], d: i64) -> usize {
-        let (lo, hi) = self.overlap(band.len() as i64, d);
-        (lo..hi)
-            .filter(|&i| !(band[i as usize].flat && self.sigs[(d + i - self.top) as usize].flat))
-            .count()
-    }
-
-    /// The best place in `range` scoring at most `accept`, with no other place within
-    /// `best × near + near_abs`. `hint` (the last position) wins a tie, and settles which
-    /// of several close places it is (repeated content), as long as that place itself
-    /// scores at most `accept`.
-    fn search(
-        &self,
-        band: &[Sig],
-        range: (i64, i64),
-        hint: Option<i64>,
-        accept: f32,
-        (near, near_abs): (f32, f32),
-    ) -> Option<i64> {
-        let step = band.len().div_ceil(BLOCKS).max(1) as i64;
-        let mut candidates = self.coarse(band, range, step, hint.unwrap_or(range.0));
-        if let Some(h) = hint
-            && (range.0..=range.1).contains(&h)
-            && !candidates.contains(&h)
-        {
-            candidates.push(h);
-        }
-        let mut buf = Vec::new();
-        let mut fits: Vec<(i64, f32)> = Vec::new();
-        for c in candidates {
-            // The coarse search only saw every `step`th shift.
-            let around = (c - step + 1).max(range.0)..=(c + step - 1).min(range.1);
-            let best = around
-                .filter_map(|d| Some((d, self.score(band, d, &mut buf)?)))
-                .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
-            if let Some(f) = best
-                && !fits.iter().any(|g| g.0 == f.0)
-            {
-                fits.push(f);
-            }
-        }
-        let near_hint = |d: i64| hint.is_some_and(|h| (d - h).abs() <= PEAK);
-        let best = fits.iter().copied().min_by(|a, b| {
-            a.1.total_cmp(&b.1)
-                .then(near_hint(b.0).cmp(&near_hint(a.0)))
-        })?;
-        if best.1 > accept {
-            return None;
-        }
-        let close = |f: &(i64, f32)| f.1 <= best.1 * near + near_abs;
-        let rivals = fits.iter().any(|f| (f.0 - best.0).abs() > PEAK && close(f));
-        if !rivals {
-            return Some(best.0);
-        }
-        // Several places fit (repeated content): only the last position settles it.
-        fits.iter()
-            .filter(|f| near_hint(f.0) && close(f) && f.1 <= accept)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|f| f.0)
-    }
-}
+use segment::Segment;
+use sig::*;
 
 /// Builds the tall image from the frames of one region.
 pub struct Stitcher {
@@ -616,7 +241,7 @@ impl Stitcher {
         // Every shift with enough overlap is within a frame of 0: a near search.
         let at = seg
             .valid(band.len() as i64)
-            .and_then(|valid| seg.search(band, valid, Some(0), tune.accept, (NEAR, tune.near_abs)));
+            .and_then(|valid| seg.search(band, valid, Some(0), tune.near()));
         if at == Some(0) || (at.is_none() && !informative(band)) {
             // Something changed in place (a caret, an animation), or the frame says nothing.
             return Push::Same;
@@ -629,7 +254,7 @@ impl Stitcher {
         self.offset = 0;
         self.next_id = 1;
         match at {
-            Some(d) => self.place(0, d, frame, band, top),
+            Some(d) => self.place(0, d, frame, band, top, &[]),
             None => self.gap(frame, band, top),
         }
     }
@@ -644,15 +269,18 @@ impl Stitcher {
     fn place_frame(&mut self, frame: &VideoFrame, band: &[Sig], from: usize) -> Push {
         let cur = self.index_of(self.current);
         if let Some(d) = self.locate(cur, frame, band, from, Some(self.offset)) {
-            return self.place(cur, d, frame, band, from);
+            return self.place(cur, d, frame, band, from, &[]);
         }
         // Then the other parts, nearest first.
         let mut others: Vec<usize> = (0..self.segments.len()).filter(|&i| i != cur).collect();
         others.sort_by_key(|&i| i.abs_diff(cur));
+        // Parts that did not fit: unchanged when the frame is placed, so not tried again.
+        let mut tried = Vec::new();
         for i in others {
             if let Some(d) = self.locate(i, frame, band, from, None) {
-                return self.place(i, d, frame, band, from);
+                return self.place(i, d, frame, band, from, &tried);
             }
+            tried.push(self.segments[i].id);
         }
         if !informative(band) {
             return Push::Same;
@@ -682,8 +310,7 @@ impl Stitcher {
         if let Some(h) = hint {
             let window = ((h - n).max(valid.0), (h + n).min(valid.1));
             if window.0 <= window.1 {
-                let near = (NEAR, tune.near_abs);
-                if let Some(d) = seg.search(band, window, hint, tune.accept, near) {
+                if let Some(d) = seg.search(band, window, hint, tune.near()) {
                     return Some(d);
                 }
                 if window == valid {
@@ -691,21 +318,26 @@ impl Stitcher {
                 }
             }
         }
-        let far = (STRICT_NEAR, tune.near_abs);
-        let d = seg.search(band, valid, None, tune.strict, far)?;
+        let d = seg.search(band, valid, None, tune.far())?;
         let (lo, hi) = seg.overlap(n, d);
         let far_ok = hi - lo >= (n / 8).max(MIN_OVERLAP as i64)
             && seg.detail(band, d) >= MIN_OVERLAP as usize
-            && self.fine_fit(seg, frame, from, n, d);
+            && self.fine_fit(seg, frame, from, (lo, hi), d);
         far_ok.then_some(d)
     }
 
-    /// Whether the band of `n` rows (rows `from..` of `frame`) really shows the same page
-    /// as `seg` when placed at `d`, compared at [`FINE_BANDS`] on up to [`FINE_ROWS`] rows
-    /// of the overlap.
-    fn fine_fit(&self, seg: &Segment, frame: &VideoFrame, from: usize, n: i64, d: i64) -> bool {
-        let (lo, hi) = seg.overlap(n, d);
-        let span = (hi - lo).max(0) as usize;
+    /// Whether the band (rows `from..` of `frame`) really shows the same page as `seg` when
+    /// placed at `d`, compared at [`FINE_BANDS`] on up to [`FINE_ROWS`] rows of their overlap,
+    /// band rows `lo..hi`.
+    fn fine_fit(
+        &self,
+        seg: &Segment,
+        frame: &VideoFrame,
+        from: usize,
+        (lo, hi): (i64, i64),
+        d: i64,
+    ) -> bool {
+        let span = (hi - lo) as usize;
         let w = frame.size.width as usize * 4;
         let used = profiled(frame.size.width) * 4;
         let rgb = frame.format.rgb_offsets();
@@ -715,7 +347,7 @@ impl Stitcher {
             let y = from + i;
             let (a, a_flat) = profile::<FINE_BANDS>(&frame.data[y * w..y * w + used], rgb);
             let row = &seg.rows[(d + i as i64 - seg.top) as usize];
-            let (b, b_flat) = profile::<FINE_BANDS>(&row[..used], [0, 1, 2]);
+            let (b, b_flat) = profile::<FINE_BANDS>(&row[..used], PixelFormat::Rgba.rgb_offsets());
             if !(a_flat && b_flat) {
                 dists.push(band_dist(&a, &b));
             }
@@ -729,8 +361,17 @@ impl Stitcher {
         self.limit.saturating_sub(top + bottom + len)
     }
 
-    /// `band` (rows `from..` of `frame`) sits at page row `d` of segment `i`.
-    fn place(&mut self, i: usize, d: i64, frame: &VideoFrame, band: &[Sig], from: usize) -> Push {
+    /// `band` (rows `from..` of `frame`) sits at page row `d` of segment `i`. `tried`: parts
+    /// (ids) already found not to fit this frame.
+    fn place(
+        &mut self,
+        i: usize,
+        d: i64,
+        frame: &VideoFrame,
+        band: &[Sig],
+        from: usize,
+        tried: &[u32],
+    ) -> Push {
         let n = band.len() as i64;
         let (top, bottom) = (self.segments[i].top, self.segments[i].bottom());
         let same_part = self.segments[i].id == self.current;
@@ -764,7 +405,7 @@ impl Stitcher {
         // searching every frame would cost a full search per part while scrolling back.
         let at_end = d <= seg.top || d + n >= seg.bottom();
         let clipped = take_above < need_above || take_below < need_below;
-        let merged = at_end && self.merge(frame, band, from, d);
+        let merged = at_end && self.merge(frame, band, from, d, tried);
         if clipped {
             self.limited = true;
             Push::Limit
@@ -777,11 +418,19 @@ impl Stitcher {
 
     /// Join every other segment that the frame at `d` in the current one also overlaps.
     /// Every other part is tried, not only those on one side: a gap left by a refused
-    /// match (content that loaded in place) overlaps the part before it.
-    fn merge(&mut self, frame: &VideoFrame, band: &[Sig], from: usize, d: i64) -> bool {
+    /// match (content that loaded in place) overlaps the part before it. Parts in `tried` are
+    /// skipped: they were searched for this frame already.
+    fn merge(
+        &mut self,
+        frame: &VideoFrame,
+        band: &[Sig],
+        from: usize,
+        d: i64,
+        tried: &[u32],
+    ) -> bool {
         let cur = self.index_of(self.current);
         let found: Vec<(u32, i64)> = (0..self.segments.len())
-            .filter(|&i| i != cur)
+            .filter(|&i| i != cur && !tried.contains(&self.segments[i].id))
             .filter_map(|i| {
                 let at = self.locate(i, frame, band, from, None)?;
                 Some((self.segments[i].id, d - at))
@@ -889,111 +538,6 @@ impl Stitcher {
         }
         Frame::new(size, data).expect("rows are frame-wide")
     }
-
-    /// Everything captured so far, shrunk to fit `max`, for the live preview: gaps as red
-    /// dashed bands, parts that will be left out dimmed, and a purple frame around what the
-    /// region shows now (FEATURES › 09 › Live preview).
-    pub fn preview(&self, max: PxSize) -> Frame {
-        let w = self.size.width.max(1);
-        let gapless = match self.fixed {
-            None => self.first.len() as u32,
-            Some((top, bottom)) => {
-                top + bottom + self.segments.iter().map(Segment::len).sum::<u32>()
-            }
-        };
-        let k0 = fit(w, gapless, max);
-        let gap_rows = if self.segments.len() > 1 {
-            (14.0 / k0).ceil() as u32
-        } else {
-            0
-        };
-        let c = self.composite(gap_rows);
-        let total = c.rows.len().max(1) as u32;
-        let k = fit(w, total, max);
-        let ow = ((w as f64 * k).round() as u32).max(1);
-        let oh = ((total as f64 * k).round() as u32).max(1);
-        let mut out = vec![0u8; (ow * oh * 4) as usize];
-        let gap_fill = blend([13, 14, 18], RED, 0.22);
-        // Source byte offset of each output column.
-        let cols: Vec<usize> = (0..ow as usize)
-            .map(|ox| (((ox as f64 + 0.5) / k) as usize).min(w as usize - 1) * 4)
-            .collect();
-        for oy in 0..oh {
-            let sy = (((oy as f64 + 0.5) / k) as usize).min(c.rows.len().saturating_sub(1));
-            let line = &mut out[(oy * ow * 4) as usize..((oy + 1) * ow * 4) as usize];
-            match c.rows.get(sy) {
-                Some(Src::Row(row, dim)) => {
-                    for (px, &sx) in line.as_chunks_mut::<4>().0.iter_mut().zip(&cols) {
-                        let mut rgb = [row[sx], row[sx + 1], row[sx + 2]];
-                        if *dim {
-                            rgb = blend(rgb, [13, 14, 18], 0.55);
-                        }
-                        *px = [rgb[0], rgb[1], rgb[2], 255];
-                    }
-                }
-                Some(Src::Gap) | None => {
-                    for px in line.as_chunks_mut::<4>().0 {
-                        px.copy_from_slice(&[gap_fill[0], gap_fill[1], gap_fill[2], 255]);
-                    }
-                }
-            }
-        }
-        let mut canvas = Canvas {
-            data: &mut out,
-            width: ow,
-            height: oh,
-        };
-        let to_out = |r: usize| (r as f64 * k).round() as i64;
-        for &(a, b) in &c.gaps {
-            canvas.dashed_rect(to_out(a), to_out(b), RED);
-        }
-        if let Some((a, b)) = c.frame {
-            canvas.frame(to_out(a), to_out(b), PURPLE);
-        }
-        Frame::new(PxSize::new(ow, oh), out).expect("sized above")
-    }
-
-    /// Every row in preview order, with `gap_rows` between parts.
-    fn composite(&self, gap_rows: u32) -> Composite<'_> {
-        let mut c = Composite {
-            rows: Vec::new(),
-            gaps: Vec::new(),
-            frame: None,
-        };
-        let Some((top, bottom)) = self.fixed else {
-            c.rows.extend(self.first.iter().map(|r| Src::Row(r, false)));
-            c.frame = Some((0, self.first.len()));
-            return c;
-        };
-        let h = self.first.len();
-        c.rows.extend(
-            self.first[..top as usize]
-                .iter()
-                .map(|r| Src::Row(r, false)),
-        );
-        for (i, seg) in self.segments.iter().enumerate() {
-            if i > 0 {
-                let at = c.rows.len();
-                c.rows.extend((0..gap_rows).map(|_| Src::Gap));
-                c.gaps.push((at, c.rows.len()));
-            }
-            let at = c.rows.len();
-            let dim = seg.id != self.start;
-            c.rows.extend(seg.rows.iter().map(|r| Src::Row(r, dim)));
-            if seg.id == self.current {
-                let band = h - top as usize - bottom as usize;
-                let start = at as i64 + (self.offset - seg.top);
-                let start = start.max(0) as usize;
-                c.frame = Some((start, (start + band).min(c.rows.len())));
-            }
-        }
-        c.rows.extend(
-            self.first[h - bottom as usize..]
-                .iter()
-                .map(|r| Src::Row(r, false)),
-        );
-        c
-    }
 }
 
 /// Whether a frame's rows can be matched at all (a blank stretch of page cannot).
@@ -1001,98 +545,12 @@ fn informative(band: &[Sig]) -> bool {
     band.iter().filter(|s| !s.flat).count() >= MIN_HITS
 }
 
-/// Scale that fits `w × h` into `max`, never above 1.
-fn fit(w: u32, h: u32, max: PxSize) -> f64 {
-    (max.width as f64 / w.max(1) as f64)
-        .min(max.height as f64 / h.max(1) as f64)
-        .min(1.0)
-}
-
-const RED: [u8; 3] = [0xff, 0x4d, 0x5e];
-const PURPLE: [u8; 3] = [0xa9, 0x9d, 0xff];
-
-/// `a` covered by `b` at opacity `t`.
-fn blend(a: [u8; 3], b: [u8; 3], t: f64) -> [u8; 3] {
-    let m = |a: u8, b: u8| (a as f64 * (1.0 - t) + b as f64 * t).round() as u8;
-    [m(a[0], b[0]), m(a[1], b[1]), m(a[2], b[2])]
-}
-
-enum Src<'a> {
-    /// A row, and whether it is dimmed (a part that will be left out).
-    Row(&'a [u8], bool),
-    Gap,
-}
-
-struct Composite<'a> {
-    rows: Vec<Src<'a>>,
-    /// Gap bands, as row ranges.
-    gaps: Vec<(usize, usize)>,
-    /// The rows the region shows now.
-    frame: Option<(usize, usize)>,
-}
-
-/// The preview's pixels, for drawing outlines.
-struct Canvas<'a> {
-    data: &'a mut [u8],
-    width: u32,
-    height: u32,
-}
-
-impl Canvas<'_> {
-    fn put(&mut self, x: i64, y: i64, rgb: [u8; 3]) {
-        if x < 0 || y < 0 || x >= self.width as i64 || y >= self.height as i64 {
-            return;
-        }
-        let i = ((y as u32 * self.width + x as u32) * 4) as usize;
-        self.data[i..i + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
-    }
-
-    /// A full-width band from row `y0` to `y1` (exclusive), outlined with 2 px dashes.
-    fn dashed_rect(&mut self, y0: i64, y1: i64, rgb: [u8; 3]) {
-        let w = self.width as i64;
-        let on = |t: i64| t.rem_euclid(9) < 5;
-        for x in 0..w {
-            if on(x) {
-                for t in 0..2 {
-                    self.put(x, y0 + t, rgb);
-                    self.put(x, y1 - 1 - t, rgb);
-                }
-            }
-        }
-        for y in y0..y1 {
-            if on(y - y0) {
-                for t in 0..2 {
-                    self.put(t, y, rgb);
-                    self.put(w - 1 - t, y, rgb);
-                }
-            }
-        }
-    }
-
-    /// A 2 px outline around rows `y0..y1`, the full width.
-    fn frame(&mut self, y0: i64, y1: i64, rgb: [u8; 3]) {
-        let w = self.width as i64;
-        let y1 = y1.max(y0 + 4);
-        for x in 0..w {
-            for t in 0..2 {
-                self.put(x, y0 + t, rgb);
-                self.put(x, y1 - 1 - t, rgb);
-            }
-        }
-        for y in y0..y1 {
-            for t in 0..2 {
-                self.put(t, y, rgb);
-                self.put(w - 1 - t, y, rgb);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use recap_core::PixelFormat;
 
     use super::*;
+    use crate::preview::{PURPLE, RED};
 
     const W: u32 = 120;
 
@@ -1666,14 +1124,21 @@ mod tests {
         };
         let band: Vec<Sig> = (0..100).map(|i| row(50 + (mix(i) % 100) as u32)).collect();
         let mut seg = Segment::new(0);
-        seg.sigs.extend((0..100).map(|i| row(59 + (mix(i) % 100) as u32)));
-        seg.sigs.extend((0..200).map(|i| row(200 - (mix(i + 1000) % 120) as u32)));
-        seg.sigs.extend((0..100).map(|i| row(64 + (mix(i) % 100) as u32)));
+        seg.sigs
+            .extend((0..100).map(|i| row(59 + (mix(i) % 100) as u32)));
+        seg.sigs
+            .extend((0..200).map(|i| row(200 - (mix(i + 1000) % 120) as u32)));
+        seg.sigs
+            .extend((0..100).map(|i| row(64 + (mix(i) % 100) as u32)));
         let valid = seg.valid(100).unwrap();
-        let rules = (NEAR, NEAR_ABS);
-        assert_eq!(seg.search(&band, valid, Some(300), ACCEPT, rules), None);
+        let rules = |accept| Rules {
+            accept,
+            near: NEAR,
+            near_abs: NEAR_ABS,
+        };
+        assert_eq!(seg.search(&band, valid, Some(300), rules(ACCEPT)), None);
         // Within ACCEPT, the last position does settle it.
-        assert_eq!(seg.search(&band, valid, Some(300), 15.0, rules), Some(300));
+        assert_eq!(seg.search(&band, valid, Some(300), rules(15.0)), Some(300));
     }
 
     #[test]

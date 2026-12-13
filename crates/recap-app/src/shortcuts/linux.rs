@@ -3,7 +3,7 @@
 //! Where the GlobalShortcuts portal exists (KDE, GNOME, Hyprland) the shortcuts are bound
 //! through it: the desktop has the final say and may ask the user to confirm. Otherwise, on
 //! Sway and Hyprland, they are bound in the compositor at runtime to run `recap <command>`,
-//! and in an X11 session Recap grabs the keys itself (`XGrabKey`, [`crate::x11_keys`]).
+//! and in an X11 session Recap grabs the keys itself (`XGrabKey`, [`super::x11_keys`]).
 
 use std::path::{Path, PathBuf};
 
@@ -104,7 +104,7 @@ pub fn follow() {
                 if std::env::var_os("RECAP_DEBUG").is_some() {
                     eprintln!("recap: GlobalShortcuts portal unavailable ({e})");
                 }
-                if recap_capture::x11::is_session() {
+                if recap_capture::qt_platform() == recap_capture::QtPlatform::X11 {
                     x11(rx, pause).await;
                 } else {
                     compositor(rx, pause).await;
@@ -232,7 +232,7 @@ async fn portal(mut rx: Rx, mut pause: Pause) -> Result<(), ashpd::Error> {
 /// X11 without the portal: grab the keys on the root window, again whenever Settings ›
 /// Shortcuts or the keyboard layout changes.
 async fn x11(mut rx: Rx, mut pause: Pause) {
-    let keys = match tokio::task::spawn_blocking(crate::x11_keys::KeyGrabber::connect).await {
+    let keys = match tokio::task::spawn_blocking(super::x11_keys::KeyGrabber::connect).await {
         Ok(Some(k)) => k,
         _ => return,
     };
@@ -278,8 +278,8 @@ enum Compositor {
 
 /// Sway and Hyprland take bindings at runtime; others (KDE) go through the portal only.
 fn detect() -> Option<Compositor> {
-    use recap_capture::windows::Desktop;
-    match recap_capture::windows::detect()? {
+    use recap_capture::session::Desktop;
+    match recap_capture::session::desktop()? {
         Desktop::Sway => Some(Compositor::Sway),
         Desktop::Hyprland => Some(Compositor::Hyprland),
         Desktop::Kde => None,

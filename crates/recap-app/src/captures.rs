@@ -5,9 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::quick_access::{CardId, THUMB_SIZE};
 use cxx_qt_lib::QString;
 use recap_core::history::EntryId;
-use recap_core::quick_access::{CardId, THUMB_SIZE};
 use recap_core::{Capture, Frame, fsutil, naming};
 
 use crate::bridge::{native, quick_access, windows};

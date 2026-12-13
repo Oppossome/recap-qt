@@ -37,7 +37,7 @@ zbus.workspace = true
 ashpd.workspace = true
 libc.workspace = true
 x11rb.workspace = true
-futures-util = "0.3"
+futures-util.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [

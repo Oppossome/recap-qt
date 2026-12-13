@@ -18,7 +18,7 @@ Item {
     // The undimmed hole: the selection, else the window a click would snap to.
     readonly property rect hole: hasSelection ? sel : hovering ? Overlay.hoverRect : Qt.rect(0, 0, 0, 0)
     readonly property color dim: Theme.overlayDim(editing ? 0.55 : 0.5)
-    readonly property color outline: "#a99dff"
+    readonly property color outline: Theme.accent2
 
     // Back to the tool after typing, so shortcuts work again.
     readonly property bool typing: editing && Overlay.textEditing

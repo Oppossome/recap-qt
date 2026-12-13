@@ -7,6 +7,7 @@
 //!
 //! [`HistoryStore`]: recap_core::history::HistoryStore
 
+use crate::bridge::set;
 use std::path::Path;
 use std::pin::Pin;
 use std::time::SystemTime;
@@ -58,7 +59,7 @@ pub mod qobject {
         /// Shown instead of the cards when nothing matches; empty otherwise.
         #[qproperty(QString, empty_text, READ, NOTIFY)]
         /// The dim shows the desktop under it. False on X11 without a compositing manager:
-        /// then the window is cut down to the sheet (set_shape).
+        /// then the window is cut down to the sheet (Windows.setShape).
         #[qproperty(bool, see_through, READ, NOTIFY)]
         type History = super::HistoryRust;
 
@@ -84,18 +85,6 @@ pub mod qobject {
         /// is first shown.
         #[qinvokable]
         fn prepare_window(self: &History, object_name: &QString) -> bool;
-        /// While a card is dragged out, let drops through to the windows underneath.
-        #[qinvokable]
-        fn set_passthrough(self: &History, object_name: &QString, on: bool);
-        /// X11 without a compositing manager: draw only `rects` of the window (JSON
-        /// `[[x, y, w, h], …]`, logical px); `[]`: all of it.
-        #[qinvokable]
-        fn set_shape(self: &History, object_name: &QString, rects: &QString);
-        /// Take the keyboard (exclusive) or let it go. After a drag the sheet lets go when
-        /// the drop lands and takes it back once it has slid in again: two separate
-        /// changes, so the compositor really hands focus back.
-        #[qinvokable]
-        fn set_keyboard(self: &History, object_name: &QString, keyboard: bool);
 
         #[qinvokable]
         fn copy(self: Pin<&mut History>, id: i32);
@@ -392,36 +381,15 @@ impl qobject::History {
         } else {
             ""
         };
-        macro_rules! set {
-            ($field:ident, $value:expr, $notify:ident) => {{
-                let value = $value;
-                if self.$field != value {
-                    self.as_mut().rust_mut().$field = value;
-                    self.as_mut().$notify();
-                }
-            }};
-        }
-        set!(count, count, count_changed);
-        set!(pinned_count, pinned, pinned_count_changed);
-        set!(limit, limit, limit_changed);
-        set!(empty_text, qs(empty), empty_text_changed);
+        set!(self, count, count, count_changed);
+        set!(self, pinned_count, pinned, pinned_count_changed);
+        set!(self, limit, limit, limit_changed);
+        set!(self, empty_text, qs(empty), empty_text_changed);
     }
 
     fn prepare_window(&self, object_name: &QString) -> bool {
         // On the screen the user is at (the pointer's, on most compositors).
         native::setup_layer_fullscreen(object_name, true, true)
-    }
-
-    fn set_passthrough(&self, object_name: &QString, on: bool) {
-        native::set_input_passthrough(object_name, on);
-    }
-
-    fn set_shape(&self, object_name: &QString, rects: &QString) {
-        native::set_window_shape(object_name, rects);
-    }
-
-    fn set_keyboard(&self, object_name: &QString, keyboard: bool) {
-        native::set_layer_keyboard(object_name, keyboard);
     }
 
     fn entry(&self, id: i32) -> Option<HistoryEntry> {

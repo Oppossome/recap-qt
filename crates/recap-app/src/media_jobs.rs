@@ -17,7 +17,7 @@ pub fn thumbnail(path: &std::path::Path, info: &recap_media::MediaInfo) -> Optio
     if info.size.is_empty() {
         return None;
     }
-    let fit = info.size.fit_within(recap_core::quick_access::THUMB_SIZE);
+    let fit = info.size.fit_within(crate::quick_access::THUMB_SIZE);
     let size = PxSize::new(fit.width.max(2), fit.height.max(2));
     probe::filmstrip(path, info, 1, size).ok()
 }

@@ -401,7 +401,7 @@ Rectangle {
                 width: parent.width - 8
                 height: 2
                 radius: 1
-                color: Qt.rgba(1, 1, 1, 0.08)
+                color: Theme.hover
                 Rectangle {
                     width: parent.width * life.value
                     height: parent.height

@@ -40,3 +40,15 @@ pub(crate) fn qt_cursor(c: CursorHint) -> i32 {
         CursorHint::Grabbing => 18,
     }
 }
+
+/// Set a property of `$this` and notify, if the value changed.
+macro_rules! set {
+    ($this:ident, $field:ident, $value:expr, $notify:ident) => {{
+        let value = $value;
+        if $this.$field != value {
+            $this.as_mut().rust_mut().$field = value;
+            $this.as_mut().$notify();
+        }
+    }};
+}
+pub(crate) use set;

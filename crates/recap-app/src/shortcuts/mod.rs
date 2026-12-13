@@ -5,6 +5,10 @@
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(windows, path = "win32.rs")]
 mod platform;
+#[cfg(windows)]
+mod win_keys;
+#[cfg(target_os = "linux")]
+mod x11_keys;
 
 use std::sync::Arc;
 

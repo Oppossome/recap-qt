@@ -132,16 +132,16 @@ ApplicationWindow {
     }
 
     readonly property var nav: [
-        { id: "general", title: "General", icon: "gear", tint: "#a99dff", bg: Qt.rgba(124 / 255, 108 / 255, 1, 0.18) },
-        { id: "shortcuts", title: "Shortcuts", icon: "keyboard", tint: "#a99dff", bg: Qt.rgba(124 / 255, 108 / 255, 1, 0.18) },
-        { id: "capture", title: "Capture", icon: "screenshot", tint: "#a99dff", bg: Qt.rgba(124 / 255, 108 / 255, 1, 0.18) },
+        { id: "general", title: "General", icon: "gear", tint: Theme.accent2, bg: Theme.accentSoft },
+        { id: "shortcuts", title: "Shortcuts", icon: "keyboard", tint: Theme.accent2, bg: Theme.accentSoft },
+        { id: "capture", title: "Capture", icon: "screenshot", tint: Theme.accent2, bg: Theme.accentSoft },
         { id: "annotation", title: "Annotation", icon: "pen", tint: "#ff8592", bg: Qt.rgba(1, 77 / 255, 94 / 255, 0.14) },
         { id: "recording", title: "Recording", icon: "video", tint: "#ff7a87", bg: Qt.rgba(1, 77 / 255, 94 / 255, 0.16) },
-        { id: "quick-access", title: "Quick access", icon: "copy", tint: "#3ddc97", bg: Qt.rgba(61 / 255, 220 / 255, 151 / 255, 0.14) },
+        { id: "quick-access", title: "Quick access", icon: "copy", tint: Theme.green, bg: Qt.rgba(61 / 255, 220 / 255, 151 / 255, 0.14) },
         { id: "files", title: "Files", icon: "folder", tint: "#ffc65c", bg: Qt.rgba(1, 176 / 255, 46 / 255, 0.16) },
         { id: "text-colour", title: "Text & colour", icon: "ocr", tint: "#6cc4ff", bg: Qt.rgba(63 / 255, 167 / 255, 1, 0.16) },
-        { id: "history", title: "History", icon: "clock", tint: "#3ddc97", bg: Qt.rgba(61 / 255, 220 / 255, 151 / 255, 0.14) },
-        { id: "about", title: "About", icon: "info", tint: "#959cab", bg: Qt.rgba(1, 1, 1, 0.07) }
+        { id: "history", title: "History", icon: "clock", tint: Theme.green, bg: Qt.rgba(61 / 255, 220 / 255, 151 / 255, 0.14) },
+        { id: "about", title: "About", icon: "info", tint: Theme.muted, bg: Qt.rgba(1, 1, 1, 0.07) }
     ]
     function navOf(id) { return nav.find(n => n.id === id) }
 

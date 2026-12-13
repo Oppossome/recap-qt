@@ -134,23 +134,16 @@ impl ScrollSession {
         &self.live
     }
 
-    /// The screen with the area (chosen, or being dragged).
-    pub fn active_screen(&self) -> Option<usize> {
-        self.live.active_screen(self.region)
-    }
-
     pub fn press(&mut self, screen: usize, p: PxPoint) {
-        if self.phase != ScrollPhase::Select || self.active_screen().is_some_and(|a| a != screen) {
-            return;
+        if self.phase == ScrollPhase::Select {
+            self.live.press(screen, p, self.region);
         }
-        self.live.press(screen, p);
     }
 
     pub fn motion(&mut self, screen: usize, p: PxPoint) {
-        if self.phase != ScrollPhase::Select || self.active_screen().is_some_and(|a| a != screen) {
-            return;
+        if self.phase == ScrollPhase::Select {
+            self.live.motion(screen, p, self.region);
         }
-        self.live.motion(screen, p);
     }
 
     pub fn release(&mut self, screen: usize, p: PxPoint) -> Released {
@@ -336,7 +329,7 @@ mod tests {
         s.motion(0, PxPoint::new(1000, 900));
         assert_eq!(drag(&mut s, (1000, 900), (1010, 905)), Released::NoWindow);
         assert_eq!(s.phase, ScrollPhase::Select);
-        assert!(s.region.is_none() && s.active_screen().is_none());
+        assert!(s.region.is_none() && s.live().active_screen(s.region).is_none());
     }
 
     #[test]

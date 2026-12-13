@@ -177,7 +177,7 @@ Item {
     // app being scrolled.
     readonly property rect inputRegion: mode.capturing && mode.mine && toolbar.visible
         ? Qt.rect(toolbar.x, toolbar.y, toolbar.width, toolbar.height) : Qt.rect(0, 0, 0, 0)
-    onInputRegionChanged: Overlay.setInputRegion(windowName, inputRegion.x, inputRegion.y,
+    onInputRegionChanged: Windows.setInputRegion(windowName, inputRegion.x, inputRegion.y,
                                                  inputRegion.width, inputRegion.height)
 
     // What the window draws while capturing, for where it is cut down to that (X11 without
@@ -193,7 +193,7 @@ Item {
         out.push([preview.x, preview.y, preview.width, preview.height])
         return out
     }
-    onShapeRectsChanged: Overlay.setShape(windowName, JSON.stringify(shapeRects))
+    onShapeRectsChanged: Windows.setShape(windowName, JSON.stringify(shapeRects))
 
     HintBar {
         visible: mode.choosing && Overlay.focusScreen === mode.screenIndex

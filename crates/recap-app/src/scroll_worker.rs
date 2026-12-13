@@ -260,7 +260,10 @@ mod tests {
         std::thread::sleep(SETTLE * 2);
         tx.send(Cmd::Finish(Finish::Editor)).unwrap();
         worker.join().unwrap();
-        let first = first.lock().unwrap().expect("a frame was taken after settling");
+        let first = first
+            .lock()
+            .unwrap()
+            .expect("a frame was taken after settling");
         assert!(first - began >= SETTLE, "{:?}", first - began);
     }
 
