@@ -4,7 +4,6 @@
 //! The thumbnail is loaded on the GUI thread when `card_id` or `source` changes; `paint` (possibly on
 //! the render thread) only draws the frame it holds.
 
-use crate::bridge::set;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -39,8 +38,6 @@ pub mod qobject {
         /// Or a PNG file (`file://` URL), e.g. a History thumbnail.
         #[qproperty(QString, source, READ, WRITE = set_source, NOTIFY)]
         #[qproperty(f64, radius)]
-        /// The card has a thumbnail (videos get theirs with recording).
-        #[qproperty(bool, has_image, READ, NOTIFY)]
         type CaptureThumb = super::CaptureThumbRust;
 
         fn set_card_id(self: Pin<&mut CaptureThumb>, value: i32);
@@ -67,7 +64,6 @@ pub struct CaptureThumbRust {
     card_id: i32,
     source: QString,
     radius: f64,
-    has_image: bool,
     frame: Option<Arc<Frame>>,
 }
 
@@ -85,7 +81,6 @@ impl cxx_qt::Constructor<()> for qobject::CaptureThumb {
             card_id: -1,
             source: QString::default(),
             radius: 8.0,
-            has_image: false,
             frame: None,
         }
     }
@@ -128,9 +123,7 @@ impl qobject::CaptureThumb {
             let png = std::fs::read(&path).ok()?;
             Frame::from_png(&png).ok().map(Arc::new)
         });
-        let has = frame.is_some();
         self.as_mut().rust_mut().frame = frame;
-        set!(self, has_image, has, has_image_changed);
         self.update();
     }
 

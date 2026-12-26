@@ -178,9 +178,6 @@ pub mod qobject {
         /// Copy the composed PNG.
         #[qinvokable]
         fn copy(self: Pin<&mut EditorSession>);
-        /// Settings (gear): not built yet.
-        #[qinvokable]
-        fn open_settings(self: Pin<&mut EditorSession>);
 
         /// Show a toast with `icon`; `tone` is `ok`, `info` or `error`.
         #[qsignal]
@@ -384,21 +381,13 @@ impl qobject::EditorSession {
         };
         match native::load_image(&path) {
             Some(frame) => {
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "Image.png".into());
+                let name = captures::file_name(&path);
                 self.as_mut().set_image(frame, &name);
                 true
             }
             None => {
-                let msg = format!(
-                    "Could not open {}",
-                    path.file_name()
-                        .map(|n| n.to_string_lossy())
-                        .unwrap_or_default()
-                );
-                self.as_mut().toast(qs(&msg), qs("warn"), qs("error"));
+                let msg = format!("Could not open {}", captures::file_name(&path));
+                self.as_mut().say(Toast::error(msg));
                 false
             }
         }
@@ -514,7 +503,7 @@ impl qobject::EditorSession {
         match self.as_mut().edit(|a| a.apply_crop()).flatten() {
             Some(size) => {
                 let msg = format!("Cropped to {}", size.label());
-                self.as_mut().toast(qs(&msg), qs("crop"), qs("ok"));
+                self.as_mut().say(Toast::ok(msg, "crop"));
                 true
             }
             None => false,
@@ -740,13 +729,6 @@ impl qobject::EditorSession {
         }
     }
 
-    /// The gear button and Ctrl+, open Settings at the section for this window.
-    fn open_settings(self: Pin<&mut Self>) {
-        crate::bridge::windows::open_settings(Some(
-            recap_core::settings::SettingsSection::Annotation,
-        ));
-    }
-
     // ----- state → properties and scene ------------------------------------------------
 
     fn set_dirty(mut self: Pin<&mut Self>, v: bool) {
@@ -932,7 +914,6 @@ impl qobject::EditorSession {
             );
         }
         let target = RectF::new(l.image.x * s, l.image.y * s, l.image.w * s, l.image.h * s);
-        use recap_annotate::Painter;
         p.save();
         if l.radius > 0.0 {
             p.clip_path(&recap_annotate::Path::rounded_rect(target, l.radius * s));
@@ -940,7 +921,7 @@ impl qobject::EditorSession {
         p.image_smooth(target, base);
         p.translate(target.x, target.y);
         p.scale(s);
-        sc.ops.replay(&mut p);
+        p.replay(&sc.ops);
         p.restore();
     }
 }

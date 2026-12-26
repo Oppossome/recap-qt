@@ -33,10 +33,9 @@ impl qobject::Overlay {
             },
             |e| {
                 // Back to the menu (the screens are still frozen there).
-                controller::with(|c| c.record_failed());
+                controller::with(|c| c.back_to_menu());
                 match e {
                     CaptureError::Denied => "Recording was not allowed".to_owned(),
-                    CaptureError::Unsupported => "This desktop cannot record the screen".to_owned(),
                     e => format!("Could not record: {e}"),
                 }
             },
@@ -97,18 +96,14 @@ impl qobject::Overlay {
                     Ok(r) if still_wanted => {
                         let (sys, mic) = (r.config().system_audio, r.config().mic);
                         if let Some(problem) = r.audio_problem() {
-                            o.as_mut().toast(qs(problem), qs("warn"), qs("error"));
+                            o.as_mut().say(Toast::error(problem));
                         }
                         o.as_mut().rust_mut().recorder = Some(r);
                         o.as_mut().rust_mut().rec_system = sys;
                         o.as_mut().rec_system_changed();
                         o.as_mut().rust_mut().rec_mic = mic;
                         o.as_mut().rec_mic_changed();
-                        controller::with(|c| {
-                            if let Some(r) = c.record_mut() {
-                                r.phase = RecPhase::Live;
-                            }
-                        });
+                        controller::with(|c| c.set_record_phase(RecPhase::Live));
                     }
                     Ok(r) => r.discard(),
                     Err(e) => {
@@ -132,13 +127,11 @@ impl qobject::Overlay {
             true
         };
         controller::with(|c| {
-            if let Some(r) = c.record_mut() {
-                r.phase = if paused {
-                    RecPhase::Paused
-                } else {
-                    RecPhase::Live
-                };
-            }
+            c.set_record_phase(if paused {
+                RecPhase::Paused
+            } else {
+                RecPhase::Live
+            })
         });
         if paused {
             self.as_mut()
@@ -160,7 +153,7 @@ impl qobject::Overlay {
         } else {
             ("Microphone live", "mic")
         };
-        self.as_mut().toast(qs(text), qs(icon), qs("ok"));
+        self.as_mut().say(Toast::ok(text, icon));
         self.as_mut().record_tick();
     }
 
@@ -171,13 +164,8 @@ impl qobject::Overlay {
         match r.restart() {
             Ok(()) => {
                 self.as_mut().rust_mut().recorder = Some(r);
-                controller::with(|c| {
-                    if let Some(r) = c.record_mut() {
-                        r.phase = RecPhase::Live;
-                    }
-                });
-                self.as_mut()
-                    .toast(qs("Restarted"), qs("restart"), qs("ok"));
+                controller::with(|c| c.set_record_phase(RecPhase::Live));
+                self.as_mut().say(Toast::ok("Restarted", "restart"));
             }
             Err(e) => {
                 controller::with(|c| c.record_mut().map(RecordSession::reselect));
@@ -196,8 +184,7 @@ impl qobject::Overlay {
         if let Some(cast) = &self.cast {
             cast.set_crop(None);
         }
-        self.as_mut()
-            .toast(qs("Recording discarded"), qs("trash"), qs("ok"));
+        self.as_mut().say(Toast::ok("Recording discarded", "trash"));
     }
 
     pub(super) fn record_discard(mut self: Pin<&mut Self>) {

@@ -49,10 +49,9 @@ impl qobject::Overlay {
                 o.sync();
             },
             |e| {
-                controller::with(|c| c.scroll_failed());
+                controller::with(|c| c.back_to_menu());
                 match e {
                     CaptureError::Denied => "Scrolling capture was not allowed".to_owned(),
-                    CaptureError::Unsupported => "This desktop cannot share the screen".to_owned(),
                     e => format!("Could not start scrolling capture: {e}"),
                 }
             },

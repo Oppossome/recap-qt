@@ -1,5 +1,5 @@
 //! `AppSettings` QML singleton: every setting, for the Settings window (07) and the screens
-//! that share values with it (audio toggles, colour format, toasts). Reads and writes go
+//! that share values with it (through `Prefs.qml`). Reads and writes go
 //! through the one [`recap_core::SettingsStore`]; changes from anywhere (another screen, a
 //! reset) reach QML through the store's subscription.
 
@@ -7,7 +7,7 @@ use std::pin::Pin;
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
-use recap_core::settings::{Choice, SettingsSection};
+use recap_core::settings::SettingsSection;
 
 use crate::bridge::set;
 use crate::context;
@@ -25,10 +25,6 @@ pub mod qobject {
         #[qobject]
         #[qml_element]
         #[qml_singleton]
-        #[qproperty(bool, system_audio, READ, WRITE = set_system_audio, NOTIFY)]
-        #[qproperty(bool, microphone, READ, WRITE = set_microphone, NOTIFY)]
-        #[qproperty(bool, toasts, READ, WRITE = set_toasts, NOTIFY)]
-        #[qproperty(QString, colour_format, READ, WRITE = set_colour_format, NOTIFY)]
         #[qproperty(QString, version, READ, CONSTANT)]
         /// Every setting as JSON, keyed like `settings.toml` (`general.launch_at_login`…).
         #[qproperty(QString, values, READ, NOTIFY)]
@@ -53,16 +49,14 @@ pub mod qobject {
         #[qproperty(QString, shortcuts_taken, READ, NOTIFY)]
         type AppSettings = super::AppSettingsRust;
 
-        // Custom setters: writes go through the store, which validates them.
-        fn set_system_audio(self: Pin<&mut AppSettings>, value: bool);
-        fn set_microphone(self: Pin<&mut AppSettings>, value: bool);
-        fn set_toasts(self: Pin<&mut AppSettings>, value: bool);
-        fn set_colour_format(self: Pin<&mut AppSettings>, value: QString);
-
         /// Set the setting at `path` (`files.jpg_quality`) to `json` (`92`, `"png"`, `true`).
         /// Returns the store's error message, or an empty string when it was taken.
         #[qinvokable]
         fn set(self: Pin<&mut AppSettings>, path: &QString, json: &QString) -> QString;
+        /// [`set`](Self::set) for a control with nowhere to show the error: a refusal is
+        /// emitted as `rejected`.
+        #[qinvokable]
+        fn set_or_reject(self: Pin<&mut AppSettings>, path: &QString, json: &QString);
         /// Check a value without keeping it: the error message, or empty.
         #[qinvokable]
         fn check(self: &AppSettings, path: &QString, json: &QString) -> QString;
@@ -102,10 +96,6 @@ pub mod qobject {
 }
 
 pub struct AppSettingsRust {
-    system_audio: bool,
-    microphone: bool,
-    toasts: bool,
-    colour_format: QString,
     version: QString,
     values: QString,
     choices: QString,
@@ -120,10 +110,6 @@ pub struct AppSettingsRust {
 impl Default for AppSettingsRust {
     fn default() -> Self {
         Self {
-            system_audio: false,
-            microphone: false,
-            toasts: false,
-            colour_format: QString::default(),
             version: QString::from(env!("CARGO_PKG_VERSION")),
             values: QString::default(),
             choices: QString::from(&recap_core::settings::choices().to_string()),
@@ -175,29 +161,16 @@ impl cxx_qt::Initialize for qobject::AppSettings {
 }
 
 impl qobject::AppSettings {
-    fn set_system_audio(mut self: Pin<&mut Self>, value: bool) {
-        self.as_mut()
-            .write_or_reject("recording.system_audio", value.into());
-    }
-
-    fn set_microphone(mut self: Pin<&mut Self>, value: bool) {
-        self.as_mut()
-            .write_or_reject("recording.microphone", value.into());
-    }
-
-    fn set_toasts(mut self: Pin<&mut Self>, value: bool) {
-        self.as_mut()
-            .write_or_reject("general.toasts", value.into());
-    }
-
-    fn set_colour_format(mut self: Pin<&mut Self>, value: QString) {
-        self.as_mut()
-            .write_or_reject("text_colour.colour_format", value.to_string().into());
-    }
-
     fn set(self: Pin<&mut Self>, path: &QString, json: &QString) -> QString {
         let result = parse(json).and_then(|v| self.write(&path.to_string(), v));
         QString::from(&result.err().unwrap_or_default())
+    }
+
+    fn set_or_reject(mut self: Pin<&mut Self>, path: &QString, json: &QString) {
+        let message = self.as_mut().set(path, json);
+        if !message.is_empty() {
+            self.rejected(message);
+        }
     }
 
     fn check(&self, path: &QString, json: &QString) -> QString {
@@ -345,25 +318,9 @@ impl qobject::AppSettings {
         }
     }
 
-    fn write_or_reject(mut self: Pin<&mut Self>, path: &str, value: serde_json::Value) {
-        if let Err(message) = self.as_mut().write(path, value) {
-            self.rejected(QString::from(&message));
-        }
-    }
-
     /// Copy the store's current values into the properties, notifying only what changed.
     fn refresh(mut self: Pin<&mut Self>) {
         let s = context::get().settings.get();
-        set!(
-            self,
-            system_audio,
-            s.recording.system_audio,
-            system_audio_changed
-        );
-        set!(self, microphone, s.recording.microphone, microphone_changed);
-        set!(self, toasts, s.general.toasts, toasts_changed);
-        let fmt = QString::from(&s.text_colour.colour_format.id());
-        set!(self, colour_format, fmt, colour_format_changed);
         let values = QString::from(&serde_json::to_string(&*s).unwrap_or_default());
         set!(self, values, values, values_changed);
     }

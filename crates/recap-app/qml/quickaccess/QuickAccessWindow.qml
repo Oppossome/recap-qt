@@ -43,7 +43,7 @@ Window {
         interval: 20000
         repeat: true
         running: win.visible
-        onTriggered: QuickAccess.tick()
+        onTriggered: QuickAccess.sync()
     }
 
     Item {

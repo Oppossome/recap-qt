@@ -9,7 +9,7 @@ Rectangle {
     id: root
 
     // Popovers open above the bar (it sits under the selection) or below it.
-    property alias popUp: tools.popUp
+    property alias popDirection: tools.popDirection
     function closePopover() { tools.closePopover() }
 
     width: row.implicitWidth + 10
@@ -54,27 +54,13 @@ Rectangle {
             onClicked: Overlay.pin()
         }
         // Done: what Enter does in Settings › Capture (copy, save or both), then Quick access.
-        AbstractButton {
-            id: done
+        Btn {
             anchors.verticalCenter: parent.verticalCenter
-            implicitWidth: doneRow.implicitWidth + 24
             implicitHeight: 34
-            hoverEnabled: true
-            focusPolicy: Qt.NoFocus
+            primary: true
+            iconName: "check"
+            text: "Done"
             onClicked: Overlay.confirm()
-            background: Rectangle {
-                radius: Theme.radiusSmall
-                color: done.hovered ? Qt.lighter(Theme.accent, 1.1) : Theme.accent
-            }
-            contentItem: Item {
-                Row {
-                    id: doneRow
-                    anchors.centerIn: parent
-                    spacing: 7
-                    Icon { name: "check"; size: 16; color: "white"; anchors.verticalCenter: parent.verticalCenter }
-                    Text { text: "Done"; color: "white"; font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter }
-                }
-            }
             ToolTip.visible: hovered
             ToolTip.delay: 500
             ToolTip.text: "Done   Enter"

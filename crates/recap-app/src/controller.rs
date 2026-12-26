@@ -290,10 +290,6 @@ impl AppController {
         self.set_session(Session::Menu);
     }
 
-    pub fn freeze_failed(&mut self) {
-        self.close();
-    }
-
     /// Leave the overlay and drop the frozen frames.
     pub fn close(&mut self) {
         self.set_session(Session::Idle);
@@ -575,6 +571,13 @@ impl AppController {
         }
     }
 
+    /// Move the recording on to `phase`, if still recording.
+    pub fn set_record_phase(&mut self, phase: RecPhase) {
+        if let Some(r) = self.record_mut() {
+            r.phase = phase;
+        }
+    }
+
     /// What a selection on the live screens needs: for each screen in `sizes` (the cast's
     /// frame sizes, `None` for screens that are not shared), its scale, its windows in its
     /// own pixels, and how many cast pixels make one frozen pixel (the cast may have a
@@ -616,13 +619,6 @@ impl AppController {
         let layout = self.cast_layout(sizes);
         if let Some(r) = self.record_mut() {
             r.cast_ready(sizes, &layout.scales, layout.windows);
-        }
-    }
-
-    /// The screens could not be shared: back to the Capture menu (still frozen).
-    pub fn record_failed(&mut self) {
-        if self.state() == OverlayState::Record {
-            self.set_session(Session::Menu);
         }
     }
 
@@ -671,14 +667,14 @@ impl AppController {
         }
     }
 
+    // ----- Both on the live screens -----------------------------------------------------
+
     /// The screens could not be shared: back to the Capture menu (still frozen).
-    pub fn scroll_failed(&mut self) {
-        if self.state() == OverlayState::Scroll {
+    pub fn back_to_menu(&mut self) {
+        if matches!(self.state(), OverlayState::Record | OverlayState::Scroll) {
             self.set_session(Session::Menu);
         }
     }
-
-    // ----- Both on the live screens -----------------------------------------------------
 
     /// Recording or scrolling capture: the selection on the live screens and the area
     /// chosen with it.

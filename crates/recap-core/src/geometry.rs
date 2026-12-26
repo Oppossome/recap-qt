@@ -285,15 +285,6 @@ impl RectF {
         (x1 > x0 && y1 > y0).then(|| RectF::new(x0, y0, x1 - x0, y1 - y0))
     }
 
-    /// The whole pixels this rectangle touches.
-    pub fn to_px_outer(&self) -> PxRect {
-        let x0 = self.x.floor() as i32;
-        let y0 = self.y.floor() as i32;
-        let x1 = self.right().ceil() as i32;
-        let y1 = self.bottom().ceil() as i32;
-        PxRect::new(x0, y0, (x1 - x0).max(0) as u32, (y1 - y0).max(0) as u32)
-    }
-
     pub fn to_px_rounded(&self) -> PxRect {
         let x0 = self.x.round() as i32;
         let y0 = self.y.round() as i32;
@@ -372,7 +363,6 @@ mod tests {
     #[test]
     fn pixel_conversion() {
         let r = RectF::new(1.4, 2.6, 3.2, 1.0);
-        assert_eq!(r.to_px_outer(), PxRect::new(1, 2, 4, 2));
         assert_eq!(r.to_px_rounded(), PxRect::new(1, 3, 4, 1));
     }
 }

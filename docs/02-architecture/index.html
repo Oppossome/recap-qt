@@ -256,7 +256,7 @@
 ├── Cargo.toml                 <span class="c"># [workspace]</span>
 ├── crates/
 │   ├── recap-core/            <span class="c"># shared types: geometry, Frame, Capture, settings, history, paths, naming</span>
-│   ├── recap-annotate/        <span class="c"># annotation model, tools, hit-testing, undo/redo, Painter trait</span>
+│   ├── recap-annotate/        <span class="c"># annotation model, tools, hit-testing, undo/redo, DisplayList</span>
 │   ├── recap-beautify/        <span class="c"># Beautify layout maths + shadow blur (editor 03)</span>
 │   ├── recap-capture/         <span class="c"># screen freeze, window list, live screencast (backends)</span>
 │   ├── recap-media/           <span class="c"># recording, audio levels, trim/export, GIF, thumbnails (ffmpeg)</span>
@@ -281,12 +281,12 @@
 │       │   ├── install.rs     <span class="c"># how Recap was installed: Flatpak, packaged, dev</span>
 │       │   ├── tray/          <span class="c"># StatusNotifierItem + dbusmenu on the daemon's zbus connection (win32.rs: Windows)</span>
 │       │   ├── bridge/        <span class="c"># overlay singletons + per-window session QObjects; windows.rs: WindowRegistry</span>
-│       │   ├── qt_painter.rs  <span class="c"># QPainter impl of recap_annotate::Painter</span>
+│       │   ├── qt_painter.rs  <span class="c"># draws recap_annotate::DisplayList with QPainter</span>
 │       │   └── *_win32.rs     <span class="c"># Windows counterparts (docs/03-windows §08)</span>
 │       ├── cpp/               <span class="c"># native.cpp + native_linux.cpp / native_win32.cpp: layer shell, X11, window flags</span>
 │       └── qml/
 │           ├── theme/         <span class="c"># Theme.qml: colours per mode, tokens, fonts</span>
-│           ├── components/    <span class="c"># Toast, Icon, Btn, Seg, Select, SizeLabel, HintBar, DimMask,</span>
+│           ├── components/    <span class="c"># Toast, Icon, Btn, Seg, SectionLabel, SidePanelSection, Select, SizeLabel, HintBar, DimMask,</span>
 │           │                  <span class="c">#   AnnotationTools, StylePopover, CaptureCard + GifPopover (05 and 08)</span>
 │           ├── capture/       <span class="c"># OverlayWindow, CaptureMenu, OcrMode, ColourPickMode</span>
 │           ├── screenshot/    <span class="c"># CaptureTool, CaptureToolbar (02)</span>
@@ -294,7 +294,7 @@
 │           ├── recording/     <span class="c"># RecordMode, ControlBar (04)</span>
 │           ├── quickaccess/   <span class="c"># QuickAccessWindow (05)</span>
 │           ├── trimmer/       <span class="c"># TrimmerWindow, Timeline, TrimPanel, ExportDialog (06)</span>
-│           ├── settings/      <span class="c"># SettingsWindow, SettingsSection, SettingsRow, KeyRecorder (07)</span>
+│           ├── settings/      <span class="c"># SettingsWindow, SettingsSection, SettingsRow, KeyRecorder (07); Prefs: settings for all of QML</span>
 │           ├── history/       <span class="c"># HistorySheet (08)</span>
 │           ├── scroll/        <span class="c"># ScrollMode, ScrollToolbar, ScrollPreviewPanel (09)</span>
 │           ├── pins/          <span class="c"># PinnedWindow, PinBody, PinDragLayer</span>
@@ -392,7 +392,7 @@
           <li><code>Tool</code> incl. Select and Crop, with the keys from FEATURES</li>
           <li>Undo/redo, selection, draft, pending crop</li>
           <li>Rules: 45° snap, square/circle, step numbering, contrast text, <code>unit</code> scaling</li>
-          <li><code>Painter</code> trait: the crate decides <em>what</em> to draw; the app's <code>QtPainter</code> draws it, on screen and on export alike</li>
+          <li><code>DisplayList</code>: the crate records <em>what</em> to draw; the app's <code>QtPainter</code> draws it, on screen and on export alike</li>
         </ul>
       </div>
       <div class="card" style="--tint:#ffc65c">
@@ -470,7 +470,7 @@
     <span class="k">fn</span> name(&amp;self) -&gt; &amp;<span class="k">'static</span> <span class="t">str</span>;
     <span class="k">fn</span> freeze(&amp;self, screens: &amp;[<span class="t">ScreenLayout</span>]) -&gt; <span class="t">Result</span>&lt;<span class="t">Frozen</span>&gt;;  <span class="c">// 01, 02, OCR, colour pick: FrozenDesktop + windows seen then</span>
     <span class="k">fn</span> lists_windows(&amp;self) -&gt; <span class="t">bool</span>;          <span class="c">// freeze reports windows itself (test backend)</span>
-    <span class="k">fn</span> screencast(&amp;self, screens: &amp;[<span class="t">ScreenLayout</span>]) -&gt; <span class="t">Result</span>&lt;<span class="t">Box</span>&lt;<span class="k">dyn</span> <span class="t">Screencast</span>&gt;&gt;; <span class="c">// 04 (and 09); default: Unsupported</span>
+    <span class="k">fn</span> screencast(&amp;self, screens: &amp;[<span class="t">ScreenLayout</span>]) -&gt; <span class="t">Result</span>&lt;<span class="t">Box</span>&lt;<span class="k">dyn</span> <span class="t">Screencast</span>&gt;&gt;; <span class="c">// 04 (and 09)</span>
 }</pre>
     <div class="tbl"><table>
       <tr><th>Backend</th><th>Freeze</th><th>Windows</th><th>Screencast</th></tr>
@@ -544,7 +544,7 @@
       <li><b>Overlays</b> (01, 02, 04, OCR, colour pick) <b>and History.</b> <code>setup_layer_fullscreen</code> in <code>cpp/native_linux.cpp</code> has an X11 branch:
         <ul>
           <li>Frameless override-redirect windows (<code>Qt::X11BypassWindowManagerHint</code>) that stay on top at the screen's full geometry, so panels are covered. History, which picks the screen the user is at, moves to the pointer's screen before each show.</li>
-          <li>The window manager gives them no keyboard focus, so <code>set_layer_keyboard</code> grabs the keyboard (<code>QWindow::setKeyboardGrabEnabled</code>) while they are shown and want it, and releases it on hide. Ungrabbing is per client, not per window, so only the window that holds the grab releases it. "Keyboard after a click" (the recording control bar) is no grab at all.</li>
+          <li>The window manager gives them no keyboard focus, so <code>set_layer_keyboard_mode</code> grabs the keyboard (<code>QWindow::setKeyboardGrabEnabled</code>) while they are shown and want it, and releases it on hide. Ungrabbing is per client, not per window, so only the window that holds the grab releases it. "Keyboard after a click" (the recording control bar) is no grab at all.</li>
           <li>Input regions (the recording control bar, History's drag-out pass-through) are SHAPE <i>input</i> shapes set from Rust (<code>recap_capture::x11::set_shape</code> on the window's X id): on X11 <code>QWindow::setMask</code> is the bounding shape, which would cut away what is drawn too.</li>
           <li><b>No compositing manager</b> (nothing owns <code>_NET_WM_CM_S&lt;n&gt;</code>: bare i3, Openbox): translucent windows are not blended, so a dim shows black, on screen and, for the recording overlay, in the video. Overlay and History then have <code>seeThrough</code> false: the recording area is chosen and counted down on the frozen screen like a screenshot; while recording, the overlay's bounding shape is only its border line, corner brackets and control bar; History's is the sheet, its toast and the Clear history dialog. Clicks beside the sheet then reach the apps instead of closing it; <code>Esc</code> and × still close it.</li>
         </ul>
@@ -972,7 +972,7 @@
     <h2><span class="n">08</span>Testing</h2>
     <div class="tbl"><table>
       <tr><th>Layer</th><th>How</th></tr>
-      <tr><td>Logic crates</td><td><code>cargo test</code>, no Qt, no display. Behaviours from the FEATURES tables become test cases; <code>recap-annotate</code> asserts on draw calls via a recording <code>Painter</code> mock. Settings: validation rules, TOML round-trip, loading old or broken files. Tray: the menu built from settings and recording state, and each item's <code>Command</code>. History: pruning order (oldest unpinned first), limit changes, missing files.</td></tr>
+      <tr><td>Logic crates</td><td><code>cargo test</code>, no Qt, no display. Behaviours from the FEATURES tables become test cases; <code>recap-annotate</code> asserts on the draw calls recorded in a <code>DisplayList</code>. Settings: validation rules, TOML round-trip, loading old or broken files. Tray: the menu built from settings and recording state, and each item's <code>Command</code>. History: pruning order (oldest unpinned first), limit changes, missing files.</td></tr>
       <tr><td>Tray</td><td>Unit tests for the menu, icon pixels and status. Integration test <code>recap-app/tests/tray.rs</code>: a real <code>recap daemon</code> (offscreen Qt, test backend, scratch HOME, cleared environment) on a private <code>dbus-daemon</code> with no service directory. The test plays the <code>StatusNotifierWatcher</code>: it receives the registration, reads the item and <code>/MenuBar</code>, restarts the watcher and expects a new registration, then clicks <b>Quit Recap</b> and expects the daemon to exit. Manual check on Plasma, waybar (Sway) and GNOME with the AppIndicator extension.</td></tr>
       <tr><td>Media</td><td>Tests in <code>recap-media</code> run the real <code>ffmpeg</code> from <code>shell.nix</code> on a synthetic clip and probe the result. In CI, the <code>trim2</code> and <code>gif</code> scenes (below) export MP4, WebM and GIF from an <code>ffmpeg</code> <code>testsrc2</code> clip.</td></tr>
       <tr><td>Packages</td><td><code>nix build</code> runs the workspace tests in its <code>checkPhase</code>. CI builds the Flatpak too, and runs one smoke test against each installed build: daemon up, a capture over D-Bus, quit, and the bundled ffmpeg and tesseract checked (§04 › Packaging).</td></tr>

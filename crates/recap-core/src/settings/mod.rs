@@ -223,14 +223,6 @@ impl ShortcutAction {
 
 impl Shortcuts {
     pub fn get(&self, action: ShortcutAction) -> Option<&str> {
-        self.slot(action).as_deref()
-    }
-
-    pub fn set(&mut self, action: ShortcutAction, value: Option<String>) {
-        *self.slot_mut(action) = value;
-    }
-
-    fn slot(&self, action: ShortcutAction) -> &Option<String> {
         match action {
             ShortcutAction::CaptureMenu => &self.capture_menu,
             ShortcutAction::Screenshot => &self.screenshot,
@@ -240,10 +232,11 @@ impl Shortcuts {
             ShortcutAction::PickColour => &self.pick_colour,
             ShortcutAction::History => &self.history,
         }
+        .as_deref()
     }
 
-    fn slot_mut(&mut self, action: ShortcutAction) -> &mut Option<String> {
-        match action {
+    pub fn set(&mut self, action: ShortcutAction, value: Option<String>) {
+        let slot = match action {
             ShortcutAction::CaptureMenu => &mut self.capture_menu,
             ShortcutAction::Screenshot => &mut self.screenshot,
             ShortcutAction::Record => &mut self.record,
@@ -251,7 +244,8 @@ impl Shortcuts {
             ShortcutAction::GrabText => &mut self.grab_text,
             ShortcutAction::PickColour => &mut self.pick_colour,
             ShortcutAction::History => &mut self.history,
-        }
+        };
+        *slot = value;
     }
 }
 

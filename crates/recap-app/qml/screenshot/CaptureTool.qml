@@ -173,6 +173,6 @@ Item {
             : above >= 8 ? above
             : tool.sel.y + tool.sel.height - height - m
         // Popovers open towards the selection: up from below it, down from above it.
-        popUp: fitsBelow || above < 8
+        popDirection: fitsBelow || above < 8 ? "up" : "down"
     }
 }

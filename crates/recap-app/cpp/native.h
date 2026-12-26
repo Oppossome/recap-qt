@@ -37,16 +37,14 @@ bool set_clipboard_image(rust::Slice<const uint8_t> rgba, int32_t width, int32_t
 void set_clipboard_text(const QString& text);
 // Put a file on the clipboard (recordings and GIFs are copied as files).
 void set_clipboard_url(const QString& url);
-// Only this rectangle of the window takes pointer input (logical px); an empty one means
-// the whole window again. The recording overlay lets everything but its control bar through.
-void set_input_region(const QString& object_name, int32_t x, int32_t y, int32_t w, int32_t h);
 // X11 only: the window's X id (0 elsewhere, or before it is created) and its device pixel
 // ratio. Input shapes are set from Rust (recap_capture::x11): QWindow::setMask on X11 clips
 // what is drawn too.
 // Qt runs on X11 (the xcb platform).
 bool platform_is_x11();
 uint32_t x11_window(const QString& object_name, double& device_pixel_ratio);
-// Keyboard for a layer surface: 0 none, 1 exclusive, 2 on demand (after a click).
+// Keyboard for a layer surface (the overlay screen with the menu or selection has it):
+// 0 none, 1 exclusive, 2 on demand (after a click).
 void set_layer_keyboard_mode(const QString& object_name, int32_t mode);
 
 // Process lifetime when not resident (dev runs such as --grab): quit once the overlay is
@@ -74,10 +72,11 @@ bool setup_layer_window(const QString& object_name, bool right, int32_t margin);
 // one with the pointer or focus); otherwise it stays on the window's own screen.
 // Returns false where layer shell is unavailable (then a plain full-screen window).
 bool setup_layer_fullscreen(const QString& object_name, bool keyboard, bool active_screen);
-// Give or take keyboard input (the overlay screen with the menu or selection has it).
-void set_layer_keyboard(const QString& object_name, bool keyboard);
 // Let pointer input and drops through the window (drag-out from History) or not.
 void set_input_passthrough(const QString& object_name, bool passthrough);
+// QWindow::setMask with `rects` (logical px, flat [x, y, w, h, …]); no rects: the whole
+// window again. On Wayland only pointer input is limited to them (the input region); on
+// Windows what is drawn is too.
 void set_window_mask(const QString& object_name, rust::Slice<const int32_t> rects);
 // Windows: Qt's messages go to the process's standard error handle, which the log file of a
 // release build replaces (docs/03-windows §03 › Log). Without a console, Qt would otherwise
@@ -99,7 +98,7 @@ bool setup_layer_pin_drag(const QString& object_name);
 void paint_image_cover(QPainter& painter, double w, double h, double radius,
     rust::Slice<const uint8_t> rgba, int32_t width, int32_t height);
 
-// Annotation painting (recap_annotate::Painter over QPainter, src/qt_painter.rs).
+// Annotation painting (recap_annotate::DisplayList over QPainter, src/qt_painter.rs).
 // Paths arrive flat: opcode then coordinates (recap_annotate::Path::encode).
 void paint_stroke(QPainter& painter, rust::Slice<const double> path, uint32_t argb, double width,
     bool round_cap, double dash_on, double dash_off);
@@ -107,9 +106,10 @@ void paint_stroke(QPainter& painter, rust::Slice<const double> path, uint32_t ar
 void paint_fill(QPainter& painter, rust::Slice<const double> path, uint32_t argb);
 void paint_text(QPainter& painter, double x, double y, double w, double h, bool centre, double px,
     int32_t weight, rust::Str text, uint32_t argb);
-// Nearest-neighbour: pixelate draws a few big pixels.
+// Draw RGBA8 scaled to (x, y, w, h): smoothed (the base image at any zoom), or
+// nearest-neighbour (pixelate draws a few big pixels).
 void paint_image(QPainter& painter, double x, double y, double w, double h,
-    rust::Slice<const uint8_t> rgba, int32_t width, int32_t height);
+    rust::Slice<const uint8_t> rgba, int32_t width, int32_t height, bool smooth);
 void paint_clip(QPainter& painter, double x, double y, double w, double h);
 void paint_scale(QPainter& painter, double s);
 void paint_translate(QPainter& painter, double dx, double dy);
@@ -131,9 +131,6 @@ void paint_linear_gradient(QPainter& painter, double x, double y, double w, doub
     double y0, double x1, double y1, uint32_t argb0, uint32_t argb1);
 // Intersect the clip with a path (anti-aliased).
 void paint_clip_path(QPainter& painter, rust::Slice<const double> path);
-// Draw RGBA8 scaled with smoothing (the base image at any zoom).
-void paint_image_smooth(QPainter& painter, double x, double y, double w, double h,
-    rust::Slice<const uint8_t> rgba, int32_t width, int32_t height);
 
 // Encode RGBA8 as `format` ("PNG", "JPG"); `quality` 0–100 (JPEG), -1 for the default.
 // Empty on failure.

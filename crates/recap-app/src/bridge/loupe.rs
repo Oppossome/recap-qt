@@ -9,7 +9,7 @@ use std::pin::Pin;
 
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QPainter;
-use recap_annotate::{Painter, Path, Pen, Pt, RectF, Rgba};
+use recap_annotate::{Path, Pen, Pt, RectF, Rgba};
 use recap_core::{Frame, PxPoint, PxSize};
 
 use crate::controller;

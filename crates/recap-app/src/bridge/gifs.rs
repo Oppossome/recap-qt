@@ -18,7 +18,7 @@ use std::time::Duration;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QString, QUrl};
 use recap_core::CaptureKind;
-use recap_core::settings::{Choice, GIF_FPS, GifDefaults, GifWidth};
+use recap_core::settings::{Choice, GIF_FPS, GifWidth};
 use recap_media::{ExportJob, ExportSpec, Format, JobState, MediaInfo, Quality, probe};
 
 use crate::bridge::native::JobGuard;
@@ -40,17 +40,9 @@ pub mod qobject {
         #[qproperty(i32, jobs, READ, NOTIFY)]
         /// Changes whenever progress or a probed size does: bind to it to re-read.
         #[qproperty(i32, generation, READ, NOTIFY)]
-        /// Settings › Quick access › GIF defaults.
-        #[qproperty(i32, default_fps, READ, NOTIFY)]
-        /// `480`, `640` or `full`.
-        #[qproperty(QString, default_width, READ, NOTIFY)]
-        #[qproperty(bool, default_loop, READ, NOTIFY)]
-        /// Settings › Quick access › Play recordings on hover.
-        #[qproperty(bool, play_on_hover, READ, NOTIFY)]
         type Gifs = super::GifsRust;
 
-        /// The popover opened for `url`: learn its size and length for the estimate, and
-        /// read the defaults again.
+        /// The popover opened for `url`: learn its size and length for the estimate.
         #[qinvokable]
         fn prepare(self: Pin<&mut Gifs>, url: &QString);
         /// `≈ 2.1 MB · 150 frames`, or empty until the file is probed.
@@ -90,7 +82,6 @@ pub mod qobject {
     }
 
     impl cxx_qt::Threading for Gifs {}
-    impl cxx_qt::Initialize for Gifs {}
 }
 
 struct Job {
@@ -99,32 +90,13 @@ struct Job {
     _guard: JobGuard,
 }
 
+#[derive(Default)]
 pub struct GifsRust {
     jobs: i32,
     generation: i32,
-    default_fps: i32,
-    default_width: QString,
-    default_loop: bool,
-    play_on_hover: bool,
     running: HashMap<PathBuf, Job>,
     info: HashMap<PathBuf, MediaInfo>,
     probing: std::collections::HashSet<PathBuf>,
-}
-
-impl Default for GifsRust {
-    fn default() -> Self {
-        Self {
-            jobs: 0,
-            generation: 0,
-            default_fps: GifDefaults::default().fps as i32,
-            default_width: QString::from(&GifDefaults::default().width.id()),
-            default_loop: true,
-            play_on_hover: true,
-            running: HashMap::new(),
-            info: HashMap::new(),
-            probing: Default::default(),
-        }
-    }
 }
 
 fn path_of(url: &QString) -> PathBuf {
@@ -160,34 +132,7 @@ fn spec(
     })
 }
 
-impl cxx_qt::Initialize for qobject::Gifs {
-    fn initialize(self: Pin<&mut Self>) {
-        self.read_settings();
-    }
-}
-
 impl qobject::Gifs {
-    fn read_settings(mut self: Pin<&mut Self>) {
-        let s = context::get().settings.get();
-        let g = &s.quick_access.gif;
-        let width = QString::from(&g.width.id());
-        let mut r = self.as_mut().rust_mut();
-        let changed = r.default_fps != g.fps as i32
-            || r.default_width != width
-            || r.default_loop != g.loop_forever
-            || r.play_on_hover != s.quick_access.play_on_hover;
-        r.default_fps = g.fps as i32;
-        r.default_width = width;
-        r.default_loop = g.loop_forever;
-        r.play_on_hover = s.quick_access.play_on_hover;
-        if changed {
-            self.as_mut().default_fps_changed();
-            self.as_mut().default_width_changed();
-            self.as_mut().default_loop_changed();
-            self.as_mut().play_on_hover_changed();
-        }
-    }
-
     fn bump(mut self: Pin<&mut Self>) {
         let g = self.generation.wrapping_add(1);
         self.as_mut().rust_mut().generation = g;
@@ -195,7 +140,6 @@ impl qobject::Gifs {
     }
 
     fn prepare(mut self: Pin<&mut Self>, url: &QString) {
-        self.as_mut().read_settings();
         let path = path_of(url);
         if self.info.contains_key(&path) || !self.as_mut().rust_mut().probing.insert(path.clone()) {
             return;

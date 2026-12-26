@@ -14,7 +14,7 @@ ApplicationWindow {
     // Lower-case search text; rows read it (SettingsRow.query).
     readonly property string query: searchField.text.trim().toLowerCase()
     // Every setting, keyed like settings.toml.
-    readonly property var v: JSON.parse(AppSettings.values)
+    readonly property var v: Prefs.v
     // Settings the system configuration fixes (managed.toml): their rows are locked.
     readonly property var managedKeys: AppSettings.managed === "" ? [] : JSON.parse(AppSettings.managed)
     // Whether `key` (a setting or a group like `quick_access.gif`) is fixed, wholly or in part.
@@ -152,8 +152,7 @@ ApplicationWindow {
     // ----- lists the controls need ---------------------------------------------------------
 
     // What each setting may be (`settings::choices`), keyed by dotted path.
-    readonly property var choices: JSON.parse(AppSettings.choices)
-    readonly property var swatchColours: choices.palette
+    readonly property var choices: Prefs.choices
     readonly property var languages: JSON.parse(AppSettings.languages())
     function languageName(code) {
         const l = languages.find(x => x[0] === code)
@@ -469,7 +468,7 @@ ApplicationWindow {
                             Row {
                                 spacing: 6
                                 Repeater {
-                                    model: win.swatchColours
+                                    model: win.choices.palette
                                     delegate: Rectangle {
                                         required property string modelData
                                         readonly property bool on: win.v.annotation.colour.toLowerCase() === modelData

@@ -161,27 +161,9 @@ fn monitors() -> Vec<PxRect> {
     out
 }
 
-/// Where each of Qt's screens lies in device pixels: the monitor whose origin is the screen's
-/// logical origin (Qt keeps it), else the only monitor, else the origin with the size scaled.
+/// Where each of Qt's screens lies in device pixels, matched to the monitors by origin.
 fn screen_rects(screens: &[ScreenLayout], monitors: &[PxRect]) -> Vec<PxRect> {
-    screens
-        .iter()
-        .map(|s| {
-            monitors
-                .iter()
-                .find(|m| m.origin() == s.logical.origin())
-                .or_else(|| (screens.len() == 1 && monitors.len() == 1).then(|| &monitors[0]))
-                .copied()
-                .unwrap_or_else(|| {
-                    PxRect::new(
-                        s.logical.x,
-                        s.logical.y,
-                        s.scale.to_device(s.logical.width as f64).max(0) as u32,
-                        s.scale.to_device(s.logical.height as f64).max(0) as u32,
-                    )
-                })
-        })
-        .collect()
+    crate::match_screens(screens, monitors, |m| *m, crate::same_origin)
 }
 
 #[cfg(test)]
@@ -195,53 +177,6 @@ mod tests {
             logical: PxRect::new(x, y, w, h),
             scale: Scale(scale),
         }
-    }
-
-    #[test]
-    fn screens_match_monitors_by_origin_with_mixed_scales() {
-        // A 150% laptop at the left, a 100% monitor right of it, both named after the same
-        // model. Qt keeps native origins and scales sizes.
-        let monitors = [
-            PxRect::new(2880, 0, 1920, 1080),
-            PxRect::new(0, 0, 2880, 1800),
-        ];
-        let screens = [
-            layout("Generic", 0, 0, 1920, 1200, 1.5),
-            layout("Generic", 2880, 0, 1920, 1080, 1.0),
-        ];
-        assert_eq!(
-            screen_rects(&screens, &monitors),
-            [
-                PxRect::new(0, 0, 2880, 1800),
-                PxRect::new(2880, 0, 1920, 1080)
-            ]
-        );
-    }
-
-    #[test]
-    fn unmatched_screens_fall_back() {
-        // One of each: whatever Qt says, it is that monitor.
-        assert_eq!(
-            screen_rects(
-                &[layout("A", 5, 5, 100, 100, 1.0)],
-                &[PxRect::new(0, 0, 200, 200)]
-            ),
-            [PxRect::new(0, 0, 200, 200)]
-        );
-        // Otherwise the origin, with the size scaled.
-        assert_eq!(
-            screen_rects(
-                &[
-                    layout("A", -1000, 0, 800, 600, 1.25),
-                    layout("B", 0, 0, 100, 100, 1.0)
-                ],
-                &[PxRect::new(0, 0, 100, 100)]
-            ),
-            [
-                PxRect::new(-1000, 0, 1000, 750),
-                PxRect::new(0, 0, 100, 100)
-            ]
-        );
     }
 
     /// On this machine's real desktop: `cargo test -p recap-capture win32_live -- --ignored`.

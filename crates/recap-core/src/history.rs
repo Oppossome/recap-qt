@@ -84,16 +84,11 @@ impl HistoryEntry {
 
     /// The thumbnail badge, as on Quick access cards.
     pub fn badge(&self) -> String {
-        let d = self.duration.unwrap_or_default();
-        match self.kind {
-            CaptureKind::Screenshot => "PNG".into(),
-            CaptureKind::Recording => format!(
-                "{} · {}",
-                crate::capture::video_label(&self.path),
-                crate::capture::format_m_ss(d)
-            ),
-            CaptureKind::Gif => format!("GIF · {}", crate::capture::format_m_ss(d)),
-        }
+        crate::capture::badge(
+            self.kind,
+            Some(&self.path),
+            self.duration.unwrap_or_default(),
+        )
     }
 }
 
@@ -342,29 +337,19 @@ impl HistoryStore {
         Ok((id, removed))
     }
 
-    /// Add a recording or GIF in the user's folder (Recap does not own it), with its
-    /// thumbnail. Blocking: call off the GUI thread.
-    #[allow(clippy::too_many_arguments)]
+    /// Add a recording or GIF in the user's folder, with its thumbnail. Blocking: call off
+    /// the GUI thread. Recap never owns such a file, whatever `entry.owned` says, so it is
+    /// never deleted with the entry.
     pub fn add_media(
         &self,
-        kind: CaptureKind,
-        path: &Path,
-        size: PxSize,
-        bytes: u64,
-        duration: Duration,
+        entry: NewEntry,
         thumb: Option<&Frame>,
-        created: SystemTime,
         limit: usize,
     ) -> (EntryId, Vec<HistoryEntry>) {
         let (id, removed) = self.add(
             NewEntry {
-                kind,
-                path: path.to_owned(),
                 owned: false,
-                size,
-                bytes,
-                duration: Some(duration),
-                created,
+                ..entry
             },
             limit,
         );
@@ -696,6 +681,24 @@ mod tests {
         assert!(!thumb.exists());
         s2.remove(b);
         assert!(saved.exists());
+    }
+
+    #[test]
+    fn media_is_never_owned() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = HistoryStore::open(dir.path().join("h"));
+        let file = dir.path().join("Recording.mp4");
+        std::fs::write(&file, b"mp4").unwrap();
+        let new = NewEntry {
+            kind: CaptureKind::Recording,
+            path: file.clone(),
+            owned: true,
+            ..entry(1)
+        };
+        let (a, _) = s.add_media(new, None, 50);
+        assert!(!s.get(a).unwrap().owned);
+        s.remove(a);
+        assert!(file.exists(), "the user's file is kept");
     }
 
     #[test]

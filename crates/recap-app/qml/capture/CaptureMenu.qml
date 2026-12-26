@@ -19,7 +19,7 @@ Rectangle {
         { id: "record", icon: "video", name: "Record", desc: "Video of an area, with audio" },
         { id: "ocr", icon: "ocr", name: "Grab text", desc: "OCR any text on screen" },
         { id: "colour", icon: "pipette", name: "Pick colour",
-          desc: "Magnifier, copies " + AppSettings.colourFormat.toUpperCase() }
+          desc: "Magnifier, copies " + Prefs.colourFormat.toUpperCase() }
     ]
     readonly property bool recordSelected: modes[selected].id === "record"
 
@@ -43,9 +43,9 @@ Rectangle {
         } else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) {
             startMode(modes[selected].id)
         } else if (e.key === Qt.Key_S && !ctrl) {
-            AppSettings.systemAudio = !AppSettings.systemAudio
+            Prefs.set("recording.system_audio", !Prefs.systemAudio)
         } else if (e.key === Qt.Key_M && !ctrl) {
-            AppSettings.microphone = !AppSettings.microphone
+            Prefs.set("recording.microphone", !Prefs.microphone)
         } else if (e.key === Qt.Key_H && !ctrl) {
             historyRequested()
         } else if (e.key === Qt.Key_Comma && ctrl) {
@@ -164,16 +164,16 @@ Rectangle {
                         Layout.rightMargin: 4
                     }
                     AudioToggle {
-                        on: AppSettings.systemAudio
+                        on: Prefs.systemAudio
                         iconOn: "speaker"; iconOff: "speakerOff"
                         tip: "System audio: " + (on ? "on" : "off") + "   S"
-                        onClicked: AppSettings.systemAudio = !AppSettings.systemAudio
+                        onClicked: Prefs.set("recording.system_audio", !Prefs.systemAudio)
                     }
                     AudioToggle {
-                        on: AppSettings.microphone
+                        on: Prefs.microphone
                         iconOn: "mic"; iconOff: "micOff"
                         tip: "Microphone: " + (on ? "on" : "off") + "   M"
-                        onClicked: AppSettings.microphone = !AppSettings.microphone
+                        onClicked: Prefs.set("recording.microphone", !Prefs.microphone)
                     }
                 }
             }

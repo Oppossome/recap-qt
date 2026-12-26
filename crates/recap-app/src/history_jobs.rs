@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use recap_core::Frame;
-use recap_core::history::EntryId;
+use recap_core::history::{EntryId, NewEntry};
 
 use crate::bridge::native::JobGuard;
 use crate::context::{self, AppContext};
@@ -54,15 +54,16 @@ pub fn add_media(
     thumb: Option<Frame>,
 ) {
     spawn(move |ctx| {
-        ctx.history.add_media(
+        let entry = NewEntry {
             kind,
-            &path,
+            path,
+            owned: false,
             size,
             bytes,
-            duration,
-            thumb.as_ref(),
-            SystemTime::now(),
-            ctx.history_limit(),
-        );
+            duration: Some(duration),
+            created: SystemTime::now(),
+        };
+        ctx.history
+            .add_media(entry, thumb.as_ref(), ctx.history_limit());
     });
 }

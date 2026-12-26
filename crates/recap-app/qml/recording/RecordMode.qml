@@ -255,14 +255,14 @@ Item {
         HintBar.Hint { text: "Drag an area"; visible: !Overlay.canSnap }
         HintBar.Hint { key: "Space"; text: "full screen" }
         AudioChip {
-            on: AppSettings.systemAudio
+            on: Prefs.systemAudio
             iconOn: "speaker"; iconOff: "speakerOff"; text: "System"
-            onToggled: AppSettings.systemAudio = !AppSettings.systemAudio
+            onToggled: Prefs.set("recording.system_audio", !Prefs.systemAudio)
         }
         AudioChip {
-            on: AppSettings.microphone
+            on: Prefs.microphone
             iconOn: "mic"; iconOff: "micOff"; text: "Mic"
-            onToggled: AppSettings.microphone = !AppSettings.microphone
+            onToggled: Prefs.set("recording.microphone", !Prefs.microphone)
         }
         HintBar.Hint { key: "Esc"; text: "cancel" }
     }

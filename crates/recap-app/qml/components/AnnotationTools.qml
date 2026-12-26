@@ -17,9 +17,6 @@ Grid {
     property bool withCrop: false
     // Where the style popover opens: "up", "down" or "right".
     property string popDirection: "up"
-    // Kept for the capture tool: popovers open up (true) or down.
-    property bool popUp: true
-    onPopUpChanged: if (!vertical) popDirection = popUp ? "up" : "down"
 
     function closePopover() { pop.open = false }
 

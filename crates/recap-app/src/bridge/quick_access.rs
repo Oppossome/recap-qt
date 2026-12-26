@@ -19,9 +19,9 @@ use cxx_qt_lib::{
     QByteArray, QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QUrl, QVariant,
 };
 use recap_core::settings::Corner;
-use recap_core::{Capture, CaptureKind, Frame, PxSize, fsutil, naming};
+use recap_core::{Capture, Frame, PxSize, fsutil, naming};
 
-use crate::bridge::{native, qs};
+use crate::bridge::{kind_id, native, qs};
 use crate::captures::{self, Toast};
 use crate::context;
 use crate::controller;
@@ -67,12 +67,10 @@ pub mod qobject {
         #[cxx_override]
         fn row_count(self: &QuickAccess, parent: &QModelIndex) -> i32;
 
-        /// Pick up changes from the controller (new captures, settings).
+        /// Pick up changes from the controller (new captures, settings) and refresh the
+        /// "time ago" in the info lines.
         #[qinvokable]
         fn sync(self: Pin<&mut QuickAccess>);
-        /// Refresh the "time ago" in the info lines.
-        #[qinvokable]
-        fn tick(self: Pin<&mut QuickAccess>);
         /// Make the window named `object_name` a layer-shell surface in the corner. Call
         /// before it is first shown.
         #[qinvokable]
@@ -152,11 +150,7 @@ impl Row {
     fn of(card: &Card, now: SystemTime) -> Self {
         Self {
             id: card.id,
-            kind: match card.capture.kind() {
-                CaptureKind::Screenshot => "shot",
-                CaptureKind::Recording => "rec",
-                CaptureKind::Gif => "gif",
-            },
+            kind: kind_id(card.capture.kind()),
             name: card.name.clone(),
             info: card.info(now),
             badge: card.capture.badge(),
@@ -469,10 +463,6 @@ impl qobject::QuickAccess {
                 }
             });
         });
-    }
-
-    fn tick(self: Pin<&mut Self>) {
-        self.sync();
     }
 
     fn prepare_window(&self, object_name: &QString) -> bool {

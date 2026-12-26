@@ -222,39 +222,11 @@ Item {
             }
 
             // HEX / RGB / HSL, shared with Settings.
-            Rectangle {
+            Seg {
                 anchors.verticalCenter: parent.verticalCenter
-                width: fmtRow.implicitWidth + 4
-                height: 30
-                radius: Theme.radiusSmall
-                color: Qt.rgba(1, 1, 1, 0.06)
-                Row {
-                    id: fmtRow
-                    x: 2; y: 2
-                    spacing: 2
-                    Repeater {
-                        model: [{ v: "hex", l: "HEX" }, { v: "rgb", l: "RGB" }, { v: "hsl", l: "HSL" }]
-                        delegate: AbstractButton {
-                            id: fb
-                            required property var modelData
-                            readonly property bool on: AppSettings.colourFormat === modelData.v
-                            implicitWidth: fbl.implicitWidth + 20
-                            implicitHeight: 26
-                            hoverEnabled: true
-                            focusPolicy: Qt.NoFocus
-                            onClicked: AppSettings.colourFormat = modelData.v
-                            background: Rectangle { radius: 6; color: fb.on ? Theme.panel3 : "transparent" }
-                            contentItem: Text {
-                                id: fbl
-                                text: fb.modelData.l
-                                color: fb.on || fb.hovered ? Theme.text : Theme.muted
-                                font.weight: Font.Medium
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                            }
-                        }
-                    }
-                }
+                options: Prefs.choices["text_colour.colour_format"]
+                current: Prefs.colourFormat
+                onPicked: (v) => Prefs.set("text_colour.colour_format", v)
             }
 
             Btn {
@@ -268,7 +240,7 @@ Item {
 
     // The format is shared with Settings: relabel when either changes it.
     Connections {
-        target: AppSettings
+        target: Prefs
         function onColourFormatChanged() { Overlay.refreshPicks() }
     }
 

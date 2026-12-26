@@ -27,7 +27,7 @@ ApplicationWindow {
     font.pixelSize: Theme.fontSize
 
     Component.onCompleted: {
-        Windows.editorOpened()
+        Windows.windowOpened()
         session.loadRequest(requestId)
         page.forceActiveFocus()
     }
@@ -38,7 +38,7 @@ ApplicationWindow {
             confirmingClose = true
             return
         }
-        Windows.editorClosed()
+        Windows.windowClosed()
         Qt.callLater(win.destroy)
     }
 
@@ -53,35 +53,6 @@ ApplicationWindow {
         win.close()
     }
 
-    // ----- small controls (shared.css) ------------------------------------------------------
-
-    component Btn: AbstractButton {
-        id: btn
-        property string iconName
-        property bool primary: false
-        implicitWidth: btnRow.implicitWidth + 24
-        implicitHeight: 32
-        hoverEnabled: true
-        focusPolicy: Qt.NoFocus
-        opacity: enabled ? 1 : 0.4
-        background: Rectangle {
-            radius: Theme.radiusSmall
-            color: btn.primary ? (btn.hovered ? Qt.lighter(Theme.accent, 1.1) : Theme.accent)
-                : btn.hovered ? Theme.hover2 : Theme.hover
-        }
-        contentItem: Item {
-            Row {
-                id: btnRow
-                anchors.centerIn: parent
-                spacing: 7
-                Icon { visible: btn.iconName !== ""; name: btn.iconName; size: 16; color: btn.primary ? "white" : Theme.text; anchors.verticalCenter: parent.verticalCenter }
-                Text { text: btn.text; color: btn.primary ? "white" : Theme.text; font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter }
-            }
-        }
-    }
-
-
-
     // ----- body: rail, stage, Beautify ----------------------------------------------------------
 
     Item {
@@ -92,7 +63,7 @@ ApplicationWindow {
             id: topbar
             name: "Editor"
             trailing: [
-                IconButton { iconName: "gear"; tip: "Settings   Ctrl+,"; onClicked: session.openSettings() },
+                IconButton { iconName: "gear"; tip: "Settings   Ctrl+,"; onClicked: Windows.openSettings("annotation") },
                 Btn { iconName: "folder"; text: "Open…"; onClicked: openDialog.open() },
                 Btn { iconName: "check"; text: "Done"; primary: true; enabled: session.hasImage; onClicked: win.done() }
             ]
@@ -129,7 +100,7 @@ ApplicationWindow {
             } else if (ctrl && e.key === Qt.Key_W) {
                 win.close()
             } else if (ctrl && e.key === Qt.Key_Comma) {
-                session.openSettings()
+                Windows.openSettings("annotation")
             } else if (ctrl && e.key === Qt.Key_Z) {
                 if (shift) session.redo(); else session.undo()
             } else if (ctrl && e.key === Qt.Key_Y) {

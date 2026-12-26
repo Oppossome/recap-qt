@@ -37,9 +37,6 @@ pub mod ffi {
         fn set_clipboard_url(url: &QString);
         #[namespace = "recap"]
         #[allow(dead_code)] // Not called on Windows.
-        fn set_input_region(object_name: &QString, x: i32, y: i32, w: i32, h: i32);
-        #[namespace = "recap"]
-        #[allow(dead_code)] // Not called on Windows.
         fn platform_is_x11() -> bool;
         #[namespace = "recap"]
         #[allow(dead_code)] // Not called on Windows.
@@ -61,11 +58,8 @@ pub mod ffi {
             active_screen: bool,
         ) -> bool;
         #[namespace = "recap"]
-        fn set_layer_keyboard(object_name: &QString, keyboard: bool);
-        #[namespace = "recap"]
         fn set_input_passthrough(object_name: &QString, passthrough: bool);
         #[namespace = "recap"]
-        #[allow(dead_code)] // Only called on Windows.
         fn set_window_mask(object_name: &QString, rects: &[i32]);
         #[namespace = "recap"]
         #[cfg(windows)]
@@ -119,6 +113,7 @@ pub mod ffi {
             rgba: &[u8],
             width: i32,
             height: i32,
+            smooth: bool,
         );
         #[namespace = "recap"]
         fn paint_clip(painter: Pin<&mut QPainter>, x: f64, y: f64, w: f64, h: f64);
@@ -168,18 +163,6 @@ pub mod ffi {
         #[namespace = "recap"]
         fn paint_clip_path(painter: Pin<&mut QPainter>, path: &[f64]);
         #[namespace = "recap"]
-        #[allow(clippy::too_many_arguments)]
-        fn paint_image_smooth(
-            painter: Pin<&mut QPainter>,
-            x: f64,
-            y: f64,
-            w: f64,
-            h: f64,
-            rgba: &[u8],
-            width: i32,
-            height: i32,
-        );
-        #[namespace = "recap"]
         fn encode_image(
             rgba: &[u8],
             width: i32,
@@ -206,8 +189,8 @@ pub mod ffi {
 
 pub use ffi::{
     hold_clipboard, init_application, quit_application, quit_when_idle, set_cards_shown,
-    set_clipboard_text, set_clipboard_url, set_history_shown, set_layer_keyboard,
-    set_layer_keyboard_mode, setup_layer_fullscreen, setup_layer_window,
+    set_clipboard_text, set_clipboard_url, set_history_shown, set_layer_keyboard_mode,
+    setup_layer_fullscreen, setup_layer_window,
 };
 
 /// Background work the process must finish before it may quit. The work counts from

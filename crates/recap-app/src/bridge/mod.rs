@@ -21,6 +21,7 @@ pub mod windows;
 use std::pin::Pin;
 
 use cxx_qt_lib::QString;
+use recap_core::CaptureKind;
 use recap_core::selection::CursorHint;
 
 use crate::captures::Toast;
@@ -42,6 +43,15 @@ pub(crate) fn qt_cursor(c: CursorHint) -> i32 {
         CursorHint::Move => 9,
         CursorHint::Grab => 17,
         CursorHint::Grabbing => 18,
+    }
+}
+
+/// The id QML knows a capture's kind by.
+pub(crate) fn kind_id(k: CaptureKind) -> &'static str {
+    match k {
+        CaptureKind::Screenshot => "shot",
+        CaptureKind::Recording => "rec",
+        CaptureKind::Gif => "gif",
     }
 }
 

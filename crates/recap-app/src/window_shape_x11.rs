@@ -26,7 +26,11 @@ pub fn set_input_region(object_name: &QString, x: i32, y: i32, w: i32, h: i32) {
                 rect.as_ref().map(std::slice::from_ref),
             );
         }
-        None => ffi::set_input_region(object_name, x, y, w, h),
+        None => {
+            let rect = [x, y, w, h];
+            let rects: &[i32] = if w > 0 && h > 0 { &rect } else { &[] };
+            ffi::set_window_mask(object_name, rects);
+        }
     }
 }
 

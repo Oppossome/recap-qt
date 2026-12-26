@@ -11,7 +11,7 @@ use recap_core::{Frame, PxRect, PxSize};
 
 use crate::colour::Rgba;
 use crate::geom::{Pt, RectF};
-use crate::painter::{ApproxMeasure, Painter, Pen, TextMeasure};
+use crate::painter::{ApproxMeasure, DisplayList, Pen, TextMeasure};
 use crate::path::Path;
 use crate::shape::{Handle, Shape, ShapeKind, snap_45, square_from};
 use crate::tool::Tool;
@@ -85,19 +85,22 @@ struct Snapshot {
     base: Option<Frame>,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Moving {
-    last: Pt,
-    moved: bool,
-}
-
-/// A handle of the selected shape being dragged.
+/// The pointer drag in progress: there is at most one.
 #[derive(Debug, Clone)]
-struct Reshaping {
-    handle: Handle,
-    /// The shape before the drag: every motion reshapes it afresh.
-    from: Shape,
-    moved: bool,
+enum Drag {
+    /// A new shape being drawn.
+    Draw(Shape),
+    /// The selected shape being moved.
+    Move { last: Pt, moved: bool },
+    /// A handle of the selected shape being dragged.
+    Reshape {
+        handle: Handle,
+        /// The shape before the drag: every motion reshapes it afresh.
+        from: Shape,
+        moved: bool,
+    },
+    /// The crop rectangle, from one corner to the other.
+    Crop(Pt, Pt),
 }
 
 pub struct Annotator {
@@ -110,11 +113,8 @@ pub struct Annotator {
     shapes: Vec<Shape>,
     past: Vec<Snapshot>,
     future: Vec<Snapshot>,
-    draft: Option<Shape>,
+    drag: Option<Drag>,
     selected: Option<usize>,
-    moving: Option<Moving>,
-    reshaping: Option<Reshaping>,
-    crop_drag: Option<(Pt, Pt)>,
     pending_crop: Option<RectF>,
     text: Option<TextDraft>,
     /// Whether Shift was held at the last motion, for the release point.
@@ -141,11 +141,8 @@ impl Annotator {
             shapes: Vec::new(),
             past: Vec::new(),
             future: Vec::new(),
-            draft: None,
+            drag: None,
             selected: None,
-            moving: None,
-            reshaping: None,
-            crop_drag: None,
             pending_crop: None,
             text: None,
             shift: false,
@@ -170,9 +167,6 @@ impl Annotator {
     pub fn size(&self) -> f64 {
         self.size
     }
-    pub fn unit(&self) -> f64 {
-        self.unit
-    }
     pub fn style(&self) -> Style {
         Style {
             tool: self.tool,
@@ -180,17 +174,11 @@ impl Annotator {
             size: self.size,
         }
     }
-    pub fn allowed(&self) -> &[Tool] {
-        &self.allowed
-    }
     pub fn base(&self) -> Option<&Frame> {
         self.base.as_ref()
     }
     pub fn shapes(&self) -> &[Shape] {
         &self.shapes
-    }
-    pub fn draft(&self) -> Option<&Shape> {
-        self.draft.as_ref()
     }
     pub fn selected(&self) -> Option<&Shape> {
         self.selected.and_then(|i| self.shapes.get(i))
@@ -209,10 +197,7 @@ impl Annotator {
     }
     /// A pointer drag is in progress (drawing, moving or reshaping a shape, or cropping).
     pub fn is_dragging(&self) -> bool {
-        self.draft.is_some()
-            || self.moving.is_some()
-            || self.reshaping.is_some()
-            || self.crop_drag.is_some()
+        self.drag.is_some()
     }
 
     /// Pick a tool. Commits typed text and drops the selection. False if not offered.
@@ -309,11 +294,8 @@ impl Annotator {
         self.shapes.clear();
         self.past.clear();
         self.future.clear();
-        self.draft = None;
+        self.drag = None;
         self.selected = None;
-        self.moving = None;
-        self.reshaping = None;
-        self.crop_drag = None;
         self.pending_crop = None;
         self.text = None;
     }
@@ -378,11 +360,10 @@ impl Annotator {
         if self.tool != Tool::Select {
             return None;
         }
-        if let Some(r) = &self.reshaping {
-            return Some(r.handle.cursor());
-        }
-        if self.moving.is_some() {
-            return Some(CursorHint::Move);
+        match &self.drag {
+            Some(Drag::Reshape { handle, .. }) => return Some(handle.cursor()),
+            Some(Drag::Move { .. }) => return Some(CursorHint::Move),
+            _ => {}
         }
         if let Some(h) = self.handle_at(p) {
             return Some(h.cursor());
@@ -418,7 +399,7 @@ impl Annotator {
             }
             Tool::Select => {
                 if let (Some(handle), Some(i)) = (self.handle_at(p), self.selected) {
-                    self.reshaping = Some(Reshaping {
+                    self.drag = Some(Drag::Reshape {
                         handle,
                         from: self.shapes[i].clone(),
                         moved: false,
@@ -430,17 +411,17 @@ impl Annotator {
                     Some(i) => {
                         self.colour = self.shapes[i].colour;
                         self.size = self.shapes[i].size;
-                        self.moving = Some(Moving {
+                        self.drag = Some(Drag::Move {
                             last: p,
                             moved: false,
                         });
                     }
-                    None => self.moving = None,
+                    None => self.drag = None,
                 }
             }
             Tool::Crop => {
                 self.pending_crop = None;
-                self.crop_drag = Some((p, p));
+                self.drag = Some(Drag::Crop(p, p));
             }
             t => {
                 let kind = t.shape_kind().expect("drawing tool");
@@ -449,7 +430,7 @@ impl Annotator {
                 } else {
                     vec![p, p]
                 };
-                self.draft = Some(self.new_shape(kind, points));
+                self.drag = Some(Drag::Draw(self.new_shape(kind, points)));
             }
         }
         true
@@ -459,47 +440,46 @@ impl Annotator {
     /// rectangles and ellipses square; on a bend handle it keeps the curve symmetric.
     pub fn motion(&mut self, p: Pt, shift: bool) {
         self.shift = shift;
-        if let Some(r) = &mut self.reshaping {
-            let first = !r.moved;
-            r.moved = true;
-            let shape = r.from.with_handle(r.handle, p, shift);
-            if first {
-                self.snapshot();
-            }
-            if let Some(i) = self.selected {
-                self.shapes[i] = shape;
-            }
-            return;
-        }
-        if let Some(m) = &mut self.moving {
-            let (dx, dy) = (p.x - m.last.x, p.y - m.last.y);
-            m.last = p;
-            let first = !m.moved;
-            m.moved = true;
-            if first {
-                self.snapshot();
-            }
-            if let Some(i) = self.selected {
-                self.shapes[i].translate(dx, dy);
-            }
-            return;
-        }
-        if let Some((a, _)) = self.crop_drag {
-            self.crop_drag = Some((a, p));
-            return;
-        }
         let unit = self.unit;
-        let Some(d) = &mut self.draft else { return };
-        if d.kind.is_freehand() {
-            let last = *d.points.last().expect("freehand has a point");
-            if p.dist(last) > MIN_FREEHAND_STEP * unit {
-                d.points.push(p);
+        match &mut self.drag {
+            None => {}
+            Some(Drag::Reshape {
+                handle,
+                from,
+                moved,
+            }) => {
+                let first = !std::mem::replace(moved, true);
+                let shape = from.with_handle(*handle, p, shift);
+                if first {
+                    self.snapshot();
+                }
+                if let Some(i) = self.selected {
+                    self.shapes[i] = shape;
+                }
             }
-            return;
+            Some(Drag::Move { last, moved }) => {
+                let (dx, dy) = (p.x - last.x, p.y - last.y);
+                *last = p;
+                let first = !std::mem::replace(moved, true);
+                if first {
+                    self.snapshot();
+                }
+                if let Some(i) = self.selected {
+                    self.shapes[i].translate(dx, dy);
+                }
+            }
+            Some(Drag::Crop(_, b)) => *b = p,
+            Some(Drag::Draw(d)) if d.kind.is_freehand() => {
+                let last = *d.points.last().expect("freehand has a point");
+                if p.dist(last) > MIN_FREEHAND_STEP * unit {
+                    d.points.push(p);
+                }
+            }
+            Some(Drag::Draw(d)) => {
+                let a = d.points[0];
+                d.points[1] = if shift { constrain(d.kind, a, p) } else { p };
+            }
         }
-        let a = d.points[0];
-        let p = if shift { constrain(d.kind, a, p) } else { p };
-        d.points[1] = p;
     }
 
     /// Button released at `p`. A drag first follows the pointer there: the last motion
@@ -512,25 +492,26 @@ impl Annotator {
     }
 
     pub fn release(&mut self) {
-        if self.moving.take().is_some() || self.reshaping.take().is_some() {
-            return;
-        }
         let min = MIN_DRAG * self.unit;
-        if let Some((a, b)) = self.crop_drag.take() {
-            if a.dist(b) >= min {
-                self.pending_crop = Some(RectF::from_corners(a, b));
+        match self.drag.take() {
+            // A move or reshape has already changed the shape.
+            None | Some(Drag::Move { .. } | Drag::Reshape { .. }) => {}
+            Some(Drag::Crop(a, b)) => {
+                if a.dist(b) >= min {
+                    self.pending_crop = Some(RectF::from_corners(a, b));
+                }
             }
-            return;
-        }
-        let Some(d) = self.draft.take() else { return };
-        let tiny = if d.kind.is_freehand() {
-            d.points.len() < 2
-        } else {
-            d.points[0].dist(d.points[1]) < min
-        };
-        if !tiny {
-            self.snapshot();
-            self.shapes.push(d);
+            Some(Drag::Draw(d)) => {
+                let tiny = if d.kind.is_freehand() {
+                    d.points.len() < 2
+                } else {
+                    d.points[0].dist(d.points[1]) < min
+                };
+                if !tiny {
+                    self.snapshot();
+                    self.shapes.push(d);
+                }
+            }
         }
     }
 
@@ -572,7 +553,9 @@ impl Annotator {
     // ----- crop (editor) ----------------------------------------------------------------
 
     pub fn cancel_crop(&mut self) -> bool {
-        self.crop_drag = None;
+        if matches!(self.drag, Some(Drag::Crop(..))) {
+            self.drag = None;
+        }
         self.pending_crop.take().is_some()
     }
 
@@ -596,7 +579,7 @@ impl Annotator {
 
     // ----- drawing ----------------------------------------------------------------------
 
-    pub fn draw(&self, p: &mut dyn Painter, opts: &DrawOptions) {
+    pub fn draw(&self, p: &mut DisplayList, opts: &DrawOptions) {
         let base = self.base.as_ref();
         p.save();
         if let Some(c) = opts.clip {
@@ -605,7 +588,7 @@ impl Annotator {
         for s in &self.shapes {
             s.draw(p, base);
         }
-        if let Some(d) = &self.draft {
+        if let Some(Drag::Draw(d)) = &self.drag {
             d.draw(p, base);
         }
         p.restore();
@@ -618,10 +601,10 @@ impl Annotator {
         }
 
         if !opts.clean {
-            let crop = self
-                .crop_drag
-                .map(|(a, b)| RectF::from_corners(a, b))
-                .or(self.pending_crop);
+            let crop = match &self.drag {
+                Some(Drag::Crop(a, b)) => Some(RectF::from_corners(*a, *b)),
+                _ => self.pending_crop,
+            };
             if let Some(c) = crop {
                 self.draw_crop(p, c);
             }
@@ -630,7 +613,7 @@ impl Annotator {
 
     /// The selection: a dashed outline (except on lines, whose handles show them), then
     /// the handles. The bend handle is filled in the accent colour to tell it apart.
-    fn draw_selection(&self, p: &mut dyn Painter, s: &Shape) {
+    fn draw_selection(&self, p: &mut DisplayList, s: &Shape) {
         let u = self.unit;
         if !s.can_bend() {
             let b = self.bbox(s).inflate(5.0 * u);
@@ -652,7 +635,7 @@ impl Annotator {
         }
     }
 
-    fn draw_crop(&self, p: &mut dyn Painter, c: RectF) {
+    fn draw_crop(&self, p: &mut DisplayList, c: RectF) {
         let u = self.unit;
         let outer = self
             .base
@@ -705,7 +688,7 @@ fn constrain(kind: ShapeKind, a: Pt, p: Pt) -> Pt {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::painter::{DisplayList, Op};
+    use crate::painter::Op;
 
     fn ann() -> Annotator {
         Annotator::new(Style::default(), 1.0, None, &Tool::CAPTURE)

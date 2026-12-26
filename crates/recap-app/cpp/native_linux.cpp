@@ -160,7 +160,7 @@ bool setup_layer_fullscreen(const QString& object_name, bool keyboard, bool acti
 #endif
     if (is_x11()) {
         // Above everything, panels included, at the screen's full size. The keyboard comes
-        // from set_layer_keyboard.
+        // from set_layer_keyboard_mode.
         window->setFlags(window->flags() | Qt::X11BypassWindowManagerHint
             | Qt::WindowStaysOnTopHint | Qt::FramelessWindowHint);
         detail::cover_screen(window);
@@ -176,11 +176,6 @@ bool setup_layer_fullscreen(const QString& object_name, bool keyboard, bool acti
     // No layer shell: a plain full-screen window.
     detail::cover_screen(window);
     return false;
-}
-
-void set_layer_keyboard(const QString& object_name, bool keyboard)
-{
-    set_layer_keyboard_mode(object_name, keyboard ? 1 : 0);
 }
 
 void set_layer_keyboard_mode(const QString& object_name, int32_t mode)

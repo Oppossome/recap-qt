@@ -298,25 +298,12 @@ impl Display {
     /// (Qt names its screens after them), else Qt's own placement (native origin, size
     /// scaled).
     fn screen_rects(&self, screens: &[ScreenLayout]) -> Vec<PxRect> {
-        let monitors = self.monitors();
-        screens
-            .iter()
-            .map(|s| {
-                monitors
-                    .iter()
-                    .find(|(name, _)| *name == s.name)
-                    .or_else(|| (screens.len() == 1 && monitors.len() == 1).then(|| &monitors[0]))
-                    .map(|(_, r)| *r)
-                    .unwrap_or_else(|| {
-                        PxRect::new(
-                            s.logical.x,
-                            s.logical.y,
-                            s.scale.to_device(s.logical.width as f64).max(0) as u32,
-                            s.scale.to_device(s.logical.height as f64).max(0) as u32,
-                        )
-                    })
-            })
-            .collect()
+        crate::match_screens(
+            screens,
+            &self.monitors(),
+            |(_, rect)| *rect,
+            |s, (name, _)| *name == s.name,
+        )
     }
 
     fn cardinals(&self, window: Window, property: Atom, kind: impl Into<Atom>) -> Vec<u32> {

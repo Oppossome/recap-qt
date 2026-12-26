@@ -15,6 +15,8 @@ const QML_FILES: &[&str] = &[
     "qml/components/SizeLabel.qml",
     "qml/components/CaptureCard.qml",
     "qml/components/Btn.qml",
+    "qml/components/SectionLabel.qml",
+    "qml/components/SidePanelSection.qml",
     "qml/quickaccess/QuickAccessWindow.qml",
     "qml/history/HistorySheet.qml",
     "qml/capture/CaptureMenu.qml",
@@ -53,7 +55,7 @@ const QML_FILES: &[&str] = &[
     "qml/pins/PinBody.qml",
     "qml/pins/PinDragLayer.qml",
 ];
-const QML_SINGLETONS: &[&str] = &["qml/theme/Theme.qml"];
+const QML_SINGLETONS: &[&str] = &["qml/theme/Theme.qml", "qml/settings/Prefs.qml"];
 
 // All bridges must sit in one directory (cxx-qt-build, QTBUG-93443).
 const BRIDGES: &[&str] = &[

@@ -236,17 +236,6 @@ pub struct FrozenScreen {
     pub frame: Frame,
 }
 
-impl FrozenDesktop {
-    /// The screen whose output contains the global point `p`.
-    pub fn screen_at(&self, p: PxPoint) -> Option<&FrozenScreen> {
-        self.screens.iter().find(|s| s.output.geometry.contains(p))
-    }
-
-    pub fn screen(&self, name: &str) -> Option<&FrozenScreen> {
-        self.screens.iter().find(|s| s.output.name == name)
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // Video frames
 // ---------------------------------------------------------------------------------------------
@@ -351,26 +340,6 @@ mod tests {
         w.finish().unwrap();
         let f = Frame::from_png(&out).unwrap();
         assert_eq!(f.data(), &[1, 2, 3, 255, 4, 5, 6, 255]);
-    }
-
-    #[test]
-    fn frozen_screen_lookup() {
-        let mk = |name: &str, x| FrozenScreen {
-            output: Output {
-                name: name.into(),
-                geometry: PxRect::new(x, 0, 100, 100),
-                scale: Scale(1.0),
-            },
-            frame: Frame::filled(PxSize::new(100, 100), [0, 0, 0, 255]),
-        };
-        let d = FrozenDesktop {
-            screens: vec![mk("DP-1", 0), mk("DP-2", 100)],
-        };
-        assert_eq!(
-            d.screen_at(PxPoint::new(150, 10)).unwrap().output.name,
-            "DP-2"
-        );
-        assert!(d.screen_at(PxPoint::new(250, 10)).is_none());
     }
 
     #[test]

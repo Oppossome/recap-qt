@@ -17,7 +17,7 @@ AbstractButton {
     // to change them there instead of recording.
     property bool managed: false
     signal configureRequested()
-    // Returns the store's error, or "" when taken.
+    // A combination was pressed; the window stores it, and calls showClash() if refused.
     signal chosen(string combo)
     signal cleared()
 

@@ -79,8 +79,6 @@ pub enum CaptureError {
     NoScreens,
     #[error("screen capture was not allowed")]
     Denied,
-    #[error("this desktop cannot record the screen")]
-    Unsupported,
     #[error("screenshot portal: {0}")]
     Portal(String),
     #[error("window list: {0}")]
@@ -113,11 +111,9 @@ pub trait CaptureBackend: Send + Sync {
     /// result ends the cast.
     fn screencast(
         &self,
-        _screens: &[ScreenLayout],
-        _options: screencast::CastOptions,
-    ) -> Result<Box<dyn screencast::Screencast>, CaptureError> {
-        Err(CaptureError::Unsupported)
-    }
+        screens: &[ScreenLayout],
+        options: screencast::CastOptions,
+    ) -> Result<Box<dyn screencast::Screencast>, CaptureError>;
 }
 
 /// Pick the backend for this session.
@@ -170,6 +166,42 @@ pub fn split_desktop(
         })
         .collect();
     Ok(FrozenDesktop { screens })
+}
+
+/// Where each of Qt's screens lies in the backend's device pixels: the rect of the monitor
+/// that `is_match` picks for it, else of the only monitor, else the screen's origin with its
+/// size scaled.
+fn match_screens<M>(
+    screens: &[ScreenLayout],
+    monitors: &[M],
+    rect: impl Fn(&M) -> PxRect,
+    is_match: impl Fn(&ScreenLayout, &M) -> bool,
+) -> Vec<PxRect> {
+    screens
+        .iter()
+        .map(|s| {
+            monitors
+                .iter()
+                .find(|m| is_match(s, m))
+                .or_else(|| (screens.len() == 1 && monitors.len() == 1).then(|| &monitors[0]))
+                .map(&rect)
+                .unwrap_or_else(|| {
+                    PxRect::new(
+                        s.logical.x,
+                        s.logical.y,
+                        s.scale.to_device(s.logical.width as f64).max(0) as u32,
+                        s.scale.to_device(s.logical.height as f64).max(0) as u32,
+                    )
+                })
+        })
+        .collect()
+}
+
+/// How Windows monitors are matched: the monitor whose origin is the screen's logical origin
+/// (Qt keeps it).
+#[cfg(any(windows, test))]
+fn same_origin(screen: &ScreenLayout, monitor: &PxRect) -> bool {
+    monitor.origin() == screen.logical.origin()
 }
 
 /// Screen `layout`, frozen at `rect` of the backend's device space. A screen the image did
@@ -290,6 +322,57 @@ mod tests {
         assert!(
             bgrx_crop(&data, 2, PxRect::new(1, 1, 2, 1)).is_none(),
             "outside"
+        );
+    }
+
+    #[test]
+    fn screens_match_monitors_by_origin_with_mixed_scales() {
+        // A 150% laptop at the left, a 100% monitor right of it, both named after the same
+        // model. Qt keeps native origins and scales sizes.
+        let monitors = [
+            PxRect::new(2880, 0, 1920, 1080),
+            PxRect::new(0, 0, 2880, 1800),
+        ];
+        let screens = [
+            layout("Generic", 0, 0, 1920, 1200, 1.5),
+            layout("Generic", 2880, 0, 1920, 1080, 1.0),
+        ];
+        assert_eq!(
+            match_screens(&screens, &monitors, |m| *m, same_origin),
+            [
+                PxRect::new(0, 0, 2880, 1800),
+                PxRect::new(2880, 0, 1920, 1080)
+            ]
+        );
+    }
+
+    #[test]
+    fn unmatched_screens_fall_back() {
+        // One of each: whatever Qt says, it is that monitor.
+        assert_eq!(
+            match_screens(
+                &[layout("A", 5, 5, 100, 100, 1.0)],
+                &[PxRect::new(0, 0, 200, 200)],
+                |m| *m,
+                same_origin
+            ),
+            [PxRect::new(0, 0, 200, 200)]
+        );
+        // Otherwise the origin, with the size scaled.
+        assert_eq!(
+            match_screens(
+                &[
+                    layout("A", -1000, 0, 800, 600, 1.25),
+                    layout("B", 0, 0, 100, 100, 1.0)
+                ],
+                &[PxRect::new(0, 0, 100, 100)],
+                |m| *m,
+                same_origin
+            ),
+            [
+                PxRect::new(-1000, 0, 1000, 750),
+                PxRect::new(0, 0, 100, 100)
+            ]
         );
     }
 

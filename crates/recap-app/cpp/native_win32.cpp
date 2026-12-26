@@ -162,20 +162,15 @@ bool setup_layer_fullscreen(const QString& object_name, bool keyboard, bool acti
     return true;
 }
 
-void set_layer_keyboard(const QString& object_name, bool keyboard)
+void set_layer_keyboard_mode(const QString& object_name, int32_t mode)
 {
     QWindow* window = window_named(object_name);
     if (!window || !is_windows()) {
         return;
     }
-    window->setProperty("recapKeyboard", keyboard);
-    apply_keyboard(window);
-}
-
-void set_layer_keyboard_mode(const QString& object_name, int32_t mode)
-{
     // No "after a click": the window has the keyboard or not.
-    set_layer_keyboard(object_name, mode == 1);
+    window->setProperty("recapKeyboard", mode == 1);
+    apply_keyboard(window);
 }
 
 void set_input_passthrough(const QString& object_name, bool passthrough)

@@ -12,10 +12,10 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use recap_core::{Frame, FrozenDesktop, FrozenScreen, Output, PxRect, PxSize, Scale};
+use recap_core::{Frame, FrozenDesktop, PxRect, PxSize};
 
 use crate::portal::PortalBackend;
-use crate::{CaptureBackend, CaptureError, Frozen, ScreenLayout};
+use crate::{CaptureBackend, CaptureError, Frozen, ScreenLayout, frozen_screen};
 
 #[zbus::proxy(
     interface = "org.kde.KWin.ScreenShot2",
@@ -276,17 +276,8 @@ fn place(screens: &[ScreenLayout], shots: Vec<Shot>) -> Result<FrozenDesktop, Ca
             let frame = to_rgba(&shot)?;
             let x = ((s.logical.x - x0) as f64 * k).round() as i32;
             let y = ((s.logical.y - y0) as f64 * k).round() as i32;
-            Ok(FrozenScreen {
-                output: Output {
-                    name: s.name.clone(),
-                    geometry: PxRect::from_origin_size(
-                        recap_core::PxPoint::new(x, y),
-                        frame.size(),
-                    ),
-                    scale: Scale(frame.width() as f64 / s.logical.width.max(1) as f64),
-                },
-                frame,
-            })
+            let rect = PxRect::from_origin_size(recap_core::PxPoint::new(x, y), frame.size());
+            Ok(frozen_screen(s, rect, Some(frame)))
         })
         .collect::<Result<_, CaptureError>>()?;
     Ok(FrozenDesktop { screens })
@@ -295,7 +286,7 @@ fn place(screens: &[ScreenLayout], shots: Vec<Shot>) -> Result<FrozenDesktop, Ca
 #[cfg(test)]
 mod tests {
     use super::*;
-    use recap_core::PxPoint;
+    use recap_core::{PxPoint, Scale};
 
     fn shot(width: u32, height: u32, stride: usize, format: u32, px: [u8; 4]) -> Shot {
         let mut bytes = vec![0xEE; stride * height as usize];

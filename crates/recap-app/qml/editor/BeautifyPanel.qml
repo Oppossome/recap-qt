@@ -18,31 +18,10 @@ Rectangle {
 
     // ----- controls (shared.css) --------------------------------------------------------
 
-    component Label: Text {
-        color: Theme.dim
-        font.pixelSize: 11
-        font.weight: Font.DemiBold
-        font.letterSpacing: 0.55
-        font.capitalization: Font.AllUppercase
-        bottomPadding: 10
-    }
-
-    component Section: Column {
-        default property alias content: inner.data
+    component Section: SidePanelSection {
         property bool beautify: true
-        width: panel.width - 1
-        x: 1
-        opacity: beautify && !panel.session.beautify ? 0.35 : 1
-        enabled: !beautify || panel.session.beautify
-        Column {
-            id: inner
-            x: 18
-            width: parent.width - 36
-            topPadding: 16
-            bottomPadding: 16
-            spacing: 6
-        }
-        Rectangle { width: parent.width; height: 1; color: Theme.line }
+        dimmed: beautify && !panel.session.beautify
+        gap: 6
     }
 
     // A labelled slider with its value (`.side .row`).
@@ -118,33 +97,18 @@ Rectangle {
                     Icon { name: "sparkles"; size: 18; color: Theme.accent2; anchors.verticalCenter: parent.verticalCenter }
                     Text { text: "Beautify"; color: Theme.text; font.pixelSize: 14; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter }
                 }
-                // On / off (`.switch`): a fixed 34 × 20 toggle.
-                Rectangle {
-                    id: onSwitch
-                    readonly property bool checked: panel.session.beautify
+                Toggle {
                     anchors.right: parent.right
                     anchors.rightMargin: 18
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 34; height: 20; radius: 10
-                    color: checked ? Theme.accent : Qt.rgba(1, 1, 1, 0.15)
-                    Behavior on color { ColorAnimation { duration: 150 } }
-                    Rectangle {
-                        x: onSwitch.checked ? 17 : 3; y: 3
-                        width: 14; height: 14; radius: 7
-                        color: "white"
-                        Behavior on x { NumberAnimation { duration: 150 } }
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: panel.session.beautify = !onSwitch.checked
-                    }
+                    checked: panel.session.beautify
+                    onToggled: (c) => panel.session.beautify = c
                 }
                 Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.line }
             }
 
             Section {
-                Label { text: "Background" }
+                SectionLabel { text: "Background" }
                 Grid {
                     columns: 6
                     spacing: 7
@@ -202,7 +166,7 @@ Rectangle {
             }
 
             Section {
-                Label { text: "Frame" }
+                SectionLabel { text: "Frame" }
                 SliderRow {
                     label: "Padding"; from: 0; to: 160
                     value: panel.session.padding
@@ -221,7 +185,7 @@ Rectangle {
             }
 
             Section {
-                Label { text: "Aspect ratio" }
+                SectionLabel { text: "Aspect ratio" }
                 Seg {
                     width: parent.width
                     fill: true
@@ -234,14 +198,14 @@ Rectangle {
 
             Section {
                 beautify: false
-                Label { text: "Export" }
+                SectionLabel { text: "Export" }
                 Row {
                     spacing: 10
                     height: 32
                     Text { width: 72; text: "Format"; color: Theme.muted; anchors.verticalCenter: parent.verticalCenter }
                     Seg {
                         anchors.verticalCenter: parent.verticalCenter
-                        options: [{ v: "png", l: "PNG" }, { v: "jpg", l: "JPG" }]
+                        options: Prefs.choices["files.editor_format"]
                         current: panel.session.format
                         onPicked: (v) => panel.session.format = v
                     }

@@ -2,7 +2,7 @@
 //! `docs/01-design/annotate.js`. Pure data and logic, no Qt.
 //!
 //! Shapes live in the base image's device-pixel space. The crate decides *what* to draw
-//! through the [`Painter`] trait; the app's `QtPainter` decides *how* (architecture §04).
+//! by recording a [`DisplayList`]; the app's `QtPainter` decides *how* (architecture §04).
 
 pub mod annotator;
 pub mod colour;
@@ -15,7 +15,7 @@ pub mod tool;
 pub use annotator::{Annotator, DrawOptions, STROKE_SIZES, Style, TextDraft};
 pub use colour::Rgba;
 pub use geom::{Pt, RectF};
-pub use painter::{Align, ApproxMeasure, Cap, DisplayList, Op, Painter, Pen, TextMeasure, TextRun};
+pub use painter::{Align, ApproxMeasure, Cap, DisplayList, Op, Pen, TextMeasure, TextRun};
 pub use path::{El, Path};
 pub use shape::{Handle, Shape, ShapeKind};
 pub use tool::Tool;

@@ -118,6 +118,6 @@ impl qobject::AnnotationCanvas {
         let mut p = QtPainter::new(unsafe { Pin::new_unchecked(painter) });
         // The scene is in device pixels; the item in logical ones.
         p.scale(1.0 / self.scale);
-        self.scene.replay(&mut p);
+        p.replay(&self.scene);
     }
 }

@@ -276,7 +276,7 @@
     <p class="sub">Windows has no layer shell, and needs none: apps may place topmost windows anywhere. The state machine (Arch §05) is untouched.</p>
     <div class="tbl"><table>
       <tr><th>Surface</th><th>On Windows</th></tr>
-      <tr><td>Overlay (01, 02, 04, OCR, colour)</td><td>One frameless topmost window per monitor at its full geometry. <code>setup_layer_fullscreen</code> returns true, so QML shows it <code>Windowed</code> rather than <code>FullScreen</code>, which can trigger exclusive-fullscreen handling. <code>set_layer_keyboard</code> raises and activates it.</td></tr>
+      <tr><td>Overlay (01, 02, 04, OCR, colour)</td><td>One frameless topmost window per monitor at its full geometry. <code>setup_layer_fullscreen</code> returns true, so QML shows it <code>Windowed</code> rather than <code>FullScreen</code>, which can trigger exclusive-fullscreen handling. <code>set_layer_keyboard_mode</code> raises and activates it.</td></tr>
       <tr><td>Recording border and control bar</td><td>See below</td></tr>
       <tr><td>Quick access (05)</td><td>The positioned-window path, with <code>Qt::WindowDoesNotAcceptFocus</code> as on X11. That path places the window once, when it is created and still empty, so Windows also re-anchors it whenever its size or the work area changes.</td></tr>
       <tr><td>History (08)</td><td>Full-screen topmost window, moved to the pointer's monitor before each show (the X11 event filter). Translucency always works, so <code>seeThrough</code> is true.</td></tr>

@@ -6,6 +6,7 @@
 //! and the export. Each window has its own session and its own job, so Trimmers export side
 //! by side; closing a window cancels its own export only.
 
+use crate::bridge::Say;
 use crate::bridge::set;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -20,6 +21,7 @@ use recap_media::{ExportJob, ExportSpec, Format, JobState, MediaInfo, Quality, p
 
 use crate::bridge::native::JobGuard;
 use crate::bridge::{qs, quick_access, windows};
+use crate::captures::{self, Toast};
 use crate::context;
 use crate::trim::{self, TrimRange};
 
@@ -134,9 +136,6 @@ pub mod qobject {
         /// Close the failed dialog.
         #[qinvokable]
         fn dismiss_export(self: Pin<&mut TrimmerSession>);
-        /// Settings (gear): not built yet.
-        #[qinvokable]
-        fn open_settings(self: Pin<&mut TrimmerSession>);
 
         #[qsignal]
         fn toast(self: Pin<&mut TrimmerSession>, text: QString, icon: QString, tone: QString);
@@ -256,11 +255,7 @@ impl qobject::TrimmerSession {
         let Some(windows::OpenRequest::Trimmer(input)) = windows::take(id) else {
             return false;
         };
-        let name = input
-            .path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let name = captures::file_name(&input.path);
         self.as_mut().set_name(qs(&name));
         self.as_mut()
             .set_source(qs(&quick_access::file_url(&input.path)));
@@ -465,13 +460,13 @@ impl qobject::TrimmerSession {
     fn start_here(mut self: Pin<&mut Self>, t: f64) {
         let v = self.as_mut().set_start(t);
         let msg = format!("Start set to {}", trim::format_time(v));
-        self.toast(qs(&msg), qs("bracketL"), qs("ok"));
+        self.say(Toast::ok(msg, "bracketL"));
     }
 
     fn end_here(mut self: Pin<&mut Self>, t: f64) {
         let v = self.as_mut().set_end(t);
         let msg = format!("End set to {}", trim::format_time(v));
-        self.toast(qs(&msg), qs("bracketR"), qs("ok"));
+        self.say(Toast::ok(msg, "bracketR"));
     }
 
     fn type_start(self: Pin<&mut Self>, text: &QString) -> bool {
@@ -572,8 +567,7 @@ impl qobject::TrimmerSession {
             }
             JobState::Cancelled => {
                 self.as_mut().set_export_state(qs("idle"));
-                self.as_mut()
-                    .toast(qs("Export cancelled"), qs("x"), qs("info"));
+                self.as_mut().say(Toast::info("Export cancelled", "x"));
             }
             JobState::Failed(e) => {
                 eprintln!("recap: export failed: {e}");
@@ -588,11 +582,6 @@ impl qobject::TrimmerSession {
         if self.job.is_none() {
             self.as_mut().set_export_state(qs("idle"));
         }
-    }
-
-    /// The gear button and Ctrl+, open Settings at the section for this window.
-    fn open_settings(self: Pin<&mut Self>) {
-        crate::bridge::windows::open_settings(Some(recap_core::settings::SettingsSection::Files));
     }
 }
 

@@ -459,7 +459,7 @@ fn recording_only_on_shared_screens() {
 #[test]
 fn refused_screencast_returns_to_the_menu() {
     let mut c = in_mode(Mode::Record);
-    c.record_failed();
+    c.back_to_menu();
     assert_eq!(c.state(), OverlayState::Menu);
     assert!(c.desktop().is_some(), "still frozen");
 }
@@ -526,7 +526,7 @@ fn refused_scrolling_capture_returns_to_the_menu() {
         "Esc while the portal asks"
     );
     let mut c = in_mode(Mode::Scroll);
-    c.scroll_failed();
+    c.back_to_menu();
     assert_eq!(c.state(), OverlayState::Menu);
     assert!(c.desktop().is_some(), "still frozen");
 }

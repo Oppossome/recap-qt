@@ -104,7 +104,7 @@ Rectangle {
                 anchors.fill: parent
                 anchors.margins: 1
                 active: card.kind === "rec" && card.hovered && !card.dragging && !card.missing
-                    && !card.converting && card.fileUrl !== "" && Gifs.playOnHover
+                    && !card.converting && card.fileUrl !== "" && Prefs.playOnHover
                 source: Qt.resolvedUrl("HoverVideo.qml")
                 onLoaded: item.source = card.fileUrl
             }

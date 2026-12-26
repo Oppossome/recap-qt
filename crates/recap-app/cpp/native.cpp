@@ -346,11 +346,12 @@ using detail::window_named;
 void set_window_mask(const QString& object_name, rust::Slice<const int32_t> rects)
 {
     QWindow* window = window_named(object_name);
+    // The offscreen test platform has no masks.
     if (!window || QGuiApplication::platformName() == QLatin1String("offscreen")) {
         return;
     }
-    // Logical px, flat [x, y, w, h, …]. The window draws and takes clicks only there;
-    // no rects: the whole window again.
+    // Logical px, flat [x, y, w, h, …]. The window takes clicks (on Windows, also draws) only
+    // there; no rects: the whole window again.
     QRegion region;
     for (size_t i = 0; i + 3 < rects.size(); i += 4) {
         region += QRect(rects[i], rects[i + 1], rects[i + 2], rects[i + 3]);
@@ -412,7 +413,7 @@ void paint_text(QPainter& painter, double x, double y, double w, double h, bool 
 }
 
 void paint_image(QPainter& painter, double x, double y, double w, double h,
-    rust::Slice<const uint8_t> rgba, int32_t width, int32_t height)
+    rust::Slice<const uint8_t> rgba, int32_t width, int32_t height, bool smooth)
 {
     if (width <= 0 || height <= 0
         || rgba.size() != static_cast<size_t>(width) * static_cast<size_t>(height) * 4) {
@@ -420,7 +421,7 @@ void paint_image(QPainter& painter, double x, double y, double w, double h,
     }
     const QImage image(rgba.data(), width, height, width * 4, QImage::Format_RGBA8888);
     painter.save();
-    painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, smooth);
     painter.drawImage(QRectF(x, y, w, h), image);
     painter.restore();
 }
@@ -481,20 +482,6 @@ void paint_clip_path(QPainter& painter, rust::Slice<const double> path)
 {
     painter.setRenderHint(QPainter::Antialiasing, true);
     painter.setClipPath(build_path(path), painter.hasClipping() ? Qt::IntersectClip : Qt::ReplaceClip);
-}
-
-void paint_image_smooth(QPainter& painter, double x, double y, double w, double h,
-    rust::Slice<const uint8_t> rgba, int32_t width, int32_t height)
-{
-    if (width <= 0 || height <= 0
-        || rgba.size() != static_cast<size_t>(width) * static_cast<size_t>(height) * 4) {
-        return;
-    }
-    const QImage image(rgba.data(), width, height, width * 4, QImage::Format_RGBA8888);
-    painter.save();
-    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    painter.drawImage(QRectF(x, y, w, h), image);
-    painter.restore();
 }
 
 QByteArray encode_image(rust::Slice<const uint8_t> rgba, int32_t width, int32_t height,
@@ -570,19 +557,6 @@ void set_clipboard_url(const QString& url)
     auto* data = new QMimeData;
     data->setUrls({ QUrl(url) });
     QGuiApplication::clipboard()->setMimeData(data);
-}
-
-void set_input_region(const QString& object_name, int32_t x, int32_t y, int32_t w, int32_t h)
-{
-    QWindow* window = window_named(object_name);
-    if (!window) {
-        return;
-    }
-    // Empty: the whole window takes input again. (The offscreen test platform has no masks.)
-    if (QGuiApplication::platformName() == QLatin1String("offscreen")) {
-        return;
-    }
-    window->setMask(w > 0 && h > 0 ? QRegion(x, y, w, h) : QRegion());
 }
 
 bool platform_is_x11()

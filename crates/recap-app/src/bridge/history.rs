@@ -22,7 +22,8 @@ use jiff::tz::TimeZone;
 use recap_core::history::{DayGroup, EntryId, HistoryEntry, day_group};
 use recap_core::{CaptureKind, Frame, naming};
 
-use crate::bridge::{native, qs};
+use crate::bridge::quick_access::file_url;
+use crate::bridge::{kind_id, native, qs};
 use crate::captures::{self, Toast};
 use crate::context;
 
@@ -79,9 +80,6 @@ pub mod qobject {
         /// Close it (`Esc`, ×, a click on the dim).
         #[qinvokable]
         fn hide(self: Pin<&mut History>);
-        /// Re-read the store (also runs on every change to it).
-        #[qinvokable]
-        fn sync(self: Pin<&mut History>);
         /// Make the window named `object_name` a full-screen layer surface. Call before it
         /// is first shown.
         #[qinvokable]
@@ -151,6 +149,7 @@ const ROLE_KIND: i32 = 0x100;
 const ROLE_TITLE: i32 = 0x101;
 const ROLE_CARDS: i32 = 0x102;
 
+#[derive(Default)]
 pub struct HistoryRust {
     shown: bool,
     count: i32,
@@ -164,36 +163,8 @@ pub struct HistoryRust {
     applied_limit: usize,
 }
 
-impl Default for HistoryRust {
-    fn default() -> Self {
-        Self {
-            shown: false,
-            count: 0,
-            limit: 50,
-            pinned_count: 0,
-            filter: QString::from("all"),
-            empty_text: QString::default(),
-            see_through: true,
-            rows: Vec::new(),
-            applied_limit: 0,
-        }
-    }
-}
-
 fn entry_id(id: i32) -> EntryId {
     id.max(0) as EntryId
-}
-
-fn kind_id(k: CaptureKind) -> &'static str {
-    match k {
-        CaptureKind::Screenshot => "shot",
-        CaptureKind::Recording => "rec",
-        CaptureKind::Gif => "gif",
-    }
-}
-
-fn url(path: &Path) -> String {
-    crate::bridge::quick_access::file_url(path)
 }
 
 /// The sheet's rows: day headers (relative to `now`), then the day's cards three at a time.
@@ -224,8 +195,12 @@ fn layout(entries: &[HistoryEntry], filter: &str, check_files: bool, now: System
             badge: e.badge(),
             pinned: e.pinned,
             missing,
-            thumb: e.thumb.as_deref().map(url).unwrap_or_default(),
-            file: if missing { String::new() } else { url(&e.path) },
+            thumb: e.thumb.as_deref().map(file_url).unwrap_or_default(),
+            file: if missing {
+                String::new()
+            } else {
+                file_url(&e.path)
+            },
         });
         if pending.len() == COLUMNS {
             rows.push(Row::Cards(std::mem::take(&mut pending)));
@@ -258,6 +233,12 @@ fn cards_json(cards: &[CardView]) -> QJsonArray {
 
 impl cxx_qt::Initialize for qobject::History {
     fn initialize(mut self: Pin<&mut Self>) {
+        {
+            // The starting values `sync` does not set.
+            let mut r = self.as_mut().rust_mut();
+            r.filter = QString::from("all");
+            r.see_through = true;
+        }
         let ctx = context::get();
         self.as_mut().rust_mut().applied_limit = ctx.history_limit();
         // Follow the store (captures added on worker threads) and the limit setting.
@@ -356,6 +337,7 @@ impl qobject::History {
         self.sync();
     }
 
+    /// Re-read the store (also runs on every change to it).
     fn sync(mut self: Pin<&mut Self>) {
         let ctx = context::get();
         let entries = ctx.history.entries();

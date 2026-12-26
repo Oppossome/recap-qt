@@ -7,7 +7,7 @@
 //! [`WindowRegistry`]: self
 
 use crate::bridge::Say;
-use crate::captures::Toast;
+use crate::captures::{self, Toast};
 use recap_core::settings::SettingsSection;
 use recap_core::sync::MutexExt;
 use std::collections::BTreeMap;
@@ -33,27 +33,20 @@ pub mod qobject {
         #[qobject]
         #[qml_element]
         #[qml_singleton]
-        /// Editor windows open.
-        #[qproperty(i32, editors, READ, NOTIFY)]
-        /// Trimmer windows open.
-        #[qproperty(i32, trimmers, READ, NOTIFY)]
         type Windows = super::WindowsRust;
 
         /// Open an image file in a new Editor (`recap edit <file>`). False if unreadable.
         #[qinvokable]
         fn open_file(self: Pin<&mut Windows>, path: QString) -> bool;
-        /// An Editor window appeared / closed (keeps the process alive meanwhile).
+        /// An Editor or Trimmer window appeared / closed (keeps the process alive
+        /// meanwhile).
         #[qinvokable]
-        fn editor_opened(self: Pin<&mut Windows>);
+        fn window_opened(self: Pin<&mut Windows>);
         #[qinvokable]
-        fn editor_closed(self: Pin<&mut Windows>);
+        fn window_closed(self: Pin<&mut Windows>);
         /// Open a video in a new Trimmer (`recap trim <file>`). False if it does not exist.
         #[qinvokable]
         fn open_video(self: Pin<&mut Windows>, path: QString) -> bool;
-        #[qinvokable]
-        fn trimmer_opened(self: Pin<&mut Windows>);
-        #[qinvokable]
-        fn trimmer_closed(self: Pin<&mut Windows>);
         /// Open Settings (one window), at `section` (`recording`, `quick-access`…) or where it was.
         #[qinvokable]
         fn open_settings(self: Pin<&mut Windows>, section: QString);
@@ -141,18 +134,12 @@ pub struct TrimmerInput {
     pub path: PathBuf,
 }
 
-/// Windows [`WindowsRust`] counts by kind (Settings is one window, pins live in [`crate::pins`]).
-#[derive(Clone, Copy)]
-enum Kind {
-    Editor,
-    Trimmer,
-}
-
 #[derive(Default)]
 pub struct WindowsRust {
-    editors: i32,
-    trimmers: i32,
-    settings: i32,
+    /// Editor and Trimmer windows open (pins live in [`crate::pins`]).
+    open: i32,
+    /// The Settings window (there is only one) is open.
+    settings: bool,
 }
 
 struct Registry {
@@ -160,11 +147,11 @@ struct Registry {
     /// Requests no window has taken yet; each keeps the process up until one does.
     pending: BTreeMap<i32, (OpenRequest, JobGuard)>,
     thread: Option<CxxQtThread<qobject::Windows>>,
-    /// Work for the GUI thread posted before `thread` was known ([`on_gui_thread`]).
+    /// Work for the GUI thread posted before `thread` was known ([`post`]).
     deferred: Vec<GuiTask>,
 }
 
-type GuiTask = Box<dyn FnOnce() + Send>;
+type GuiTask = Box<dyn FnOnce(Pin<&mut qobject::Windows>) + Send>;
 
 static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
     next: 1,
@@ -177,33 +164,40 @@ fn registry() -> std::sync::MutexGuard<'static, Registry> {
     REGISTRY.locked()
 }
 
+/// Run `f` with the registry object on the GUI thread. Any thread. Posted before QML is up,
+/// it waits and runs once the registry is created.
+fn post(f: impl FnOnce(Pin<&mut qobject::Windows>) + Send + 'static) {
+    let thread = {
+        let mut r = registry();
+        match &r.thread {
+            Some(t) => t.clone(),
+            None => {
+                r.deferred.push(Box::new(f));
+                return;
+            }
+        }
+    };
+    let _ = thread.queue(f);
+}
+
 /// Ask for a window. Any thread. The process stays up until the window has taken it.
 pub fn open(request: OpenRequest) {
-    let (id, thread) = {
+    let trimmer = matches!(request, OpenRequest::Trimmer(_));
+    let id = {
         let mut r = registry();
         let id = r.next;
         r.next += 1;
         r.pending.insert(id, (request, JobGuard::start()));
-        (id, r.thread.clone())
+        id
     };
-    let Some(thread) = thread else {
-        // QML has not created the registry yet; it picks pending requests up when it does.
-        return;
-    };
-    let _ = thread.queue(move |w| announce(w, id));
-}
-
-/// Tell QML to create the window request `id` is for.
-fn announce(w: Pin<&mut qobject::Windows>, id: i32) {
-    let trimmer = matches!(
-        registry().pending.get(&id),
-        Some((OpenRequest::Trimmer(_), _))
-    );
-    if trimmer {
-        w.open_trimmer(id);
-    } else {
-        w.open_editor(id);
-    }
+    // Tell QML to create the window request `id` is for.
+    post(move |w| {
+        if trimmer {
+            w.open_trimmer(id);
+        } else {
+            w.open_editor(id);
+        }
+    });
 }
 
 pub fn open_trimmer(path: PathBuf) {
@@ -222,49 +216,39 @@ pub fn take(id: i32) -> Option<OpenRequest> {
 /// Open Settings at `section` (`None`: where it was). Any thread.
 pub fn open_settings(section: Option<SettingsSection>) {
     let section = section.map_or("", |s| s.id());
-    if let Some(thread) = registry().thread.clone() {
-        // Like `open`: an idle check queued before this must not end the process first.
-        // The window registers itself while `show_settings` is handled.
-        let guard = JobGuard::start();
-        let _ = thread.queue(move |w| {
-            w.show_settings(QString::from(section));
-            drop(guard);
-        });
-    }
+    // Like `open`: an idle check queued before this must not end the process first.
+    // The window registers itself while `show_settings` is handled.
+    let guard = JobGuard::start();
+    post(move |w| {
+        w.show_settings(QString::from(section));
+        drop(guard);
+    });
 }
 
 /// Show `pin` in a pinned image window. GUI thread.
 pub fn open_pin(pin: crate::pins::Pin) {
     let id = crate::pins::add(pin);
-    if let Some(thread) = registry().thread.clone() {
-        let _ = thread.queue(move |mut w| {
-            w.as_mut().open_pinned(id);
-            w.windows_changed();
-        });
-    }
+    post(move |mut w| {
+        w.as_mut().open_pinned(id);
+        w.windows_changed();
+    });
 }
 
 /// A session finished a capture (Quick access and History were updated): tell QML.
 pub fn capture_finished() {
-    if let Some(thread) = registry().thread.clone() {
-        let _ = thread.queue(|w| w.captures_changed());
-    }
+    post(|w| w.captures_changed());
 }
 
 impl cxx_qt::Initialize for qobject::Windows {
     fn initialize(self: Pin<&mut Self>) {
-        let (pending, deferred) = {
-            let mut r = registry();
-            r.thread = Some(self.qt_thread());
-            let ids: Vec<i32> = r.pending.keys().copied().collect();
-            (ids, std::mem::take(&mut r.deferred))
-        };
         let thread = self.qt_thread();
-        for id in pending {
-            let _ = thread.queue(move |w| announce(w, id));
-        }
+        let deferred = {
+            let mut r = registry();
+            r.thread = Some(thread.clone());
+            std::mem::take(&mut r.deferred)
+        };
         for f in deferred {
-            let _ = thread.queue(move |_| f());
+            let _ = thread.queue(f);
         }
     }
 }
@@ -274,15 +258,12 @@ impl qobject::Windows {
         let path = PathBuf::from(path.to_string());
         let Some(frame) = native::load_image(&path) else {
             eprintln!("recap: could not open {} as an image", path.display());
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let name = captures::file_name(&path);
             self.as_mut()
                 .say(Toast::error(format!("Could not open {name}")));
             return false;
         };
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Image.png".into());
+        let name = captures::file_name(&path);
         open_editor(EditorInput {
             frame: Arc::new(frame),
             name,
@@ -290,12 +271,15 @@ impl qobject::Windows {
         true
     }
 
-    fn editor_opened(self: Pin<&mut Self>) {
-        self.count(Kind::Editor, 1);
+    fn window_opened(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().open += 1;
+        self.windows_changed();
     }
 
-    fn editor_closed(self: Pin<&mut Self>) {
-        self.count(Kind::Editor, -1);
+    fn window_closed(mut self: Pin<&mut Self>) {
+        let n = (self.open - 1).max(0);
+        self.as_mut().rust_mut().open = n;
+        self.windows_changed();
     }
 
     fn open_video(mut self: Pin<&mut Self>, path: QString) -> bool {
@@ -309,25 +293,17 @@ impl qobject::Windows {
         true
     }
 
-    fn trimmer_opened(self: Pin<&mut Self>) {
-        self.count(Kind::Trimmer, 1);
-    }
-
-    fn trimmer_closed(self: Pin<&mut Self>) {
-        self.count(Kind::Trimmer, -1);
-    }
-
     fn open_settings(self: Pin<&mut Self>, section: QString) {
         self.show_settings(section);
     }
 
     fn settings_opened(mut self: Pin<&mut Self>) {
-        self.as_mut().rust_mut().settings = 1;
+        self.as_mut().rust_mut().settings = true;
         self.windows_changed();
     }
 
     fn settings_closed(mut self: Pin<&mut Self>) {
-        self.as_mut().rust_mut().settings = 0;
+        self.as_mut().rust_mut().settings = false;
         self.windows_changed();
     }
 
@@ -350,7 +326,7 @@ impl qobject::Windows {
     }
 
     fn set_keyboard(&self, object_name: &QString, keyboard: bool) {
-        native::set_layer_keyboard(object_name, keyboard);
+        native::set_layer_keyboard_mode(object_name, i32::from(keyboard));
     }
 
     fn set_keyboard_mode(&self, object_name: &QString, mode: i32) {
@@ -385,25 +361,8 @@ impl qobject::Windows {
     }
 
     /// Open windows keep a non-resident process alive; the last one closing may end it.
-    /// An Editor or Trimmer window opened (`delta` 1) or closed (-1).
-    fn count(mut self: Pin<&mut Self>, kind: Kind, delta: i32) {
-        match kind {
-            Kind::Editor => {
-                let n = (self.editors + delta).max(0);
-                self.as_mut().rust_mut().editors = n;
-                self.as_mut().editors_changed();
-            }
-            Kind::Trimmer => {
-                let n = (self.trimmers + delta).max(0);
-                self.as_mut().rust_mut().trimmers = n;
-                self.as_mut().trimmers_changed();
-            }
-        }
-        self.windows_changed();
-    }
-
     fn windows_changed(self: Pin<&mut Self>) {
-        let n = self.editors + self.trimmers + self.settings + crate::pins::count() as i32;
+        let n = self.open + i32::from(self.settings) + crate::pins::count() as i32;
         native::set_editors_open(n);
         if n == 0 {
             native::quit_when_idle();
@@ -411,18 +370,7 @@ impl qobject::Windows {
     }
 }
 
-/// Run `f` on the GUI thread (where the controller lives). Any thread. Posted before QML is
-/// up, it waits and runs once the registry is created.
+/// Run `f` on the GUI thread (where the controller lives). Any thread; see [`post`].
 pub fn on_gui_thread(f: impl FnOnce() + Send + 'static) {
-    let thread = {
-        let mut r = registry();
-        match &r.thread {
-            Some(t) => t.clone(),
-            None => {
-                r.deferred.push(Box::new(f));
-                return;
-            }
-        }
-    };
-    let _ = thread.queue(move |_| f());
+    post(move |_| f());
 }

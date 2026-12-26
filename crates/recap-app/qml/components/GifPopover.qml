@@ -9,17 +9,16 @@ Rectangle {
 
     // The recording, as a `file://` URL.
     property string fileUrl
-    property int fps: Gifs.defaultFps
-    property string widthChoice: Gifs.defaultWidth
-    property bool loopForever: Gifs.defaultLoop
-    readonly property var choices: JSON.parse(AppSettings.choices)
+    property int fps: Prefs.gifFps
+    property string widthChoice: Prefs.gifWidth
+    property bool loopForever: Prefs.gifLoop
 
     signal closeRequested()
 
     function reset() {
-        fps = Gifs.defaultFps
-        widthChoice = Gifs.defaultWidth
-        loopForever = Gifs.defaultLoop
+        fps = Prefs.gifFps
+        widthChoice = Prefs.gifWidth
+        loopForever = Prefs.gifLoop
     }
 
     width: 250
@@ -48,7 +47,7 @@ Rectangle {
             Text { text: "Frame rate"; color: Theme.muted; anchors.verticalCenter: parent.verticalCenter }
             Seg {
                 anchors.right: parent.right
-                options: pop.choices["quick_access.gif.fps"]
+                options: Prefs.choices["quick_access.gif.fps"]
                 current: pop.fps
                 onPicked: (v) => pop.fps = v
             }
@@ -58,7 +57,7 @@ Rectangle {
             Text { text: "Width"; color: Theme.muted; anchors.verticalCenter: parent.verticalCenter }
             Seg {
                 anchors.right: parent.right
-                options: pop.choices["quick_access.gif.width"]
+                options: Prefs.choices["quick_access.gif.width"]
                 current: pop.widthChoice
                 onPicked: (v) => pop.widthChoice = v
             }

@@ -298,8 +298,10 @@ pub mod qobject {
     }
 
     impl cxx_qt::Threading for Overlay {}
+    impl cxx_qt::Initialize for Overlay {}
 }
 
+#[derive(Default)]
 pub struct OverlayRust {
     state: QString,
     generation: i32,
@@ -379,83 +381,6 @@ pub struct OverlayRust {
     stitch_gen: u32,
 }
 
-impl Default for OverlayRust {
-    fn default() -> Self {
-        Self {
-            state: QString::from("idle"),
-            generation: 0,
-            menu_screen: 0,
-            focus_screen: 0,
-            pointer_screen: -1,
-            pointer: QPointF::default(),
-            active_screen: -1,
-            phase: QString::from("select"),
-            selection: QRectF::default(),
-            size_label: QString::default(),
-            hover_rect: QRectF::default(),
-            hover_label: QString::default(),
-            dragging: false,
-            cursor: 0,
-            crosshair_guides: true,
-            can_snap: false,
-            annotation_rev: 0,
-            tool: QString::from(Style::default().tool.id()),
-            colour: QString::from(&Style::default().colour.to_hex()),
-            stroke_size: Style::default().size as i32,
-            can_undo: false,
-            can_redo: false,
-            shape_selected: false,
-            text_editing: false,
-            text_pos: QPointF::default(),
-            text_font_px: 16.0,
-            text_colour: QString::from(&Style::default().colour.to_hex()),
-            ocr_screen: 0,
-            ocr_rect: QRectF::default(),
-            ocr_size_label: QString::default(),
-            ocr_state: QString::default(),
-            ocr_text: QString::default(),
-            ocr_words: 0,
-            ocr_line_count: 0,
-            ocr_language: QString::default(),
-            ocr_boxes: QList::default(),
-            pick_colour: QString::default(),
-            pick_label: QString::default(),
-            picks: QStringList::default(),
-            pick_labels: QStringList::default(),
-            aimed: None,
-            recent: Vec::new(),
-            rec_phase: QString::default(),
-            rec_time: QString::from("00:00"),
-            rec_meta: QString::default(),
-            rec_level_system: 0.0,
-            rec_level_mic: 0.0,
-            rec_system: false,
-            rec_mic: false,
-            rec_mic_muted: false,
-            rec_countdown: true,
-            see_through: true,
-            cast: None,
-            recorder: None,
-            rec_starting: false,
-            scroll_phase: QString::default(),
-            scroll_width: 0,
-            scroll_height: 0,
-            scroll_header: 0.0,
-            scroll_moved: false,
-            scroll_gap: false,
-            scroll_auto: false,
-            scroll_can_auto: false,
-            scroll_ended: false,
-            scroll_limited: false,
-            scroll_preview_rev: 0,
-            scroll_preview_width: 0,
-            scroll_preview_height: 0,
-            stitching: None,
-            stitch_gen: 0,
-        }
-    }
-}
-
 #[path = "overlay_record.rs"]
 mod record;
 #[path = "overlay_scroll.rs"]
@@ -478,6 +403,22 @@ type Listing = std::thread::JoinHandle<(
     &'static str,
     Result<Vec<recap_capture::window_list::ListedWindow>, CaptureError>,
 )>;
+
+impl cxx_qt::Initialize for qobject::Overlay {
+    /// Publish the idle state before QML reads any property.
+    fn initialize(mut self: Pin<&mut Self>) {
+        let colour = QString::from(&Style::default().colour.to_hex());
+        {
+            // What `sync` only sets while typing, and `start`.
+            let mut r = self.as_mut().rust_mut();
+            r.text_font_px = 16.0;
+            r.text_colour = colour;
+            r.see_through = true;
+        }
+        self.as_mut().record_tick();
+        self.sync();
+    }
+}
 
 impl qobject::Overlay {
     /// The desktop's windows, placed on the frozen screens in global device pixels.
@@ -567,7 +508,7 @@ impl qobject::Overlay {
                 }
             }
             Err(e) => {
-                controller::with(|c| c.freeze_failed());
+                controller::with(|c| c.close());
                 self.as_mut().sync();
                 // No overlay is up to show a toast on.
                 eprintln!("recap: could not capture the screen: {e}");
@@ -858,16 +799,7 @@ impl qobject::Overlay {
             return;
         }
         self.as_mut().rust_mut().aimed = aimed;
-        let (hex, label) = aimed.map_or((String::new(), String::new()), |c| {
-            (
-                format_colour(c, ColourFormat::Hex),
-                format_colour(c, Self::colour_format()),
-            )
-        });
-        self.as_mut().rust_mut().pick_colour = QString::from(&hex);
-        self.as_mut().pick_colour_changed();
-        self.as_mut().rust_mut().pick_label = QString::from(&label);
-        self.as_mut().pick_label_changed();
+        self.refresh_picks();
     }
 
     fn pick(mut self: Pin<&mut Self>) {
@@ -900,26 +832,28 @@ impl qobject::Overlay {
         println!("Copied {text}");
     }
 
+    /// The aimed colour and the recent picks, as swatches and as they would be copied.
     fn refresh_picks(mut self: Pin<&mut Self>) {
         let format = Self::colour_format();
-        let list = |f: &dyn Fn([u8; 3]) -> String, recent: &[[u8; 3]]| {
+        let list = |format: ColourFormat| {
             let mut l = QList::<QString>::default();
-            for c in recent {
-                l.append(QString::from(&f(*c)));
+            for c in &self.recent {
+                l.append(QString::from(&format_colour(*c, format)));
             }
             QStringList::from(&l)
         };
-        let recent = self.recent.clone();
-        let picks = list(&|c| format_colour(c, ColourFormat::Hex), &recent);
-        let labels = list(&|c| format_colour(c, format), &recent);
-        self.as_mut().rust_mut().picks = picks;
-        self.as_mut().picks_changed();
-        self.as_mut().rust_mut().pick_labels = labels;
-        self.as_mut().pick_labels_changed();
-        if let Some(c) = self.aimed {
-            self.as_mut().rust_mut().pick_label = QString::from(&format_colour(c, format));
-            self.as_mut().pick_label_changed();
-        }
+        let picks = list(ColourFormat::Hex);
+        let labels = list(format);
+        let aimed = |format: ColourFormat| {
+            self.aimed
+                .map_or_else(String::new, |c| format_colour(c, format))
+        };
+        let colour = QString::from(&aimed(ColourFormat::Hex));
+        let label = QString::from(&aimed(format));
+        set!(self, pick_colour, colour, pick_colour_changed);
+        set!(self, pick_label, label, pick_label_changed);
+        set!(self, picks, picks, picks_changed);
+        set!(self, pick_labels, labels, pick_labels_changed);
     }
 
     fn select_full(mut self: Pin<&mut Self>, screen: i32) {

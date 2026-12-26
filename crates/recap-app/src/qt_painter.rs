@@ -1,12 +1,10 @@
-//! [`QtPainter`]: `recap_annotate::Painter` over a `QPainter`, used for the on-screen
+//! [`QtPainter`]: draws a `recap_annotate::DisplayList` over a `QPainter`, for the on-screen
 //! `AnnotationCanvas` and for flattening exports alike (architecture §04 › recap-annotate).
 
 use std::pin::Pin;
 
 use cxx_qt_lib::QPainter;
-use recap_annotate::{
-    Align, Cap, DisplayList, Painter, Path, Pen, RectF, Rgba, TextMeasure, TextRun,
-};
+use recap_annotate::{Align, Cap, DisplayList, Op, Path, Pen, RectF, Rgba, TextMeasure, TextRun};
 use recap_beautify::{Beautify, Layout};
 use recap_core::{Frame, PxRect, PxSize};
 
@@ -19,6 +17,66 @@ pub struct QtPainter<'a> {
 impl<'a> QtPainter<'a> {
     pub fn new(p: Pin<&'a mut QPainter>) -> Self {
         Self { p }
+    }
+
+    /// Make the recorded drawing calls, in order.
+    pub fn replay(&mut self, list: &DisplayList) {
+        for op in &list.ops {
+            match op {
+                Op::Save => self.save(),
+                Op::Restore => self.restore(),
+                Op::Clip(r) => self.clip(*r),
+                Op::Stroke(path, pen) => self.stroke(path, pen),
+                Op::Fill(path, c) => self.fill(path, *c),
+                Op::Text(run) => self.text(run),
+                Op::Image(r, f) => self.image(*r, f),
+            }
+        }
+    }
+
+    pub fn save(&mut self) {
+        self.p.as_mut().save();
+    }
+
+    pub fn restore(&mut self) {
+        self.p.as_mut().restore();
+    }
+
+    fn clip(&mut self, r: RectF) {
+        ffi::paint_clip(self.p.as_mut(), r.x, r.y, r.w, r.h);
+    }
+
+    pub fn stroke(&mut self, path: &Path, pen: &Pen) {
+        let [on, off] = pen.dash.unwrap_or([0.0, 0.0]);
+        ffi::paint_stroke(
+            self.p.as_mut(),
+            &path.encode(),
+            pen.colour.argb(),
+            pen.width,
+            pen.cap == Cap::Round,
+            on,
+            off,
+        );
+    }
+
+    fn fill(&mut self, path: &Path, colour: Rgba) {
+        ffi::paint_fill(self.p.as_mut(), &path.encode(), colour.argb());
+    }
+
+    fn text(&mut self, run: &TextRun) {
+        let r = run.rect;
+        ffi::paint_text(
+            self.p.as_mut(),
+            r.x,
+            r.y,
+            r.w,
+            r.h,
+            run.align == Align::Center,
+            run.px,
+            run.weight as i32,
+            &run.text,
+            run.colour.argb(),
+        );
     }
 
     pub fn scale(&mut self, s: f64) {
@@ -50,9 +108,18 @@ impl<'a> QtPainter<'a> {
         ffi::paint_clip_path(self.p.as_mut(), &path.encode());
     }
 
+    /// Draw `frame` over `target` with nearest-neighbour sampling (pixelate, the loupe).
+    pub fn image(&mut self, target: RectF, frame: &Frame) {
+        self.draw_image(target, frame, false);
+    }
+
     /// Draw `frame` scaled smoothly over `target`.
     pub fn image_smooth(&mut self, target: RectF, frame: &Frame) {
-        ffi::paint_image_smooth(
+        self.draw_image(target, frame, true);
+    }
+
+    fn draw_image(&mut self, target: RectF, frame: &Frame, smooth: bool) {
+        ffi::paint_image(
             self.p.as_mut(),
             target.x,
             target.y,
@@ -61,6 +128,7 @@ impl<'a> QtPainter<'a> {
             frame.data(),
             frame.width() as i32,
             frame.height() as i32,
+            smooth,
         );
     }
 
@@ -103,66 +171,6 @@ impl<'a> QtPainter<'a> {
     }
 }
 
-impl Painter for QtPainter<'_> {
-    fn save(&mut self) {
-        self.p.as_mut().save();
-    }
-
-    fn restore(&mut self) {
-        self.p.as_mut().restore();
-    }
-
-    fn clip(&mut self, r: RectF) {
-        ffi::paint_clip(self.p.as_mut(), r.x, r.y, r.w, r.h);
-    }
-
-    fn stroke(&mut self, path: &Path, pen: &Pen) {
-        let [on, off] = pen.dash.unwrap_or([0.0, 0.0]);
-        ffi::paint_stroke(
-            self.p.as_mut(),
-            &path.encode(),
-            pen.colour.argb(),
-            pen.width,
-            pen.cap == Cap::Round,
-            on,
-            off,
-        );
-    }
-
-    fn fill(&mut self, path: &Path, colour: Rgba) {
-        ffi::paint_fill(self.p.as_mut(), &path.encode(), colour.argb());
-    }
-
-    fn text(&mut self, run: &TextRun) {
-        let r = run.rect;
-        ffi::paint_text(
-            self.p.as_mut(),
-            r.x,
-            r.y,
-            r.w,
-            r.h,
-            run.align == Align::Center,
-            run.px,
-            run.weight as i32,
-            &run.text,
-            run.colour.argb(),
-        );
-    }
-
-    fn image(&mut self, target: RectF, frame: &Frame) {
-        ffi::paint_image(
-            self.p.as_mut(),
-            target.x,
-            target.y,
-            target.w,
-            target.h,
-            frame.data(),
-            frame.width() as i32,
-            frame.height() as i32,
-        );
-    }
-}
-
 /// Text widths from Qt's font metrics, in the font the painter uses. GUI thread only.
 pub struct QtMeasure;
 
@@ -186,7 +194,7 @@ pub fn render_over(frame: &Frame, region: PxRect, ops: &DisplayList) -> Option<F
         let canvas = canvas.as_mut()?;
         let mut painter = QtPainter::new(ffi::image_canvas_painter(canvas));
         painter.translate(-region.x as f64, -region.y as f64);
-        ops.replay(&mut painter);
+        painter.replay(ops);
         // Dropping the canvas ends painting before `pixels` is read.
     }
     Frame::new(PxSize::new(w, h), pixels).ok()

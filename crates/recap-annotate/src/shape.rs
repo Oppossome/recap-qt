@@ -8,7 +8,7 @@ use recap_core::{Frame, PxRect, PxSize};
 
 use crate::colour::Rgba;
 use crate::geom::{Pt, RectF};
-use crate::painter::{Align, Cap, Painter, Pen, TextMeasure, TextRun};
+use crate::painter::{Align, Cap, DisplayList, Pen, TextMeasure, TextRun};
 use crate::path::Path;
 
 pub const TEXT_WEIGHT: u16 = 600;
@@ -181,7 +181,7 @@ impl Shape {
     }
 
     /// Draw the shape. `base` is the image under it, needed by Pixelate.
-    pub fn draw(&self, p: &mut dyn Painter, base: Option<&Frame>) {
+    pub fn draw(&self, p: &mut DisplayList, base: Option<&Frame>) {
         let u = self.unit;
         let lw = self.line_width();
         let (a, b) = (self.a(), self.b());
@@ -216,7 +216,7 @@ impl Shape {
         }
     }
 
-    fn draw_arrow(&self, p: &mut dyn Painter, a: Pt, b: Pt) {
+    fn draw_arrow(&self, p: &mut DisplayList, a: Pt, b: Pt) {
         let u = self.unit;
         let lw = self.line_width();
         // The head points along the curve's direction at the end.
@@ -247,7 +247,7 @@ impl Shape {
         p.stroke(&head, &head_pen);
     }
 
-    fn draw_text(&self, p: &mut dyn Painter, a: Pt) {
+    fn draw_text(&self, p: &mut DisplayList, a: Pt) {
         let u = self.unit;
         let fs = self.font_px();
         let shadow = Shadow {
@@ -279,7 +279,7 @@ impl Shape {
         }
     }
 
-    fn draw_step(&self, p: &mut dyn Painter, a: Pt) {
+    fn draw_step(&self, p: &mut DisplayList, a: Pt) {
         let u = self.unit;
         let r = self.step_radius();
         let circle = Path::circle(a, r);
@@ -483,7 +483,7 @@ impl Shadow {
         self.alpha / Self::PASSES as f64
     }
 
-    fn stroke(&self, p: &mut dyn Painter, path: &Path, width: f64, cap: Cap) {
+    fn stroke(&self, p: &mut DisplayList, path: &Path, width: f64, cap: Cap) {
         let path = path.translated(0.0, self.dy);
         let c = Rgba::shadow(self.layer_alpha());
         for i in 0..Self::PASSES {
@@ -493,7 +493,7 @@ impl Shadow {
     }
 
     /// Shadow of a filled shape whose outline is stroked `outline` wide.
-    fn fill(&self, p: &mut dyn Painter, path: &Path, outline: f64) {
+    fn fill(&self, p: &mut DisplayList, path: &Path, outline: f64) {
         let path = path.translated(0.0, self.dy);
         let c = Rgba::shadow(self.layer_alpha());
         p.fill(&path, c);
@@ -503,7 +503,7 @@ impl Shadow {
         }
     }
 
-    fn text(&self, p: &mut dyn Painter, run: &TextRun) {
+    fn text(&self, p: &mut DisplayList, run: &TextRun) {
         let r = self.blur * 0.35;
         let offsets = [(0.0, 0.0), (-r, 0.0), (r, 0.0), (0.0, -r), (0.0, r)];
         let c = Rgba::shadow(self.alpha / 2.5);
@@ -522,7 +522,7 @@ pub fn pixelate_block(size: f64, unit: f64) -> f64 {
     ((size * 2.0 + 4.0) * unit).max(4.0)
 }
 
-fn draw_pixelate(p: &mut dyn Painter, base: &Frame, r: RectF, size: f64, unit: f64) {
+fn draw_pixelate(p: &mut DisplayList, base: &Frame, r: RectF, size: f64, unit: f64) {
     let bounds = PxRect::new(0, 0, base.width(), base.height());
     let Some(region) = r.to_px_rounded().intersect(&bounds) else {
         return;
@@ -568,7 +568,7 @@ pub fn pixelate(base: &Frame, region: PxRect, block: f64) -> Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::painter::{ApproxMeasure, DisplayList, Op};
+    use crate::painter::{ApproxMeasure, Op};
 
     fn shape(kind: ShapeKind, pts: &[(f64, f64)]) -> Shape {
         Shape::new(

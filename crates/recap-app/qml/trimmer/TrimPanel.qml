@@ -13,36 +13,11 @@ Rectangle {
     property real cur: 0
     // A field has the keyboard: the window's shortcuts stand aside.
     readonly property bool typing: startField.field.activeFocus || endField.field.activeFocus
-    readonly property var choices: JSON.parse(AppSettings.choices)
 
     signal doneTyping()
 
     color: Theme.panelSolid
     Rectangle { width: 1; height: parent.height; color: Theme.line }
-
-    component Label: Text {
-        color: Theme.dim
-        font.pixelSize: 11
-        font.weight: Font.DemiBold
-        font.letterSpacing: 0.55
-        font.capitalization: Font.AllUppercase
-        bottomPadding: 10
-    }
-
-    component Section: Column {
-        default property alias content: inner.data
-        width: panel.width - 1
-        x: 1
-        Column {
-            id: inner
-            x: 18
-            width: parent.width - 36
-            topPadding: 16
-            bottomPadding: 16
-            spacing: 0
-        }
-        Rectangle { width: parent.width; height: 1; color: Theme.line }
-    }
 
     // A time field (`.tfield`): typed values are parsed and clamped; anything else is
     // ignored and the field shows the range again.
@@ -107,8 +82,8 @@ Rectangle {
             id: content
             width: panel.width
 
-            Section {
-                Label { text: "Trim" }
+            SidePanelSection {
+                SectionLabel { text: "Trim" }
                 Row {
                     width: parent.width
                     spacing: 8
@@ -164,8 +139,8 @@ Rectangle {
                 }
             }
 
-            Section {
-                Label { text: "Export as" }
+            SidePanelSection {
+                SectionLabel { text: "Export as" }
                 Seg {
                     width: parent.width
                     fill: true
@@ -194,7 +169,7 @@ Rectangle {
                         Text { text: "Frame rate"; color: Theme.muted; anchors.verticalCenter: parent.verticalCenter }
                         Seg {
                             anchors.right: parent.right
-                            options: panel.choices["quick_access.gif.fps"]
+                            options: Prefs.choices["quick_access.gif.fps"]
                             current: panel.session.gifFps
                             onPicked: (v) => panel.session.gifFps = v
                         }
@@ -204,7 +179,7 @@ Rectangle {
                         Text { text: "Width"; color: Theme.muted; anchors.verticalCenter: parent.verticalCenter }
                         Seg {
                             anchors.right: parent.right
-                            options: panel.choices["quick_access.gif.width"]
+                            options: Prefs.choices["quick_access.gif.width"]
                             current: panel.session.gifWidth
                             onPicked: (v) => panel.session.gifWidth = v
                         }
@@ -212,8 +187,8 @@ Rectangle {
                 }
             }
 
-            Section {
-                Label { text: "Audio" }
+            SidePanelSection {
+                SectionLabel { text: "Audio" }
                 Column {
                     width: parent.width
                     spacing: 8
@@ -243,7 +218,7 @@ Rectangle {
                 }
             }
 
-            Section {
+            SidePanelSection {
                 Item {
                     width: parent.width
                     height: 22

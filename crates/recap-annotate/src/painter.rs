@@ -1,6 +1,5 @@
-//! The [`Painter`] trait: the few drawing calls annotations need. The app implements it
-//! over `QPainter`; [`DisplayList`] records calls so they can be replayed later (on Qt's
-//! render thread) or asserted on in tests.
+//! [`DisplayList`]: the few drawing calls annotations need, recorded so the app can replay
+//! them over `QPainter` later (on Qt's render thread) and tests can assert on them.
 
 use recap_core::Frame;
 
@@ -67,19 +66,6 @@ pub struct TextRun {
     pub align: Align,
 }
 
-pub trait Painter {
-    fn save(&mut self);
-    fn restore(&mut self);
-    /// Intersect the clip with `r`.
-    fn clip(&mut self, r: RectF);
-    fn stroke(&mut self, path: &Path, pen: &Pen);
-    /// Fill with the even-odd rule.
-    fn fill(&mut self, path: &Path, colour: Rgba);
-    fn text(&mut self, run: &TextRun);
-    /// Draw `frame` stretched over `target` with nearest-neighbour sampling (pixelate).
-    fn image(&mut self, target: RectF, frame: &Frame);
-}
-
 /// Text widths, for hit-testing and selection outlines. The app measures with Qt's font
 /// metrics; tests and headless use [`ApproxMeasure`].
 pub trait TextMeasure {
@@ -109,7 +95,7 @@ pub enum Op {
     Image(RectF, Frame),
 }
 
-/// A [`Painter`] that records calls.
+/// Drawing calls, in order.
 #[derive(Debug, Clone, Default)]
 pub struct DisplayList {
     pub ops: Vec<Op>,
@@ -124,41 +110,28 @@ impl DisplayList {
         self.ops.is_empty()
     }
 
-    pub fn replay(&self, p: &mut dyn Painter) {
-        for op in &self.ops {
-            match op {
-                Op::Save => p.save(),
-                Op::Restore => p.restore(),
-                Op::Clip(r) => p.clip(*r),
-                Op::Stroke(path, pen) => p.stroke(path, pen),
-                Op::Fill(path, c) => p.fill(path, *c),
-                Op::Text(run) => p.text(run),
-                Op::Image(r, f) => p.image(*r, f),
-            }
-        }
-    }
-}
-
-impl Painter for DisplayList {
-    fn save(&mut self) {
+    pub fn save(&mut self) {
         self.ops.push(Op::Save);
     }
-    fn restore(&mut self) {
+    pub fn restore(&mut self) {
         self.ops.push(Op::Restore);
     }
-    fn clip(&mut self, r: RectF) {
+    /// Intersect the clip with `r`.
+    pub fn clip(&mut self, r: RectF) {
         self.ops.push(Op::Clip(r));
     }
-    fn stroke(&mut self, path: &Path, pen: &Pen) {
+    pub fn stroke(&mut self, path: &Path, pen: &Pen) {
         self.ops.push(Op::Stroke(path.clone(), *pen));
     }
-    fn fill(&mut self, path: &Path, colour: Rgba) {
+    /// Fill with the even-odd rule.
+    pub fn fill(&mut self, path: &Path, colour: Rgba) {
         self.ops.push(Op::Fill(path.clone(), colour));
     }
-    fn text(&mut self, run: &TextRun) {
+    pub fn text(&mut self, run: &TextRun) {
         self.ops.push(Op::Text(run.clone()));
     }
-    fn image(&mut self, target: RectF, frame: &Frame) {
+    /// Draw `frame` stretched over `target` with nearest-neighbour sampling (pixelate).
+    pub fn image(&mut self, target: RectF, frame: &Frame) {
         self.ops.push(Op::Image(target, frame.clone()));
     }
 }

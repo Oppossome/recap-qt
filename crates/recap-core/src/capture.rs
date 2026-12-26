@@ -76,15 +76,31 @@ impl Capture {
         }
     }
 
-    /// The thumbnail badge: `PNG`, `MP4 · m:ss`, `GIF · m:ss` (FEATURES › 05 › Card).
+    /// The thumbnail badge (see [`badge`]).
     pub fn badge(&self) -> String {
-        match self {
-            Capture::Image { .. } => "PNG".to_owned(),
-            Capture::Video { path, duration, .. } => {
-                format!("{} · {}", video_label(path), format_m_ss(*duration))
-            }
-            Capture::Gif { duration, .. } => format!("GIF · {}", format_m_ss(*duration)),
-        }
+        badge(
+            self.kind(),
+            self.path(),
+            self.duration().unwrap_or_default(),
+        )
+    }
+}
+
+/// The thumbnail badge of Quick access and History cards: `PNG`, `MP4 · m:ss`,
+/// `GIF · m:ss` (FEATURES › 05 › Card). `path` tells `MP4` from `WebM`.
+pub(crate) fn badge(
+    kind: CaptureKind,
+    path: Option<&std::path::Path>,
+    duration: Duration,
+) -> String {
+    match kind {
+        CaptureKind::Screenshot => "PNG".to_owned(),
+        CaptureKind::Recording => format!(
+            "{} · {}",
+            path.map_or("MP4", video_label),
+            format_m_ss(duration)
+        ),
+        CaptureKind::Gif => format!("GIF · {}", format_m_ss(duration)),
     }
 }
 

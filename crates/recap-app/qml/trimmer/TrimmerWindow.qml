@@ -38,14 +38,14 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
-        Windows.trimmerOpened()
+        Windows.windowOpened()
         session.loadRequest(requestId)
         page.forceActiveFocus()
     }
 
     onClosing: {
         player.stop()
-        Windows.trimmerClosed()
+        Windows.windowClosed()
         Qt.callLater(win.destroy)
     }
 
@@ -124,7 +124,7 @@ ApplicationWindow {
             else if (e.key === Qt.Key_Home) win.seek(session.start)
             else if (e.key === Qt.Key_End) { player.pause(); win.seek(session.end) }
             else if (ctrl && e.key === Qt.Key_W) win.close()
-            else if (ctrl && e.key === Qt.Key_Comma) session.openSettings()
+            else if (ctrl && e.key === Qt.Key_Comma) Windows.openSettings("files")
             else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) session.startExport()
             else if (ctrl && (e.key === Qt.Key_S || e.key === Qt.Key_E)) session.startExport()
             else return
@@ -136,7 +136,7 @@ ApplicationWindow {
             id: topbar
             name: "Trim"
             trailing: [
-                IconButton { iconName: "gear"; tip: "Settings   Ctrl+,"; onClicked: session.openSettings() },
+                IconButton { iconName: "gear"; tip: "Settings   Ctrl+,"; onClicked: Windows.openSettings("files") },
                 Btn { text: "Cancel"; onClicked: win.close() },
                 // Done: export with the panel's settings into the recordings folder; the
                 // window closes when it is finished and the file goes to Quick access.
