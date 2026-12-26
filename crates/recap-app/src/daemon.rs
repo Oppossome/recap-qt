@@ -80,8 +80,8 @@ fn absolute(path: &str) -> zbus::fdo::Result<PathBuf> {
 
 static CONNECTION: OnceLock<zbus::Connection> = OnceLock::new();
 
-/// The daemon's bus connection, once [`serve`] has taken the name. The tray serves its
-/// objects on it too.
+/// The daemon's bus connection, once [`serve`] has taken the name. The tray watches for its
+/// host on it.
 pub fn connection() -> Option<&'static zbus::Connection> {
     CONNECTION.get()
 }

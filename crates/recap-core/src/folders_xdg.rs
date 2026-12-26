@@ -52,11 +52,6 @@ pub fn autostart_file() -> PathBuf {
         .join("recap.desktop")
 }
 
-/// `$XDG_DATA_HOME/applications`: launcher entries.
-pub fn applications_dir() -> PathBuf {
-    xdg_dir("XDG_DATA_HOME", ".local/share").join("applications")
-}
-
 /// `recap/managed.toml` in each of `$XDG_CONFIG_DIRS` (default `/etc/xdg`), then in
 /// `$XDG_CONFIG_HOME`: lowest precedence first (settings › [`Managed`](crate::settings::Managed)).
 /// NixOS writes `/etc/xdg/recap/managed.toml`, Home Manager `~/.config/recap/managed.toml`.

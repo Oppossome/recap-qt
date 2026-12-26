@@ -190,7 +190,7 @@ function cardHtml(it) {
         <div class="tools">${edit}<button data-a="folder" title="Show in folder">${UI.icon('folder')}</button><button data-a="pin" title="${it.pinned ? 'Unpin' : 'Pin: always keep'}">${UI.icon('pin')}</button><button class="danger" data-a="remove" title="Remove from history (keeps the file)">${UI.icon('trash')}</button></div>
         <span class="drag-hint">${UI.icon('grip')}Drag to an app</span>
       </div>
-      <div class="busy-ov"><span>Converting to GIF…</span><div class="bar"><i></i></div><small></small></div>
+      <div class="busy-ov"><span>Converting to GIF…</span><div class="bar"><i></i></div><small></small><button class="btn" data-a="gifStop">Cancel</button></div>
       <div class="miss">${UI.icon('warn')}<span>File was moved or deleted</span><button class="btn" data-a="remove">Remove</button></div>
     </div>
     <div class="info"><b title="${it.name}">${it.name}</b><span>${it.w} × ${it.h} · ${kb(it.kb)} · ${it.time}${it.copied ? ' · copied only' : ''}</span></div>`;
@@ -297,6 +297,7 @@ document.addEventListener('click', (e) => {
     case 'folder': UI.toast(`Opens ${dir} in the file manager`, { icon: 'folder' }); break;
     case 'edit': location.href = '03-image-editor.html'; break;
     case 'gif': openGifPop(card, it); break;
+    case 'gifStop': it.gifRun = null; card.classList.remove('busy'); UI.toast('Conversion cancelled', { icon: 'x' }); break;
     case 'trim': {
       const r = it.region;
       location.href = `06-video-trimmer.html?d=${it.dur.toFixed(2)}&r=${[r.x, r.y, r.w, r.h].map((v) => v.toFixed(4)).join(',')}&name=${encodeURIComponent(it.name.replace(/\.gif$/, '.mp4'))}`;
@@ -360,8 +361,10 @@ $('#body').addEventListener('scroll', closeGifPop);
 async function toGif(it, fps, w) {
   closeGifPop();
   const total = Math.round(it.dur * fps), t0 = performance.now(), ms = 2200;
+  const run = (it.gifRun = {});
   await new Promise((res) => {
     (function step(now) {
+      if (it.gifRun !== run) return res();
       // Look the card up each frame: the grid may re-render while converting.
       const card = document.querySelector(`.card[data-id="${it.id}"]`);
       const p = Math.min(1, (now - t0) / ms);
@@ -373,6 +376,7 @@ async function toGif(it, fps, w) {
       p < 1 ? requestAnimationFrame(step) : res();
     })(t0);
   });
+  if (it.gifRun !== run) return;
   const sizeKb = it.dur * fps * Math.pow(w / 480, 2) * 11;
   // A finished GIF is a new capture: it goes to the top of history (and Quick access in the app).
   items.unshift({ kind: 'gif', name: it.name.replace(/\.mp4$/, '.gif'), w, h: Math.round((w * it.h) / it.w), dur: it.dur, kb: sizeKb, day: 'Today', time: 'Now', region: it.region, fps, id: ++seq });

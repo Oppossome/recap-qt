@@ -23,6 +23,8 @@ ashpd = { version = "0.14", default-features = false, features = ["tokio", "scre
 pipewire = "0.9"
 libc = "0.2"
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
+# The Linux tray icon (StatusNotifierItem and its menu).
+ksni = { version = "0.4", default-features = false, features = ["tokio"] }
 # X11 sessions: capture, window list, input shapes (recap-capture) and key grabs (recap-app).
 x11rb = { version = "0.14", default-features = false }
 # Plain Win32 calls.

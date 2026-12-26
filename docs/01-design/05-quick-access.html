@@ -115,7 +115,7 @@ function addItem(it) {
       <div class="tools">${extra}<button data-a="pin" title="Keep (don't auto-dismiss)">${UI.icon('pin')}</button><button data-a="close" title="Dismiss">${UI.icon('x')}</button></div>
       <span class="drag-hint">${UI.icon('grip')}Drag to an app</span>
     </div>
-    <div class="busy-ov"><span>Converting to GIF…</span><div class="bar"><i></i></div><small></small></div>`);
+    <div class="busy-ov"><span>Converting to GIF…</span><div class="bar"><i></i></div><small></small><button class="btn" data-a="gifStop">Cancel</button></div>`);
   $('.life i', el).addEventListener('animationend', () => dismiss(it.id));
   el.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', it.name); UI.toast(`Drop into any app to attach ${it.name}`, { icon: 'copy' }); });
   $('#stack').appendChild(el);
@@ -177,14 +177,17 @@ async function toGif(el, it) {
   el.classList.add('busy');
   const bar = $('.busy-ov .bar i', el), small = $('.busy-ov small', el);
   const total = Math.round(it.duration * fps), t0 = performance.now(), ms = 2200;
+  const run = (el.gifRun = {});
   await new Promise((res) => {
     (function step(now) {
+      if (el.gifRun !== run) return res();
       const p = Math.min(1, (now - t0) / ms);
       bar.style.width = p * 100 + '%';
       small.textContent = `Frame ${Math.round(p * total)} / ${total} · ${fps} fps · ${w}px`;
       p < 1 ? requestAnimationFrame(step) : res();
     })(t0);
   });
+  if (el.gifRun !== run) return;
   el.classList.remove('busy');
   const sizeKb = it.duration * fps * Math.pow(w / 480, 2) * 11;
   addItem({ kind: 'gif', name: it.name.replace(/\.mp4$/, '.gif'), duration: it.duration, region: it.region, w, h: Math.round((w * it.h) / it.w), fps, trimStart: 0, sizeKb, ago: 'just now', fresh: true });
@@ -219,6 +222,7 @@ document.addEventListener('click', (e) => {
     case 'gif': card.classList.toggle('menu-open'); break;
     case 'gifCancel': card.classList.remove('menu-open'); break;
     case 'gifGo': toGif(card, it); break;
+    case 'gifStop': card.gifRun = null; card.classList.remove('busy'); UI.toast('Conversion cancelled', { icon: 'x' }); break;
   }
 });
 

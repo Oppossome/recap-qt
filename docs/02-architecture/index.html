@@ -189,7 +189,7 @@
       </div>
       <div class="arrow">→</div>
       <div class="col">
-        <div class="node hi"><b>tray/</b><small>StatusNotifierItem + dbusmenu on the daemon's zbus connection</small></div>
+        <div class="node hi"><b>tray/</b><small>StatusNotifierItem + dbusmenu, served by <code>ksni</code></small></div>
       </div>
       <div class="arrow">→</div>
       <div class="col">
@@ -197,23 +197,23 @@
       </div>
     </div>
 
-    <h3>Protocol: StatusNotifierItem over zbus, not <code>QSystemTrayIcon</code></h3>
+    <h3>Protocol: StatusNotifierItem through <code>ksni</code>, not <code>QSystemTrayIcon</code></h3>
     <ul>
       <li><b>StatusNotifierItem (SNI)</b> is what Wayland panels speak. There is no XEmbed tray on Wayland.</li>
       <li><code>QSystemTrayIcon</code> would need <code>QtWidgets</code> (a <code>QApplication</code> instead of today's <code>QGuiApplication</code>) and <code>QtDBus</code> for its SNI backend: two new Qt modules and a second D-Bus stack beside zbus. It also gives no control over when the menu closes, which the freeze needs (below).</li>
-      <li>The daemon already runs a zbus connection on the Tokio runtime (<code>daemon::serve</code>). The tray serves two more objects on <b>that same connection</b>:
+      <li>The <code>ksni</code> crate (features: <code>tokio</code> only) serves both objects on the Tokio runtime, over a zbus connection of its own beside the daemon's:
         <ul>
           <li><code>org.kde.StatusNotifierItem</code> at <code>/StatusNotifierItem</code>: icon, tooltip, status and click handlers.</li>
-          <li><code>com.canonical.dbusmenu</code> at <code>/MenuBar</code>: the right-click menu (the item's <code>Menu</code> property points here).</li>
+          <li><code>com.canonical.dbusmenu</code> at <code>/MenuBar</code>: the menu (the item's <code>Menu</code> property points here).</li>
         </ul>
       </li>
-      <li>Written by hand against the two specs (about 300 lines) rather than with a tray crate. Those crates pin their own zbus or dbus version, and we would carry two D-Bus stacks.</li>
+      <li>A tray crate rather than our own two objects: <code>ksni</code> is built on the same zbus major version as the rest of Recap, so there is still one D-Bus stack, and it carries the registration, host restarts and per-panel workarounds. Recap keeps what is its own: the menu model, the icon pixels and when a click is carried out (<code>tray/clicks.rs</code>).</li>
     </ul>
 
     <h3>Menu and clicks</h3>
     <div class="tbl"><table>
       <tr><th>Input</th><th>Command</th><th>Notes</th></tr>
-      <tr><td>Left click</td><td>none: opens the menu</td><td><code>ItemIsMenu = true</code> tells the panel to show the menu on left click. Some hosts call <code>Activate</code> anyway; Recap answers it with an error, so the host falls back to the menu. It never starts a capture</td></tr>
+      <tr><td>Left click</td><td>none: opens the menu</td><td><code>ItemIsMenu = true</code> tells the panel to show the menu on left click. There is no <code>Activate</code> method (GNOME's AppIndicator extension waits out the double-click interval where there is one); a host that calls it anyway gets <code>UnknownMethod</code> and falls back to the menu. It never starts a capture</td></tr>
       <tr><td>Right click (<code>ContextMenu</code>)</td><td>none: opens the menu</td><td>Same menu as left click</td></tr>
       <tr><td>Middle click (<code>SecondaryActivate</code>)</td><td><code>History</code></td><td></td></tr>
       <tr><td>Menu › Capture…</td><td><code>Capture(None)</code></td><td>The Capture menu (01), the first item</td></tr>
@@ -224,7 +224,7 @@
       <tr><td>Menu › Settings…</td><td><code>Settings(None)</code></td><td></td></tr>
       <tr><td>Menu › Quit Recap</td><td><code>Quit</code></td><td>Same as <code>recap quit</code></td></tr>
     </table></div>
-    <p>The menu is built by a <b>pure function</b>, <code>menu(&amp;Settings, TrayState) -&gt; Vec&lt;MenuItem&gt;</code>, where each item has an id, label, shortcut, enabled flag and <code>Command</code>. The dbusmenu object only serialises that list and maps a clicked id back to its <code>Command</code>. When the settings or the recording state change, the list is rebuilt and <code>LayoutUpdated</code> is emitted with a new revision.</p>
+    <p>The menu is built by a <b>pure function</b>, <code>menu(&amp;Settings, TrayState) -&gt; Vec&lt;MenuItem&gt;</code>, where each item has an id, label, shortcut, enabled flag and <code>Command</code>. <code>tray/linux.rs</code> only turns that list into <code>ksni</code> menu items, each of which delivers its <code>Command</code>. When the settings or the recording state change, <code>ksni</code> rebuilds the menu and tells the panel what changed. It numbers the items itself: an item keeps its id while the menu keeps its shape or the item its label and shortcut.</p>
 
     <h3>Freezing after a tray click</h3>
     <p>Every capture from the tray comes through the menu, which the panel draws, so Recap cannot hide it. A capture must not freeze the screen with that menu still on it. For <code>Capture</code> commands from the menu: wait for dbusmenu's <code>closed</code> event on the root item (sent by Plasma and waybar), then 300 ms more so the panel has finished fading it out and repainted without it, then dispatch. A <code>closed</code> that arrives up to 150 ms <em>before</em> the click counts too, since hosts send the two in either order. If no <code>closed</code> event arrives within 500 ms, dispatch anyway. The normal freeze order (§05 › Capturing the Editor and Trimmer) then runs as usual.</p>
@@ -234,16 +234,16 @@
     <ul>
       <li><b>Pixmaps, not a theme name.</b> Nothing installs a <code>recap</code> icon into the icon theme (<code>autostart.rs</code> writes desktop files only), so the item sends <code>IconPixmap</code>: the logo at 16, 22, 32 and 48 px, as ARGB32 in network byte order. It is drawn in Rust (<code>tray/icon.rs</code>: the conic gradient, rounded square and hole of <code>Logo.qml</code>, 4×4 supersampled), so the D-Bus side needs no GUI thread and the pixels are unit-tested. <code>IconName</code> stays empty: some hosts show a “missing icon” for an unknown name instead of falling back to the pixmap.</li>
       <li><b>Recording:</b> <code>Status</code> becomes <code>NeedsAttention</code>, the attention pixmap is the logo with a red dot, and the tooltip shows the elapsed time (updated each second, as the control bar is). Back to <code>Active</code> when the recording stops.</li>
-      <li><b>State flows one way</b>: the GUI thread publishes a <code>TrayState { recording: Option&lt;Duration&gt; }</code> into a <code>tokio::sync::watch</code>. A tray task on Tokio emits <code>NewStatus</code>, <code>NewToolTip</code> and <code>LayoutUpdated</code> from it. The tray never reads the controller.</li>
+      <li><b>State flows one way</b>: the GUI thread publishes a <code>TrayState { recording: Option&lt;Duration&gt; }</code> into a <code>tokio::sync::watch</code>. A tray task on Tokio passes it to <code>ksni</code> (<code>Handle::update</code>), which emits <code>NewStatus</code>, <code>NewToolTip</code> and <code>LayoutUpdated</code> from what changed. The tray never reads the controller.</li>
     </ul>
 
     <h3>Registration and lifetime</h3>
     <ul>
-      <li><b>Name:</b> own <code>org.kde.StatusNotifierItem-&lt;pid&gt;-1</code> on the daemon's connection, then call <code>RegisterStatusNotifierItem</code> on <code>org.kde.StatusNotifierWatcher</code>.</li>
+      <li><b>Name:</b> own <code>org.kde.StatusNotifierItem-&lt;pid&gt;-1</code> (the number counts up each time the setting is turned on again) on the tray's connection, then call <code>RegisterStatusNotifierItem</code> on <code>org.kde.StatusNotifierWatcher</code>.</li>
       <li><b>No watcher</b> (GNOME without the AppIndicator extension, a bare compositor): log once with <code>RECAP_DEBUG</code> and carry on. There is no icon there and no fallback (decided: no persistent notification or other substitute). Shortcuts, the launcher entries and the CLI still work.</li>
       <li><b>Panel restarts</b> (waybar reload, plasmashell crash): watch <code>NameOwnerChanged</code> for the watcher and register again whenever it reappears.</li>
       <li><b>Daemon only.</b> A dev <code>--grab</code> run never shows a tray. Started in <code>main.rs</code> next to <code>autostart::follow()</code> and <code>shortcuts::follow()</code>, as <code>tray::follow()</code>.</li>
-      <li><b>Setting:</b> <code>general.tray_icon</code> (default on), a new row in Settings › General. <code>tray::follow()</code> subscribes to the <code>SettingsStore</code> like <code>autostart.rs</code> does: turning the setting off unregisters the item by releasing the name and removing both objects, and turning it back on registers it again. FEATURES › 07 and the settings mockup need the row added.</li>
+      <li><b>Setting:</b> <code>general.tray_icon</code> (default on), a new row in Settings › General. <code>tray::follow()</code> subscribes to the <code>SettingsStore</code> like <code>autostart.rs</code> does: turning the setting off closes the tray's connection, so hosts drop the item, and turning it back on registers it again. FEATURES › 07 and the settings mockup need the row added.</li>
       <li><b>Not a window.</b> The tray icon is drawn by the panel, outside Recap. It needs nothing from <code>WindowRegistry</code> and is not affected by the self-capture rules: it appears in a freeze like the rest of the panel.</li>
     </ul>
   </section>
@@ -279,7 +279,7 @@
 │       │   │   └── x11_keys.rs    <span class="c"># X11 without the portal: XGrabKey on the root window</span>
 │       │   ├── autostart.rs   <span class="c"># writes/removes the autostart entry (Background portal in a Flatpak)</span>
 │       │   ├── install.rs     <span class="c"># how Recap was installed: Flatpak, packaged, dev</span>
-│       │   ├── tray/          <span class="c"># StatusNotifierItem + dbusmenu on the daemon's zbus connection (win32.rs: Windows)</span>
+│       │   ├── tray/          <span class="c"># StatusNotifierItem + dbusmenu through ksni (win32.rs: Windows)</span>
 │       │   ├── bridge/        <span class="c"># overlay singletons + per-window session QObjects; windows.rs: WindowRegistry</span>
 │       │   ├── qt_painter.rs  <span class="c"># draws recap_annotate::DisplayList with QPainter</span>
 │       │   └── *_win32.rs     <span class="c"># Windows counterparts (docs/03-windows §08)</span>
@@ -579,7 +579,7 @@
     <div class="tbl"><table>
       <tr><th>File</th><th>Path under the prefix</th><th>Why</th></tr>
       <tr><td><code>recap</code></td><td><code>bin/</code></td><td>The one binary (daemon + CLI)</td></tr>
-      <tr><td><code>org.recap.Recap.desktop</code>, <code>org.recap.Recap.Settings.desktop</code></td><td><code>share/applications/</code></td><td>The launchers <code>autostart.rs</code> writes for a dev build, now from <code>packaging/</code>, with <code>Exec=recap …</code> (flatpak-builder rewrites it to <code>flatpak run</code>). The GlobalShortcuts portal identifies Recap by this desktop file. Only a <code>Dev</code> install writes its own launchers.</td></tr>
+      <tr><td><code>org.recap.Recap.desktop</code>, <code>org.recap.Recap.Settings.desktop</code></td><td><code>share/applications/</code></td><td>The launchers, from <code>packaging/</code>, with <code>Exec=recap …</code> (flatpak-builder rewrites it to <code>flatpak run</code>). The GlobalShortcuts portal identifies Recap by this desktop file.</td></tr>
       <tr><td><code>org.recap.Recap.service</code></td><td><code>share/dbus-1/services/</code></td><td>D-Bus activation: <code>Exec=…/recap daemon</code> (from <code>org.recap.Recap.service.in</code>, <code>@bindir@</code> filled in at install). In the Flatpak the CLI starts the daemon this way, because a child of the CLI would die with the CLI's sandbox. Outside it the CLI still spawns the daemon, which then inherits the session's environment (<code>WAYLAND_DISPLAY</code> and the rest) whether or not the bus's activation environment has it (§02)</td></tr>
       <tr><td><code>org.recap.Recap.svg</code></td><td><code>share/icons/hicolor/scalable/apps/</code></td><td>Launcher icon: <code>Logo.qml</code>'s shape exported once to <code>packaging/</code>, the conic gradient as a fan of thin wedges (SVG has no conic gradient). The tray keeps sending pixmaps (§02 › Icon and state)</td></tr>
       <tr><td><code>org.recap.Recap.metainfo.xml</code></td><td><code>share/metainfo/</code></td><td>AppStream: required by Flatpak tooling and software centres. Screenshots from <code>docs/00-screenshots</code> (the real app)</td></tr>
@@ -631,7 +631,7 @@
     <div class="tbl"><table>
       <tr><th>Feature</th><th>Outside</th><th>In the Flatpak</th></tr>
       <tr><td>Launch at login (<code>autostart.rs</code>)</td><td>Writes <code>~/.config/autostart/recap.desktop</code></td><td><b>Background portal</b> <code>RequestBackground</code> with <code>autostart: true</code> and <code>["recap", "daemon"]</code> (ashpd feature <code>background</code>); turning it off requests again with <code>autostart: false</code>. Also tells the desktop the daemon runs in the background on purpose, so GNOME does not offer to kill it</td></tr>
-      <tr><td>Tray name (<code>tray/</code>)</td><td>Owns <code>org.kde.StatusNotifierItem-&lt;pid&gt;-1</code></td><td>Registers with its <b>unique</b> connection name, which the SNI spec allows. A sandbox cannot own <code>org.kde.*</code> names without a wide grant, and the pid inside the sandbox is not unique anyway. The item gets a bus connection of its own, closed when the tray is turned off, so hosts drop it (a unique name cannot be released)</td></tr>
+      <tr><td>Tray name (<code>tray/</code>)</td><td>Owns <code>org.kde.StatusNotifierItem-&lt;pid&gt;-1</code></td><td>Registers with its <b>unique</b> connection name, which the SNI spec allows. A sandbox cannot own <code>org.kde.*</code> names without a wide grant, and the pid inside the sandbox is not unique anyway. Closing the tray's connection when it is turned off makes hosts drop the item (a unique name cannot be released)</td></tr>
       <tr><td>KWin script file</td><td><code>$XDG_RUNTIME_DIR/recap/</code></td><td>Same path, made visible to KWin by the <code>xdg-run/recap</code> grant</td></tr>
       <tr><td>Sway snapping and shortcuts</td><td>IPC socket; <code>swaymsg</code> binds keys</td><td><b>Off.</b> <code>$SWAYSOCK</code> is a file in <code>$XDG_RUNTIME_DIR</code> with the compositor's pid in its name, which no static permission can grant, and there is no <code>swaymsg</code> inside. The recorder stays, and Settings › Shortcuts shows the <code>bindsym --no-repeat … exec flatpak run org.recap.Recap capture</code> lines for the chosen keys, with Copy, to add to the Sway config (<code>shortcuts::manual</code>, <code>AppSettings.manualBindings</code>). Decided in §10</td></tr>
       <tr><td>Hyprland shortcuts</td><td><code>hyprctl keyword bind</code></td><td>The GlobalShortcuts portal (xdg-desktop-portal-hyprland has it), so Settings shows the keys read-only as on KDE (§10 › Decided). Without the portal, the same config lines as on Sway, in Hyprland's <code>bind = …</code> form</td></tr>
@@ -973,7 +973,7 @@
     <div class="tbl"><table>
       <tr><th>Layer</th><th>How</th></tr>
       <tr><td>Logic crates</td><td><code>cargo test</code>, no Qt, no display. Behaviours from the FEATURES tables become test cases; <code>recap-annotate</code> asserts on the draw calls recorded in a <code>DisplayList</code>. Settings: validation rules, TOML round-trip, loading old or broken files. Tray: the menu built from settings and recording state, and each item's <code>Command</code>. History: pruning order (oldest unpinned first), limit changes, missing files.</td></tr>
-      <tr><td>Tray</td><td>Unit tests for the menu, icon pixels and status. Integration test <code>recap-app/tests/tray.rs</code>: a real <code>recap daemon</code> (offscreen Qt, test backend, scratch HOME, cleared environment) on a private <code>dbus-daemon</code> with no service directory. The test plays the <code>StatusNotifierWatcher</code>: it receives the registration, reads the item and <code>/MenuBar</code>, restarts the watcher and expects a new registration, then clicks <b>Quit Recap</b> and expects the daemon to exit. Manual check on Plasma, waybar (Sway) and GNOME with the AppIndicator extension.</td></tr>
+      <tr><td>Tray</td><td>Unit tests for the menu, what is served of it, click timing, icon pixels and status. Integration test <code>recap-app/tests/tray.rs</code>: a real <code>recap daemon</code> (offscreen Qt, test backend, scratch HOME, cleared environment) on a private <code>dbus-daemon</code> with no service directory. The test plays the <code>StatusNotifierWatcher</code>: it receives the registration, reads the item and <code>/MenuBar</code>, restarts the watcher and expects a new registration, then clicks <b>Quit Recap</b> and expects the daemon to exit. A second run starts the daemon before there is a watcher and expects the registration once one appears. Manual check on Plasma, waybar (Sway) and GNOME with the AppIndicator extension.</td></tr>
       <tr><td>Media</td><td>Tests in <code>recap-media</code> run the real <code>ffmpeg</code> from <code>shell.nix</code> on a synthetic clip and probe the result. In CI, the <code>trim2</code> and <code>gif</code> scenes (below) export MP4, WebM and GIF from an <code>ffmpeg</code> <code>testsrc2</code> clip.</td></tr>
       <tr><td>Packages</td><td><code>nix build</code> runs the workspace tests in its <code>checkPhase</code>. CI builds the Flatpak too, and runs one smoke test against each installed build: daemon up, a capture over D-Bus, quit, and the bundled ffmpeg and tesseract checked (§04 › Packaging).</td></tr>
       <tr><td>Screens in CI</td><td><code>recap --grab FILE SCENE</code> (<code>qml/dev/GrabScene.qml</code>) renders one screen offscreen with the test backend and writes a PNG: menu, capture tool, annotation, Quick access, History, Editor, OCR, colour pick, recording, Trimmer exports, GIF, Settings, settings search, pins. CI checks that each file exists (and for exports, the exported files); there is no pixel comparison. The PNGs are for looking at; <code>docs/00-screenshots</code> comes from the real app.</td></tr>

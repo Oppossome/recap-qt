@@ -241,7 +241,7 @@ A floating stack of recent captures in the **bottom-left corner** (Settings › 
 - **Loop forever** toggle (on by default).
 - Live **estimate**: `≈ size · N frames`.
 - **Cancel** / **Convert**.
-- While converting, the card shows a progress overlay ("Converting to GIF…", progress bar, `Frame x / N · fps · width`). When done a new GIF card is added and the toast "GIF ready · size" is shown.
+- While converting, the card shows a progress overlay ("Converting to GIF…", progress bar, `Frame x / N · fps · width`, **Cancel**). Cancel stops the conversion, deletes the unfinished file and shows the toast "Conversion cancelled". When done a new GIF card is added and the toast "GIF ready · size" is shown.
 - The popover opens to the right of the card. History (08) uses the same popover and progress overlay (shared styles in `shared.css`).
 
 ---

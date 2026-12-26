@@ -23,12 +23,18 @@ type Layout = (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>);
 
 struct Watcher {
     registered: mpsc::UnboundedSender<String>,
+    /// Answer registrations with an error (they are still reported).
+    refuses: bool,
 }
 
 #[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
 impl Watcher {
-    fn register_status_notifier_item(&self, service: String) {
+    fn register_status_notifier_item(&self, service: String) -> zbus::fdo::Result<()> {
         let _ = self.registered.send(service);
+        if self.refuses {
+            return Err(zbus::fdo::Error::Failed("refused".into()));
+        }
+        Ok(())
     }
 
     #[zbus(property)]
@@ -156,6 +162,96 @@ async fn next_registration(rx: &mut mpsc::UnboundedReceiver<String>) -> String {
         .unwrap()
 }
 
+/// Login before the panel: the daemon is up first, and the icon appears by itself.
+#[test]
+fn tray_icon_appears_when_a_host_starts_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_bus, address) = private_bus(dir.path()).expect("a private dbus-daemon started");
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let conn = zbus::connection::Builder::address(address.as_str())
+            .build()
+            .await
+            .unwrap();
+        let mut daemon = start_daemon(&dir.path().join("home"), &address);
+        let name = format!("org.kde.StatusNotifierItem-{}-1", daemon.0.id());
+        let bus = zbus::fdo::DBusProxy::new(&conn).await.unwrap();
+        let started = Instant::now();
+        while !bus
+            .name_has_owner(name.as_str().try_into().unwrap())
+            .await
+            .unwrap()
+        {
+            assert!(started.elapsed() < Duration::from_secs(30), "no item");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // Let it find that there is no watcher.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        conn.object_server()
+            .at(
+                "/StatusNotifierWatcher",
+                Watcher {
+                    registered: tx,
+                    refuses: false,
+                },
+            )
+            .await
+            .unwrap();
+        conn.request_name(WATCHER).await.unwrap();
+        assert_eq!(next_registration(&mut rx).await, name);
+        assert!(daemon.0.try_wait().unwrap().is_none());
+    });
+}
+
+/// A watcher that rejects the item does not end it: the next watcher gets it.
+#[test]
+fn tray_icon_appears_after_a_watcher_that_refused_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_bus, address) = private_bus(dir.path()).expect("a private dbus-daemon started");
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let watcher = Watcher {
+            registered: tx,
+            refuses: true,
+        };
+        let conn = zbus::connection::Builder::address(address.as_str())
+            .name(WATCHER)
+            .serve_at("/StatusNotifierWatcher", watcher)
+            .build()
+            .await
+            .unwrap();
+        let mut daemon = start_daemon(&dir.path().join("home"), &address);
+        next_registration(&mut rx).await;
+
+        conn.release_name(WATCHER).await.unwrap();
+        conn.object_server()
+            .interface::<_, Watcher>("/StatusNotifierWatcher")
+            .await
+            .unwrap()
+            .get_mut()
+            .await
+            .refuses = false;
+        conn.request_name(WATCHER).await.unwrap();
+        let service = next_registration(&mut rx).await;
+        assert!(
+            service.starts_with("org.kde.StatusNotifierItem-"),
+            "{service}"
+        );
+        assert!(daemon.0.try_wait().unwrap().is_none());
+    });
+}
+
 #[test]
 fn tray_icon_registers_serves_its_menu_and_quits() {
     let dir = tempfile::tempdir().unwrap();
@@ -170,7 +266,13 @@ fn tray_icon_registers_serves_its_menu_and_quits() {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let conn = zbus::connection::Builder::address(address.as_str())
             .name(WATCHER)
-            .serve_at("/StatusNotifierWatcher", Watcher { registered: tx })
+            .serve_at(
+                "/StatusNotifierWatcher",
+                Watcher {
+                    registered: tx,
+                    refuses: false,
+                },
+            )
             .build()
             .await
             .unwrap();
@@ -259,4 +361,10 @@ fn tray_icon_registers_serves_its_menu_and_quits() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     });
+
+    // A dev build writes no autostart entry (the setting is on by default) or launcher.
+    let home = dir.path().join("home");
+    for written in ["config/autostart", "data/applications"] {
+        assert!(!home.join(written).exists(), "{written} was written");
+    }
 }

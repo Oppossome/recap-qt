@@ -208,7 +208,13 @@ impl qobject::Gifs {
             return false;
         };
         let dir = context::get().settings.get().files.recordings_path();
-        s.output = trim::gif_path(&dir, &source);
+        // A running job's file may not exist yet; sharing it, cancelling one would delete both.
+        let taken: Vec<&Path> = self
+            .running
+            .values()
+            .map(|j| j.job.spec.output.as_path())
+            .collect();
+        s.output = trim::gif_path(&dir, &source, &taken);
         let w = s.gif_size(info.size).width;
         let label = format!("{} fps · {w}px", s.gif_fps);
         let _guard = JobGuard::start();

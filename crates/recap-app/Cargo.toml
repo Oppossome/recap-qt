@@ -34,6 +34,7 @@ cxx-qt-lib.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus.workspace = true
+ksni.workspace = true
 ashpd.workspace = true
 libc.workspace = true
 x11rb.workspace = true
@@ -61,3 +62,5 @@ qt-build-utils.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# A paused clock, for the tray's click timing.
+tokio = { workspace = true, features = ["test-util"] }

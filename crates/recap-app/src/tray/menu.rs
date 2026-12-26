@@ -26,7 +26,8 @@ pub enum Entry {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
-    /// Stable per action, so a click that races a menu change still means the same thing.
+    /// Windows' id for the item (on Linux `ksni` numbers them): stable per action, so a click
+    /// that races a menu change still means the same thing.
     pub id: i32,
     pub label: &'static str,
     /// `Super+Shift+R`, from Settings › Shortcuts.
@@ -36,6 +37,7 @@ pub struct Item {
 }
 
 impl Entry {
+    #[cfg_attr(target_os = "linux", allow(dead_code))] // Windows' popup menu only.
     pub fn id(&self) -> i32 {
         match self {
             Entry::Item(i) => i.id,
@@ -184,7 +186,7 @@ mod tests {
             .iter()
             .map(Entry::id)
             .collect();
-        // dbusmenu's id for the menu itself.
+        // The popup menu's "nothing chosen".
         ids.push(0);
         let n = ids.len();
         ids.sort();

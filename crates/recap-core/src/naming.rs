@@ -80,13 +80,24 @@ pub fn trimmed_stem(original_stem: &str) -> String {
 
 /// Pick a path in `dir` for `stem.ext` that does not exist yet, adding ` (2)`, ` (3)`… if needed.
 pub fn unique_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    unique_path_where(dir, stem, ext, |p| !p.exists())
+}
+
+/// [`unique_path`] with the caller's idea of `free`: a path can be spoken for before its file
+/// exists.
+pub fn unique_path_where(
+    dir: &Path,
+    stem: &str,
+    ext: &str,
+    free: impl Fn(&Path) -> bool,
+) -> PathBuf {
     let first = dir.join(format!("{stem}.{ext}"));
-    if !first.exists() {
+    if free(&first) {
         return first;
     }
     (2..)
         .map(|i| dir.join(format!("{stem} ({i}).{ext}")))
-        .find(|p| !p.exists())
+        .find(|p| free(p))
         .expect("unbounded range")
 }
 

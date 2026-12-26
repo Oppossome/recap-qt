@@ -1,19 +1,17 @@
 //! The system tray icon (architecture §02 › System tray icon): on Linux a StatusNotifierItem
-//! and its dbusmenu, served on the daemon's own D-Bus connection. Every click becomes a
+//! and its dbusmenu, served by the `ksni` crate. Every click becomes a
 //! [`Command`](crate::command::Command), the same path global shortcuts and the CLI take.
 //!
 //! The GUI thread only publishes [`TrayState`] ([`set_recording`]); the platform's part
 //! ([`follow`]) turns that and the settings into what the desktop shows.
 
 #[cfg(target_os = "linux")]
-mod dbusmenu;
+mod clicks;
 mod icon;
 mod menu;
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(windows, path = "win32.rs")]
 mod platform;
-#[cfg(target_os = "linux")]
-mod sni;
 
 use std::sync::OnceLock;
 

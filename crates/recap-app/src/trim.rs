@@ -95,8 +95,10 @@ pub fn output_path(dir: &Path, source: &Path, ext: &str) -> PathBuf {
 }
 
 /// The recording name with `.gif` (FEATURES › General › File names), numbered if taken.
-pub fn gif_path(dir: &Path, source: &Path) -> PathBuf {
-    recap_core::naming::unique_path(dir, &stem(source), "gif")
+pub fn gif_path(dir: &Path, source: &Path, taken: &[&Path]) -> PathBuf {
+    recap_core::naming::unique_path_where(dir, &stem(source), "gif", |p| {
+        !p.exists() && !taken.contains(&p)
+    })
 }
 
 #[cfg(test)]
@@ -172,9 +174,15 @@ mod tests {
         );
         std::fs::write(&a, b"").unwrap();
         assert_ne!(output_path(dir.path(), src, "webm"), a);
+        let gif = gif_path(dir.path(), src, &[]);
         assert_eq!(
-            gif_path(dir.path(), src).file_name().unwrap(),
+            gif.file_name().unwrap(),
             "Recording 2026-12-05 10-00-00.gif"
+        );
+        // A conversion still running holds its name before the file exists.
+        assert_eq!(
+            gif_path(dir.path(), src, &[&gif]).file_name().unwrap(),
+            "Recording 2026-12-05 10-00-00 (2).gif"
         );
     }
 }

@@ -257,15 +257,19 @@ Rectangle {
                 }
             }
 
-            // Converting to GIF: progress over the thumbnail.
+            // Converting to GIF: progress and Cancel over the thumbnail.
             Rectangle {
                 visible: card.converting
                 anchors.fill: parent
                 radius: 8
                 color: Qt.rgba(8 / 255, 9 / 255, 13 / 255, 0.78)
                 readonly property real progress: Gifs.progress(card.fileUrl, Gifs.generation)
+                // Clicks stop here, short of the hover overlay below.
+                MouseArea { anchors.fill: parent }
                 Column {
                     anchors.centerIn: parent
+                    // Above centre, so Cancel clears the badge on a small History card.
+                    anchors.verticalCenterOffset: -6
                     width: parent.width * 0.7
                     spacing: 10
                     Text {
@@ -290,8 +294,14 @@ Rectangle {
                         font.pixelSize: 11
                         font.weight: Font.Medium
                     }
+                    Btn {
+                        id: cancelGif
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        implicitHeight: 28
+                        text: "Cancel"
+                        onClicked: Gifs.cancel(card.fileUrl)
+                    }
                 }
-                MouseArea { anchors.fill: parent }
             }
 
             // Type badge, bottom-left, always shown.
@@ -331,7 +341,8 @@ Rectangle {
             DragHandler {
                 id: dragHandler
                 target: null
-                enabled: card.fileUrl !== "" && !card.missing
+                // Not from Cancel: a slip while clicking it must not drag the recording out.
+                enabled: card.fileUrl !== "" && !card.missing && !cancelGif.pressed
                 cursorShape: Qt.ClosedHandCursor
                 onActiveChanged: if (active) Qt.callLater(card.beginDrag)
             }
