@@ -948,4 +948,4 @@ pub fn with<R>(f: impl FnOnce(&mut AppController) -> R) -> R {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

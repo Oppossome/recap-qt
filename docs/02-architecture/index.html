@@ -179,7 +179,7 @@
       <li>The frozen-screen grab must be fast; a warm process with Qt and the portal session open avoids a cold start on every keypress.</li>
       <li>Only one overlay may exist at a time; a single process enforces that for free.</li>
     </ul>
-    <p>If no daemon is running, the CLI starts one (D-Bus activation file, or spawn and wait for the bus name).</p>
+    <p>If no daemon is running, the CLI starts one (D-Bus activation file, or spawn and wait for the bus name). A spawned daemon outlives the terminal, so its messages (Recap's and Qt's) are appended to <code>$XDG_STATE_HOME/recap/recap.log</code>, moved to <code>recap.log.1</code> past 1 MiB; with <code>RECAP_DEBUG</code> it prints to the terminal instead. A daemon the bus starts logs where the bus sends it (the journal).</p>
 
     <h3 id="tray">System tray icon</h3>
     <p>The daemon shows an icon in the panel's tray while it runs, so that it is visible that Recap is resident, captures can start with the mouse, and it can be quit without a terminal. The tray is <b>one more source of <code>Command</code>s</b>, next to global shortcuts and the CLI: it adds no new behaviour, only a new way in.</p>
@@ -683,7 +683,7 @@
 }</pre>
     <ul>
       <li><b>Validation lives in <code>recap-core</code></b>, not in QML: non-empty file-name patterns without <code>/</code>, at least one OCR language, no duplicate global shortcuts, JPG quality 50–100. The Settings window shows the same errors the store returns.</li>
-      <li><b>Disk:</b> <code>$XDG_CONFIG_HOME/recap/settings.toml</code> with a <code>version</code> field. Writes are debounced (~300 ms) and atomic (temp file + rename). A missing or broken file loads defaults and shows a toast; broken files are kept as <code>settings.toml.bak</code>.</li>
+      <li><b>Disk:</b> <code>$XDG_CONFIG_HOME/recap/settings.toml</code> with a <code>version</code> field. Writes are debounced (~300 ms) and atomic (temp file + rename); the writer thread sleeps until a change arrives. A missing or broken file loads defaults and shows a toast; broken files are kept as <code>settings.toml.bak</code>. If that copy fails, the broken file is left alone and changes stay in memory for the session.</li>
       <li><b>When changes apply:</b> overlays and Quick access read the latest snapshot every time. Editor and Trimmer sessions copy their defaults once, at creation, so an open window never changes tool or colour under the user.</li>
       <li><b>Side effects</b> are subscribers in <code>recap-app</code>: <code>shortcuts/</code> re-binds through the GlobalShortcuts portal, the compositor (Sway, Hyprland), or key grabs on X11; <code>autostart.rs</code> writes or removes <code>~/.config/autostart/recap.desktop</code>. <code>tray/</code> registers or removes the tray icon (<code>general.tray_icon</code>) and rebuilds its menu when shortcuts change.</li>
       <li><b>Lists the UI needs</b> come from the crates that own them: microphones from <code>recap-media</code> (PipeWire sources), installed languages from <code>recap-ocr</code>.</li>
@@ -735,7 +735,7 @@
       <li><b>Drag-out</b> is the same code as Quick access: a <code>QDrag</code> with <code>text/uri-list</code> pointing at <code>path</code>, so any app that accepts files can take it.</li>
       <li><b>Sheet during drag-out:</b> when a <code>QDrag</code> starts, the History sheet animates off-screen and the dim is removed (the layer surface stays mapped so the drag source survives); when <code>QDrag::exec</code> returns, dropped or cancelled, it slides back.</li>
       <li><b>To GIF from History</b> uses the same <code>GifPopover</code> and media job pool as Quick access. The finished GIF goes through the normal add path: a new entry at the top of History and a Quick access card.</li>
-      <li><b>Disk format:</b> <code>history.json</code> with a <code>version</code> field, written debounced and atomically like <code>settings.toml</code>. An unreadable index starts empty and is kept as <code>.bak</code>.</li>
+      <li><b>Disk format:</b> <code>history.json</code> with a <code>version</code> field, written debounced and atomically like <code>settings.toml</code>. An unreadable index starts empty and is kept as <code>.bak</code>; if it cannot be moved there, it is left alone and not written for the session.</li>
     </ul>
 
     <h3 id="scrolling">Scrolling capture (09)</h3>

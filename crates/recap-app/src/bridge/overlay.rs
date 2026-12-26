@@ -16,9 +16,8 @@ use recap_annotate::{Annotator, Style};
 use recap_capture::screencast::{CastOptions, Screencast};
 use recap_capture::{CaptureError, WindowInfo};
 use recap_core::colour::format_colour;
-use recap_core::selection::Phase;
 use recap_core::settings::ColourFormat;
-use recap_core::{Frame, FrozenDesktop, PxPoint, PxRect, PxSize};
+use recap_core::{Frame, FrozenDesktop, PxPoint, PxRect, PxSize, RectF};
 use recap_media::Recorder;
 
 use crate::bridge::annotation_host::{self, AnnotationHost};
@@ -27,6 +26,7 @@ use crate::captures::{self, Toast};
 use crate::command::Mode;
 use crate::context;
 use crate::controller::{self, EscapeOutcome, OverlayState};
+use crate::overlay_view;
 use crate::scroll_worker::Finish;
 
 #[cxx_qt::bridge]
@@ -461,14 +461,9 @@ mod record;
 #[path = "overlay_scroll.rs"]
 mod scroll;
 
-/// `Qt::CursorShape` values.
-fn to_logical(r: PxRect, scale: f64) -> QRectF {
-    QRectF::new(
-        r.x as f64 / scale,
-        r.y as f64 / scale,
-        r.width as f64 / scale,
-        r.height as f64 / scale,
-    )
+/// A logical-pixel rectangle for QML.
+fn qrect(r: RectF) -> QRectF {
+    QRectF::new(r.x, r.y, r.w, r.h)
 }
 
 fn screen_index(screen: i32) -> Option<usize> {
@@ -1017,119 +1012,11 @@ impl qobject::Overlay {
         PxPoint::new((x * s).round() as i32, (y * s).round() as i32)
     }
 
-    /// Copy the controller's state into the properties, notifying only what changed.
+    /// Copy the controller's state into the properties, notifying only what changed. What
+    /// to show is worked out in [`overlay_view`](crate::overlay_view), Qt-free and tested.
     fn sync(mut self: Pin<&mut Self>) {
         self.publish_tray();
-        struct View {
-            state: &'static str,
-            generation: i32,
-            menu_screen: i32,
-            focus_screen: i32,
-            pointer_screen: i32,
-            active_screen: i32,
-            phase: &'static str,
-            selection: QRectF,
-            size_label: String,
-            hover_rect: QRectF,
-            hover_label: String,
-            dragging: bool,
-            cursor: i32,
-            can_snap: bool,
-            annotation_rev: i32,
-            style: Style,
-            can_undo: bool,
-            can_redo: bool,
-            shape_selected: bool,
-            /// Position, font px (logical) and colour of the text being typed.
-            text: Option<(QPointF, f64, String)>,
-        }
-
-        let v = controller::with(|c| {
-            let annotator = c.annotator();
-            let text = annotator.and_then(|a| {
-                let t = a.text_draft()?;
-                let scale = c.scale(c.active_screen()?);
-                Some((
-                    QPointF::new(t.at.x / scale, t.at.y / scale),
-                    t.font_px() / scale,
-                    t.colour.to_hex(),
-                ))
-            });
-            // On the live screens (recording, scrolling capture), the area and hover come
-            // from that session.
-            let live = c.live();
-            let sel = |i: usize| match live {
-                Some((l, _)) => l.select(i),
-                None => c.select(i),
-            };
-            let scale = |i: usize| c.live_scale(i);
-            let active = match live {
-                Some(_) => c.live_active_screen(),
-                None => c.active_screen(),
-            };
-            let pointer = c.pointer_screen();
-            let (phase, selection, size_label, dragging) = active
-                .and_then(|i| Some((i, sel(i)?)))
-                .and_then(|(i, s)| {
-                    // A chosen area on the live screens is the region, not the drag.
-                    let r = match live {
-                        Some((_, region)) => region.map(|(_, r)| r).or(s.selection())?,
-                        None => s.selection()?,
-                    };
-                    let phase = if s.phase() == Phase::Edit {
-                        "edit"
-                    } else {
-                        "select"
-                    };
-                    Some((
-                        phase,
-                        to_logical(r, scale(i)),
-                        r.size().label(),
-                        s.is_dragging(),
-                    ))
-                })
-                .unwrap_or(("select", QRectF::default(), String::new(), false));
-            let (hover_rect, hover_label, cursor) = pointer
-                .and_then(|i| Some((i, sel(i)?)))
-                .map(|(i, s)| {
-                    let cursor = if c.state() == OverlayState::Screenshot {
-                        qt_cursor(c.cursor(i))
-                    } else {
-                        0
-                    };
-                    match s.hovered_window() {
-                        Some(w) if active.is_none() => (
-                            to_logical(w.rect, scale(i)),
-                            format!("{}  ·  {}", w.title, w.rect.size().label()),
-                            cursor,
-                        ),
-                        _ => (QRectF::default(), String::new(), cursor),
-                    }
-                })
-                .unwrap_or((QRectF::default(), String::new(), 0));
-            View {
-                state: c.state().id(),
-                generation: c.generation() as i32,
-                menu_screen: c.menu_screen() as i32,
-                focus_screen: c.focus_screen() as i32,
-                pointer_screen: pointer.map_or(-1, |p| p as i32),
-                active_screen: active.map_or(-1, |a| a as i32),
-                phase,
-                selection,
-                size_label,
-                hover_rect,
-                hover_label,
-                dragging,
-                cursor,
-                can_snap: c.can_snap(),
-                annotation_rev: c.annotation_rev() as i32,
-                style: c.style(),
-                can_undo: annotator.is_some_and(|a| a.can_undo()),
-                can_redo: annotator.is_some_and(|a| a.can_redo()),
-                shape_selected: annotator.is_some_and(|a| a.selected().is_some()),
-                text,
-            }
-        });
+        let v = controller::with(|c| overlay_view::overlay_view(c));
 
         set!(self, state, QString::from(v.state), state_changed);
         set!(self, generation, v.generation, generation_changed);
@@ -1143,14 +1030,14 @@ impl qobject::Overlay {
         );
         set!(self, active_screen, v.active_screen, active_screen_changed);
         set!(self, phase, QString::from(v.phase), phase_changed);
-        set!(self, selection, v.selection, selection_changed);
+        set!(self, selection, qrect(v.selection), selection_changed);
         set!(
             self,
             size_label,
             QString::from(&v.size_label),
             size_label_changed
         );
-        set!(self, hover_rect, v.hover_rect, hover_rect_changed);
+        set!(self, hover_rect, qrect(v.hover_rect), hover_rect_changed);
         set!(
             self,
             hover_label,
@@ -1158,7 +1045,7 @@ impl qobject::Overlay {
             hover_label_changed
         );
         set!(self, dragging, v.dragging, dragging_changed);
-        set!(self, cursor, v.cursor, cursor_changed);
+        set!(self, cursor, v.cursor.map_or(0, qt_cursor), cursor_changed);
         set!(self, can_snap, v.can_snap, can_snap_changed);
 
         set!(
@@ -1183,13 +1070,18 @@ impl qobject::Overlay {
             v.shape_selected,
             shape_selected_changed
         );
-        if let Some((pos, px, colour)) = &v.text {
-            set!(self, text_pos, pos.clone(), text_pos_changed);
-            set!(self, text_font_px, *px, text_font_px_changed);
+        if let Some(t) = &v.text {
+            set!(
+                self,
+                text_pos,
+                QPointF::new(t.at.x, t.at.y),
+                text_pos_changed
+            );
+            set!(self, text_font_px, t.font_px, text_font_px_changed);
             set!(
                 self,
                 text_colour,
-                QString::from(colour),
+                QString::from(&t.colour),
                 text_colour_changed
             );
         }
@@ -1209,45 +1101,9 @@ impl qobject::Overlay {
 
     /// Grab text: the region being read and what was found (part of [`Self::sync`]).
     fn sync_ocr(mut self: Pin<&mut Self>) {
-        struct Ocr {
-            screen: i32,
-            rect: QRectF,
-            size_label: String,
-            state: &'static str,
-            text: String,
-            words: i32,
-            lines: i32,
-            language: String,
-            boxes: Vec<QRectF>,
-        }
-        let o = controller::with(|c| {
-            // Outside Grab text: nothing to show.
-            let none = controller::OcrSelect::default();
-            let sel = c.ocr().unwrap_or(&none);
-            let scale = c.scale(sel.screen);
-            let result = sel.result.as_ref();
-            Ocr {
-                screen: sel.screen as i32,
-                rect: sel.rect.map_or(QRectF::default(), |r| to_logical(r, scale)),
-                size_label: sel.rect.map(|r| r.size().label()).unwrap_or_default(),
-                state: match (&sel.rect, sel.is_dragging(), sel.busy, result) {
-                    (None, ..) => "",
-                    (_, true, ..) => "dragging",
-                    (_, _, true, _) => "scanning",
-                    (_, _, _, Some(_)) => "done",
-                    _ => "",
-                },
-                text: result.map(|r| r.text.clone()).unwrap_or_default(),
-                words: result.map_or(0, |r| r.words as i32),
-                lines: result.map_or(0, |r| r.lines.len() as i32),
-                language: result.map(|r| r.language.clone()).unwrap_or_default(),
-                boxes: result.map_or(Vec::new(), |r| {
-                    r.lines.iter().map(|l| to_logical(l.rect, scale)).collect()
-                }),
-            }
-        });
+        let o = controller::with(|c| overlay_view::ocr_view(c));
         set!(self, ocr_screen, o.screen, ocr_screen_changed);
-        set!(self, ocr_rect, o.rect, ocr_rect_changed);
+        set!(self, ocr_rect, qrect(o.rect), ocr_rect_changed);
         set!(
             self,
             ocr_size_label,
@@ -1265,8 +1121,8 @@ impl qobject::Overlay {
             ocr_language_changed
         );
         let mut boxes = QList::<QRectF>::default();
-        for b in &o.boxes {
-            boxes.append(b.clone());
+        for b in o.boxes {
+            boxes.append(qrect(b));
         }
         set!(self, ocr_boxes, boxes, ocr_boxes_changed);
     }

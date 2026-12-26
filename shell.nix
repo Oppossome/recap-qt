@@ -58,6 +58,11 @@ pkgs.mkShell (
       # Let `cargo run` find Qt plugins and QML modules without wrapping the binary
       export QT_PLUGIN_PATH="${deps.qtPluginPath}''${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
       export QML2_IMPORT_PATH="${deps.qmlImportPath}''${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}"
+      # The same without the desktop's own plugins, which are built against another Qt and
+      # can crash a process at quit: the integration tests (tests/tray.rs) start the daemon
+      # with only these, as the package's wrapper would.
+      export RECAP_OWN_QT_PLUGIN_PATH="${deps.qtPluginPath}"
+      export RECAP_OWN_QML2_IMPORT_PATH="${deps.qmlImportPath}"
     '';
   }
 )

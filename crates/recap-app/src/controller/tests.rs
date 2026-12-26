@@ -2,7 +2,7 @@ use super::*;
 use recap_annotate::Rgba;
 use recap_core::{FrozenScreen, Output, PxSize, Scale};
 
-fn desktop() -> FrozenDesktop {
+pub(crate) fn desktop() -> FrozenDesktop {
     let screen = |name: &str, x: i32| FrozenScreen {
         output: Output {
             name: name.into(),
@@ -16,7 +16,7 @@ fn desktop() -> FrozenDesktop {
     }
 }
 
-fn in_screenshot() -> AppController {
+pub(crate) fn in_screenshot() -> AppController {
     let mut c = AppController::default();
     assert!(c.begin_freeze());
     c.frozen(desktop(), &[], 1);
@@ -310,7 +310,7 @@ fn quick_access_survives_the_overlay() {
     assert_eq!(c.quick().len(), 1);
 }
 
-fn in_mode(mode: Mode) -> AppController {
+pub(crate) fn in_mode(mode: Mode) -> AppController {
     let mut c = AppController::default();
     c.begin_freeze();
     c.frozen(desktop(), &[], 0);
@@ -420,7 +420,7 @@ fn colour_reads_frozen_pixels() {
     assert_eq!(c.pixel(0, PxPoint::new(500, 5)), None);
 }
 
-fn recording() -> AppController {
+pub(crate) fn recording() -> AppController {
     let mut c = in_mode(Mode::Record);
     assert_eq!(c.record().unwrap().phase, RecPhase::Starting);
     c.record_cast_ready(&[Some(PxSize::new(100, 80)), None]);

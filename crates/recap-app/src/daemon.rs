@@ -205,20 +205,24 @@ fn spawn_daemon() -> Result<std::process::Child, String> {
     use std::process::Stdio;
 
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let debug = std::env::var_os("RECAP_DEBUG").is_some();
-    let output = || {
-        if debug {
-            Stdio::inherit()
-        } else {
-            Stdio::null()
-        }
-    };
     let mut cmd = std::process::Command::new(exe);
-    cmd.arg("daemon")
-        .stdin(Stdio::null())
-        .stdout(output())
-        .stderr(output())
-        .current_dir("/");
+    cmd.arg("daemon").stdin(Stdio::null()).current_dir("/");
+    // With RECAP_DEBUG the daemon prints to this terminal. Otherwise it outlives the
+    // terminal, so its messages go to a log the user can find and attach to a report.
+    if std::env::var_os("RECAP_DEBUG").is_none() {
+        let (out, err) = match open_log() {
+            Some(log) => match log.try_clone() {
+                Ok(copy) => (Stdio::from(copy), Stdio::from(log)),
+                Err(_) => (Stdio::null(), Stdio::from(log)),
+            },
+            None => (Stdio::null(), Stdio::null()),
+        };
+        // Qt sends its messages to journald when stderr is not a terminal: keep them in
+        // the log beside Recap's own.
+        cmd.stdout(out)
+            .stderr(err)
+            .env("QT_FORCE_STDERR_LOGGING", "1");
+    }
     // SAFETY: setsid is async-signal-safe and touches no memory of this process.
     unsafe {
         cmd.pre_exec(|| {
@@ -228,4 +232,36 @@ fn spawn_daemon() -> Result<std::process::Child, String> {
     }
     cmd.spawn()
         .map_err(|e| format!("could not start the Recap service: {e}"))
+}
+
+/// A log past this size is moved to `recap.log.1` before the next daemon starts.
+const LOG_LIMIT: u64 = 1 << 20;
+
+/// `recap.log` in the state folder, opened to append, with a line marking this start. Kept
+/// across starts (the run before a crash is the one worth reading), and rotated once.
+fn open_log() -> Option<std::fs::File> {
+    use std::io::Write;
+
+    let path = log_file();
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > LOG_LIMIT) {
+        let _ = std::fs::rename(&path, path.with_extension("log.1"));
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .ok()?;
+    let _ = writeln!(
+        file,
+        "--- recap {} started {}",
+        env!("CARGO_PKG_VERSION"),
+        jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S %Z")
+    );
+    Some(file)
+}
+
+/// Where a daemon started by the CLI writes its messages: `$XDG_STATE_HOME/recap/recap.log`.
+pub fn log_file() -> PathBuf {
+    recap_core::naming::state_dir().join("recap.log")
 }

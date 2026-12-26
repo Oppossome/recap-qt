@@ -116,6 +116,22 @@ fn start_daemon(home: &Path, bus: &str) -> Reap {
             cmd.env(&var, value);
         }
     }
+    // Keep the desktop's own Qt plugins out: built against another Qt, the host's HEIF image
+    // plugin crashed the daemon at quit now and then. The dev shell names Recap's own paths
+    // apart (shell.nix), as the package's wrapper sets them; and nixpkgs' Qt also loads
+    // plugins from `../lib/qt-6/plugins` beside every PATH entry, so on NixOS PATH keeps only
+    // store paths (not /run/current-system/sw/bin or the profiles).
+    if std::env::var_os("RECAP_OWN_QT_PLUGIN_PATH").is_some() {
+        for var in ["QT_PLUGIN_PATH", "QML2_IMPORT_PATH"] {
+            if let Some(own) = std::env::var_os(format!("RECAP_OWN_{var}")) {
+                cmd.env(var, own);
+            }
+        }
+        if let Some(path) = std::env::var_os("PATH") {
+            let store = std::env::split_paths(&path).filter(|p| p.starts_with("/nix/store"));
+            cmd.env("PATH", std::env::join_paths(store).unwrap());
+        }
+    }
     cmd.env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_DATA_HOME", home.join("data"))

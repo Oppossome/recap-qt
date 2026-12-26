@@ -40,6 +40,11 @@ pub fn data_dir() -> PathBuf {
     xdg_dir("XDG_DATA_HOME", ".local/share").join("recap")
 }
 
+/// `$XDG_STATE_HOME/recap`: the log.
+pub fn state_dir() -> PathBuf {
+    xdg_dir("XDG_STATE_HOME", ".local/state").join("recap")
+}
+
 /// `$XDG_CONFIG_HOME/autostart/recap.desktop`: the "Launch at login" entry.
 pub fn autostart_file() -> PathBuf {
     xdg_dir("XDG_CONFIG_HOME", ".config")

@@ -315,6 +315,45 @@ fn open_missing_broken_and_persist() {
 }
 
 #[test]
+fn broken_file_that_cannot_be_copied_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    std::fs::write(&path, "this is = = not toml").unwrap();
+    // A folder where the backup goes: the copy fails.
+    std::fs::create_dir(path.with_extension("toml.bak")).unwrap();
+    let (store, outcome) = SettingsStore::open(&path, Duration::ZERO);
+    assert!(matches!(outcome, LoadOutcome::Broken { backup: None, .. }));
+    assert!(store.update(|s| s.files.jpg_quality = 77).unwrap());
+    assert_eq!(store.get().files.jpg_quality, 77, "works in memory");
+    store.flush().unwrap();
+    drop(store);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "this is = = not toml",
+        "not overwritten"
+    );
+}
+
+#[test]
+fn writes_once_changes_settle() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let (store, _) = SettingsStore::open(&path, Duration::from_secs(1));
+    // A burst of changes inside the debounce is written once, with the last value.
+    for q in 70..75 {
+        store.update(|s| s.files.jpg_quality = q).unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!path.exists(), "still inside the debounce");
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while !path.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("jpg_quality = 74"), "{text}");
+}
+
+#[test]
 fn flush_writes_only_changes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");

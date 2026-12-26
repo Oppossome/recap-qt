@@ -20,6 +20,7 @@ mod history_jobs;
 mod install;
 mod live_select;
 mod media_jobs;
+mod overlay_view;
 mod pins;
 mod qt_painter;
 mod quick_access;

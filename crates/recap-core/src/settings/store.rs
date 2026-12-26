@@ -9,8 +9,12 @@ pub enum LoadOutcome {
     Loaded,
     /// No file yet: defaults.
     Missing,
-    /// File unreadable or invalid: defaults are used and the broken file was kept at `backup`.
-    Broken { reason: String, backup: PathBuf },
+    /// File unreadable or invalid: defaults are used. The broken file was copied to `backup`;
+    /// when that failed (`None`) nothing is written back, so the file is never lost.
+    Broken {
+        reason: String,
+        backup: Option<PathBuf>,
+    },
 }
 
 /// The single owner of the settings (architecture §04 › Settings store).
@@ -89,14 +93,19 @@ impl SettingsStore {
             managed: Arc::new(managed),
             user: Arc::new(Mutex::new(user)),
         };
-        let saved = store.get();
-        store.persist = Some(Persister::spawn(
-            path,
-            debounce,
-            store.tx.subscribe(),
-            saved,
-            store.disk.clone(),
-        ));
+        // A broken file that could not be copied aside stays as it is: changes this session
+        // are kept in memory only.
+        let lost_if_written = matches!(outcome, LoadOutcome::Broken { backup: None, .. });
+        if !lost_if_written {
+            let saved = store.get();
+            store.persist = Some(Persister::spawn(
+                path,
+                debounce,
+                store.tx.subscribe(),
+                saved,
+                store.disk.clone(),
+            ));
+        }
         (store, outcome)
     }
 
@@ -193,14 +202,18 @@ impl SettingsStore {
     }
 
     fn commit(&self, next: Settings) -> bool {
-        self.tx.send_if_modified(|cur| {
+        let changed = self.tx.send_if_modified(|cur| {
             if **cur == next {
                 false
             } else {
                 *cur = Arc::new(next);
                 true
             }
-        })
+        });
+        if changed && let Some(p) = &self.persist {
+            p.changed();
+        }
+        changed
     }
 }
 
@@ -212,58 +225,64 @@ impl Drop for SettingsStore {
     }
 }
 
-/// Background writer: waits for changes, then writes once nothing changed for `debounce`.
+/// Background writer: sleeps until a change arrives, then writes once nothing changed for
+/// `debounce`. Nothing wakes it while the settings stay as they are.
 struct Persister {
     path: PathBuf,
     /// What the file holds (as read, or as last written).
     saved: Arc<Mutex<Arc<Settings>>>,
-    stop_tx: mpsc::Sender<()>,
+    wake: mpsc::Sender<Wake>,
     thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// What the writer is woken for.
+enum Wake {
+    /// The store committed a change.
+    Changed,
+    /// Write what is pending and end.
+    Stop,
 }
 
 impl Persister {
     fn spawn(
         path: PathBuf,
         debounce: Duration,
-        mut rx: watch::Receiver<Arc<Settings>>,
+        rx: watch::Receiver<Arc<Settings>>,
         saved: Arc<Settings>,
         disk: DiskView,
     ) -> Self {
         let saved = Arc::new(Mutex::new(saved));
         let thread_saved = saved.clone();
-        // The watch channel is async; bridge it to a blocking loop with a tiny poll.
-        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        let (wake, wake_rx) = mpsc::channel::<Wake>();
         let thread_path = path.clone();
-        let poll = debounce
-            .min(Duration::from_millis(50))
-            .max(Duration::from_millis(5));
         let thread = std::thread::Builder::new()
             .name("recap-settings-writer".into())
             .spawn(move || {
                 let mut dirty_since: Option<std::time::Instant> = None;
                 loop {
-                    let stopping = match stop_rx.recv_timeout(poll) {
-                        Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => true,
-                        Err(mpsc::RecvTimeoutError::Timeout) => false,
-                    };
-                    if rx.has_changed().unwrap_or(false) {
-                        rx.borrow_and_update();
-                        dirty_since = Some(std::time::Instant::now());
-                    }
-                    let due = dirty_since.is_some_and(|t| t.elapsed() >= debounce);
-                    if dirty_since.is_some() && (due || stopping) {
-                        let snapshot = rx.borrow().clone();
-                        let mut saved = thread_saved.locked();
-                        if **saved != *snapshot {
-                            match save_file(&thread_path, &disk.of(&snapshot)) {
-                                Ok(()) => *saved = snapshot,
-                                Err(e) => eprintln!("recap: could not save settings: {e}"),
+                    // Idle: block until something happens. Dirty: wait out the debounce.
+                    let event = match dirty_since {
+                        None => wake_rx.recv().ok(),
+                        Some(t) => match wake_rx.recv_timeout(debounce.saturating_sub(t.elapsed()))
+                        {
+                            Ok(w) => Some(w),
+                            Err(mpsc::RecvTimeoutError::Timeout) => {
+                                write_pending(&thread_path, &rx, &thread_saved, &disk);
+                                dirty_since = None;
+                                continue;
                             }
+                            Err(mpsc::RecvTimeoutError::Disconnected) => None,
+                        },
+                    };
+                    match event {
+                        Some(Wake::Changed) => dirty_since = Some(std::time::Instant::now()),
+                        // Stopped, or the store went away without stopping.
+                        Some(Wake::Stop) | None => {
+                            if dirty_since.is_some() {
+                                write_pending(&thread_path, &rx, &thread_saved, &disk);
+                            }
+                            break;
                         }
-                        dirty_since = None;
-                    }
-                    if stopping {
-                        break;
                     }
                 }
             })
@@ -271,15 +290,37 @@ impl Persister {
         Self {
             path,
             saved,
-            stop_tx,
+            wake,
             thread: Some(thread),
         }
     }
 
+    /// The store committed a change: write it once the debounce has passed.
+    fn changed(&self) {
+        let _ = self.wake.send(Wake::Changed);
+    }
+
     fn stop(mut self) {
-        let _ = self.stop_tx.send(());
+        let _ = self.wake.send(Wake::Stop);
         if let Some(t) = self.thread.take() {
             let _ = t.join();
+        }
+    }
+}
+
+/// Write the settings in effect, unless the file already holds them.
+fn write_pending(
+    path: &Path,
+    rx: &watch::Receiver<Arc<Settings>>,
+    saved: &Mutex<Arc<Settings>>,
+    disk: &DiskView,
+) {
+    let snapshot = rx.borrow().clone();
+    let mut saved = saved.locked();
+    if **saved != *snapshot {
+        match save_file(path, &disk.of(&snapshot)) {
+            Ok(()) => *saved = snapshot,
+            Err(e) => eprintln!("recap: could not save settings: {e}"),
         }
     }
 }
@@ -315,7 +356,13 @@ fn load_file(path: &Path, defaults: &Settings) -> (Settings, LoadOutcome) {
 
 fn broken(path: &Path, reason: String, defaults: &Settings) -> (Settings, LoadOutcome) {
     let backup = path.with_extension("toml.bak");
-    let _ = std::fs::copy(path, &backup);
+    let backup = match std::fs::copy(path, &backup) {
+        Ok(_) => Some(backup),
+        Err(e) => {
+            eprintln!("recap: could not keep a copy of {}: {e}", path.display());
+            None
+        }
+    };
     (defaults.clone(), LoadOutcome::Broken { reason, backup })
 }
 

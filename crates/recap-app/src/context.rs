@@ -53,10 +53,16 @@ impl AppContext {
         }
         let (history, load) = HistoryStore::open(recap_core::naming::history_dir());
         if let HistoryLoad::Broken { reason, backup } = load {
-            eprintln!(
-                "recap: history could not be read ({reason}); starting empty, kept {}",
-                backup.display()
-            );
+            match backup {
+                Some(b) => eprintln!(
+                    "recap: history could not be read ({reason}); starting empty, kept {}",
+                    b.display()
+                ),
+                None => eprintln!(
+                    "recap: history could not be read ({reason}); starting empty, and not \
+                     saving it this session so the old index is not lost"
+                ),
+            }
         }
         // Settings fixed by the system configuration (NixOS / Home Manager `programs.recap.settings`).
         let (managed, managed_warning) =
@@ -77,12 +83,25 @@ impl AppContext {
             SETTINGS_DEBOUNCE,
         );
         let settings_warning = match outcome {
-            LoadOutcome::Broken { reason, backup } => {
+            LoadOutcome::Broken {
+                reason,
+                backup: Some(backup),
+            } => {
                 eprintln!(
                     "recap: settings could not be read ({reason}); using defaults, kept {}",
                     backup.display()
                 );
                 Some("Settings file was broken · using defaults")
+            }
+            LoadOutcome::Broken {
+                reason,
+                backup: None,
+            } => {
+                eprintln!(
+                    "recap: settings could not be read ({reason}) or copied aside; using \
+                     defaults and leaving the file alone"
+                );
+                Some("Settings file was broken · changes won't be saved")
             }
             LoadOutcome::Loaded | LoadOutcome::Missing => None,
         };

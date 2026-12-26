@@ -161,10 +161,11 @@ pub fn time_label(created: SystemTime, now: SystemTime, tz: &TimeZone) -> String
 pub enum HistoryLoad {
     Loaded,
     Missing,
-    /// Unreadable: starts empty, the broken index was kept at `backup`.
+    /// Unreadable: starts empty, the broken index was moved to `backup`. When that failed
+    /// (`None`) the index is left as it is and not written this session.
     Broken {
         reason: String,
-        backup: PathBuf,
+        backup: Option<PathBuf>,
     },
 }
 
@@ -187,6 +188,8 @@ pub struct HistoryStore {
     inner: Mutex<Inner>,
     /// `None`: in memory only (tests, or when the folder cannot be used).
     dir: Option<PathBuf>,
+    /// False when a broken index could not be moved aside: writing would lose it.
+    write_index: bool,
     /// Bumped on every change.
     rev: watch::Sender<u64>,
 }
@@ -201,6 +204,7 @@ impl HistoryStore {
         Self {
             inner: Mutex::new(Inner { entries, next_id }),
             dir,
+            write_index: true,
             rev,
         }
     }
@@ -233,7 +237,9 @@ impl HistoryStore {
                 Err(e) => (Vec::new(), 1, broken(&index, e.to_string())),
             },
         };
-        (Self::with(Some(dir), entries, next_id), outcome)
+        let mut store = Self::with(Some(dir), entries, next_id);
+        store.write_index = !matches!(outcome, HistoryLoad::Broken { backup: None, .. });
+        (store, outcome)
     }
 
     pub fn dir(&self) -> Option<&Path> {
@@ -480,7 +486,7 @@ impl HistoryStore {
                 let _ = std::fs::remove_file(t);
             }
         }
-        if let Some(dir) = &self.dir {
+        if let (Some(dir), true) = (&self.dir, self.write_index) {
             let index = {
                 let g = self.lock();
                 Index {
@@ -522,7 +528,13 @@ fn prune(
 
 fn broken(index: &Path, reason: String) -> HistoryLoad {
     let backup = index.with_extension("json.bak");
-    let _ = std::fs::rename(index, &backup);
+    let backup = match std::fs::rename(index, &backup) {
+        Ok(()) => Some(backup),
+        Err(e) => {
+            eprintln!("recap: could not move {} aside: {e}", index.display());
+            None
+        }
+    };
     HistoryLoad::Broken { reason, backup }
 }
 
@@ -707,10 +719,28 @@ mod tests {
         std::fs::write(dir.path().join("history.json"), b"{ nope").unwrap();
         let (s, outcome) = HistoryStore::open(dir.path());
         assert!(s.is_empty());
-        let HistoryLoad::Broken { backup, .. } = outcome else {
-            panic!("expected Broken")
+        let HistoryLoad::Broken {
+            backup: Some(backup),
+            ..
+        } = outcome
+        else {
+            panic!("expected Broken with a backup")
         };
         assert!(backup.exists());
+    }
+
+    #[test]
+    fn broken_index_that_cannot_be_moved_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = dir.path().join("history.json");
+        std::fs::write(&index, b"{ nope").unwrap();
+        // A non-empty folder where the backup goes: the rename fails.
+        std::fs::create_dir_all(dir.path().join("history.json.bak/x")).unwrap();
+        let (s, outcome) = HistoryStore::open(dir.path());
+        assert!(matches!(outcome, HistoryLoad::Broken { backup: None, .. }));
+        s.add(entry(1), 50);
+        assert_eq!(s.len(), 1, "works in memory");
+        assert_eq!(std::fs::read(&index).unwrap(), b"{ nope", "not overwritten");
     }
 
     #[test]

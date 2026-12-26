@@ -161,6 +161,8 @@ Commands:
   version            show the version
 ```
 
+When a command starts the service (outside the Flatpak), its messages go to `~/.local/state/recap/recap.log` (`$XDG_STATE_HOME`); attach it when reporting a bug. With `RECAP_DEBUG=1` they print to the terminal instead. The Flatpak's service logs to the journal.
+
 ## Development
 
 ```sh
